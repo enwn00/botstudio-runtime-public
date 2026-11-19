@@ -10,8 +10,7 @@ export const SECRET = 'test-secret-0123456789';
 /** 설계 서비스의 처음 데이터(가상의 공유오피스 봇)로 만든 스냅샷. 「회의실 예약」도 공개된 것으로 넣었다. */
 export const fixture = (): Snapshot => JSON.parse(readFileSync(new URL('./fixtures/snapshot-b1.json', import.meta.url), 'utf8')) as Snapshot;
 
-export async function serve(snapshot: Snapshot | null = fixture()) {
-  const store = new MemoryStore();
+export async function serve(snapshot: Snapshot | null = fixture(), store = new MemoryStore()) {
   const app = buildApp({ store, internalSecret: SECRET });
   const put = (s: unknown, secret: string | null = SECRET, path?: string) => app.inject({
     method: 'PUT', url: path ?? `/internal/bots/${(s as Snapshot).botId}/releases/${(s as Snapshot).release}`,

@@ -4,6 +4,9 @@ import { Conflict, type SessionRecord, type Store } from './store.ts';
 
 export interface MysqlConfig { host: string; port: number; user: string; password: string; database: string }
 
+/** 한 번에 지우는 세션 수 — 오래 잠그지 않게 나눠 지운다 */
+const REMOVE_BATCH = 1000;
+
 /**
  * 테이블을 만들고 바꾸는 단계. 순서대로 한 번씩만 실행하고, 어디까지 했는지 schema_migrations 에 적는다.
  * 이미 나간 단계는 고치지 않는다 — 바꿀 것이 생기면 맨 뒤에 새 단계를 붙인다.
@@ -26,6 +29,8 @@ const schemaSteps = (t: Tables): string[] => [
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     KEY sessions_bot_created (bot_id, created_at)
   )`,
+  // 오래된 세션을 지울 때 마지막으로 바뀐 시각으로 찾는다
+  `ALTER TABLE ${t.sessions} ADD INDEX sessions_updated (updated_at)`,
 ];
 
 interface Tables { releases: string; sessions: string; migrations: string }
@@ -111,6 +116,20 @@ export class MysqlStore implements Store {
       [JSON.stringify(record.state), record.id, record.rev],
     );
     if (result.affectedRows !== 1) throw new Conflict('다른 요청이 먼저 이 대화를 바꿨습니다.');
+  }
+
+  async removeIdleSessions(idleMs: number): Promise<number> {
+    // 시각은 DB 의 시계로 견준다 — 서버와 DB 의 시간대가 달라도 어긋나지 않는다
+    const idleSeconds = Math.max(0, Math.floor(idleMs / 1000));
+    let removed = 0;
+    for (;;) {
+      const [result] = await this.pool.query<ResultSetHeader>(
+        `DELETE FROM ${this.t.sessions} WHERE updated_at < NOW() - INTERVAL ? SECOND LIMIT ${REMOVE_BATCH}`,
+        [idleSeconds],
+      );
+      removed += result.affectedRows;
+      if (result.affectedRows < REMOVE_BATCH) return removed;
+    }
   }
 
   async close(): Promise<void> {

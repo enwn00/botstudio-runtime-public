@@ -5,6 +5,14 @@ import { Conflict, type SessionRecord, type Store } from './store.ts';
 export class MemoryStore implements Store {
   private releases = new Map<string, Map<number, Snapshot>>();
   private sessions = new Map<string, SessionRecord>();
+  /** 세션이 마지막으로 바뀐 시각(ms) */
+  private touched = new Map<string, number>();
+  private now: () => number;
+
+  /** now 는 지금 시각(ms)을 돌려준다 — 테스트가 시간을 흘려 보낼 때 바꿔 넣는다 */
+  constructor(now: () => number = Date.now) {
+    this.now = now;
+  }
 
   async putRelease(snapshot: Snapshot): Promise<number> {
     const byNumber = this.releases.get(snapshot.botId) ?? new Map<number, Snapshot>();
@@ -36,6 +44,7 @@ export class MemoryStore implements Store {
 
   async createSession(record: SessionRecord): Promise<void> {
     this.sessions.set(record.id, structuredClone(record));
+    this.touched.set(record.id, this.now());
   }
 
   async session(id: string): Promise<SessionRecord | null> {
@@ -47,6 +56,19 @@ export class MemoryStore implements Store {
     const saved = this.sessions.get(record.id);
     if (!saved || saved.rev !== record.rev) throw new Conflict('다른 요청이 먼저 이 대화를 바꿨습니다.');
     this.sessions.set(record.id, structuredClone({ ...record, rev: record.rev + 1 }));
+    this.touched.set(record.id, this.now());
+  }
+
+  async removeIdleSessions(idleMs: number): Promise<number> {
+    const before = this.now() - idleMs;
+    let removed = 0;
+    for (const [id, at] of this.touched) {
+      if (at >= before) continue;
+      this.sessions.delete(id);
+      this.touched.delete(id);
+      removed++;
+    }
+    return removed;
   }
 
   async close(): Promise<void> {}

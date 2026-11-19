@@ -12,13 +12,40 @@ import { Conflict, type Store } from '../src/store/store.ts';
 import { fixture } from './helpers.ts';
 
 const TEST_PREFIX = 'test_';
+const HOUR = 3_600_000;
 const mysqlConfig = () => readConfig({ ...process.env, INTERNAL_SECRET: 'x'.repeat(16) }).db;
 
-const stores: [string, () => Promise<Store>][] = [['메모리', async () => new MemoryStore()]];
+interface Subject {
+  name: string;
+  open: () => Promise<Store>;
+  /** 세션이 마지막으로 바뀐 때를 hours 시간 전으로 돌린다 */
+  age: (store: Store, id: string, hours: number) => Promise<void>;
+}
+
+/** 메모리 저장소는 시계를 바꿔 끼워 시간을 흘려 보낸다 */
+let memoryClock = Date.now();
+const memory: Subject = {
+  name: '메모리',
+  open: async () => new MemoryStore(() => memoryClock),
+  age: async (store, id, hours) => {
+    const record = (await store.session(id))!;
+    memoryClock -= hours * HOUR;
+    await store.saveSession(record); // 과거 시각으로 다시 저장한다
+    memoryClock += hours * HOUR;
+  },
+};
+
+const subjects: Subject[] = [memory];
 
 if (process.env.RUNTIME_DB_HOST) {
   const pool = mysql.createPool({ ...mysqlConfig(), connectionLimit: 2 });
-  stores.push(['MySQL', () => MysqlStore.open(mysqlConfig(), TEST_PREFIX)]);
+  subjects.push({
+    name: 'MySQL',
+    open: () => MysqlStore.open(mysqlConfig(), TEST_PREFIX),
+    age: async (_store, id, hours) => {
+      await pool.execute(`UPDATE ${TEST_PREFIX}sessions SET updated_at = NOW() - INTERVAL ? HOUR WHERE id = ?`, [hours, id]);
+    },
+  });
   // 테스트가 만든 것을 지운다(시험용 테이블이라 다른 데이터는 없다)
   after(async () => {
     await pool.query(`DELETE FROM ${TEST_PREFIX}sessions`);
@@ -30,9 +57,11 @@ if (process.env.RUNTIME_DB_HOST) {
     const first = await MysqlStore.open(mysqlConfig(), TEST_PREFIX);
     const second = await MysqlStore.open(mysqlConfig(), TEST_PREFIX);
     const [rows] = await pool.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS steps, MAX(version) AS version FROM ${TEST_PREFIX}schema_migrations`);
+    const [indexes] = await pool.query<mysql.RowDataPacket[]>(`SHOW INDEX FROM ${TEST_PREFIX}sessions WHERE Key_name = 'sessions_updated'`);
 
     assert.equal(Number(rows[0].steps), SCHEMA_VERSION);
     assert.equal(Number(rows[0].version), SCHEMA_VERSION);
+    assert.equal(indexes.length, 1);
     await first.close();
     await second.close();
   });
@@ -42,7 +71,7 @@ if (process.env.RUNTIME_DB_HOST) {
   });
 }
 
-for (const [name, open] of stores) {
+for (const { name, open, age } of subjects) {
   // 테스트끼리 섞이지 않게 봇 ID 를 매번 새로 만든다
   const snapshotOf = (release: number) => ({ ...fixture(), botId: 't' + randomUUID().replaceAll('-', '').slice(0, 12), release });
   const newRecord = (botId = 'b1') => ({ id: randomUUID().replaceAll('-', ''), botId, release: 1, rev: 0, state: newSession('phone', 'live', {}) });
@@ -92,6 +121,24 @@ for (const [name, open] of stores) {
     const saved = (await store.session(record.id))!;
     assert.equal(saved.state.vars.who, '먼저');
     assert.equal(saved.rev, 1);
+    await store.close();
+  });
+
+  test(`${name} 저장소: 정한 시간 동안 입력이 없던 대화만 지운다`, async () => {
+    const store = await open();
+    const idle = newRecord(), recent = newRecord(), justTouched = newRecord();
+    for (const record of [idle, recent, justTouched]) await store.createSession(record);
+    await age(store, idle.id, 30);
+    await age(store, recent.id, 2);
+    await age(store, justTouched.id, 30);
+    await store.saveSession((await store.session(justTouched.id))!); // 오래됐지만 방금 입력이 들어온 대화
+
+    const removed = await store.removeIdleSessions(24 * HOUR);
+
+    assert.ok(removed >= 1);
+    assert.equal(await store.session(idle.id), null);
+    assert.notEqual(await store.session(recent.id), null);
+    assert.notEqual(await store.session(justTouched.id), null);
     await store.close();
   });
 }

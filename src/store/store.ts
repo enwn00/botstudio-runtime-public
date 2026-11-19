@@ -29,5 +29,7 @@ export interface Store {
   session(id: string): Promise<SessionRecord | null>;
   /** record.rev 가 저장된 것과 같을 때만 저장하고 rev 를 올린다. 다르면 Conflict */
   saveSession(record: SessionRecord): Promise<void>;
+  /** 마지막으로 바뀐 지 idleMs 가 넘은 대화 세션을 지운다. 지운 수를 돌려준다 */
+  removeIdleSessions(idleMs: number): Promise<number>;
   close(): Promise<void>;
 }

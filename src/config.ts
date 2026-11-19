@@ -1,7 +1,17 @@
 // 환경 값. 비밀과 DB 접속 정보는 코드에 두지 않고 환경에서 받는다.
 import type { MysqlConfig } from './store/mysql.ts';
 
-export interface Config { host: string; port: number; internalSecret: string; store: 'mysql' | 'memory'; db: MysqlConfig }
+export interface Config {
+  host: string;
+  port: number;
+  internalSecret: string;
+  store: 'mysql' | 'memory';
+  db: MysqlConfig;
+  /** 이 시간 동안 아무 입력이 없던 대화 세션을 지운다. 0 이면 지우지 않는다 */
+  sessionIdleHours: number;
+  /** 오래된 세션을 몇 분마다 찾아 지우는지 */
+  sessionSweepMinutes: number;
+}
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const internalSecret = env.INTERNAL_SECRET ?? '';
@@ -18,5 +28,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       password: env.RUNTIME_DB_PASSWORD ?? '',
       database: env.RUNTIME_DB_NAME ?? 'botstudio_runtime',
     },
+    // 대화 기록이 아직 없으므로(R5) 세션을 지우면 그 대화는 다시 볼 수 없다 — 그래서 기본은 끔
+    sessionIdleHours: Number(env.SESSION_IDLE_HOURS ?? 0),
+    sessionSweepMinutes: Number(env.SESSION_SWEEP_MINUTES ?? 10),
   };
 }
