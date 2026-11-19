@@ -1,0 +1,8 @@
+# 운영 이미지를 만들 때 넣지 않는 것
+node_modules
+.git
+.github
+.env
+test
+*.log
+.DS_Store

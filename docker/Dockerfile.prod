@@ -1,0 +1,19 @@
+# 대화 실행 서비스 운영 이미지 — 코드와 의존성을 이미지에 담는다(바인드 마운트 · 파일 감시 없음).
+# 만들 때의 문맥은 저장소 뿌리다:  docker build -f docker/Dockerfile.prod .
+FROM node:26.13.1-bookworm-slim
+
+ENV NODE_ENV=production
+WORKDIR /app
+
+# 의존성은 실행에 쓰는 것만(타입 검사 · 린트 도구는 넣지 않는다). TypeScript 는 Node 가 그대로 실행한다
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+
+COPY src ./src
+
+# 루트가 아닌 사용자로 돈다
+USER node
+EXPOSE 3000
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=6 \
+  CMD node -e "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["node", "src/server.ts"]
