@@ -5,6 +5,7 @@ import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { apply, NotApplicable, start, view, type Input } from './conversation.ts';
 import { setHashKey } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
+import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
 import { snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
 import { Conflict, type Store } from './store/store.ts';
 
@@ -13,6 +14,10 @@ export interface AppOptions {
   /** 설계 서비스와 나눠 가진 비밀. 내부 API 는 이 값이 X-Internal-Secret 헤더에 있어야 받는다 */
   internalSecret: string;
   logger?: boolean;
+  /** 대화 API(/v1/*) 호출 제한. 없으면 제한하지 않는다 */
+  rateLimit?: RateLimitOptions;
+  /** 앞에 둔 프록시의 수. 1 이상이면 X-Forwarded-For 에서 고객 주소를 읽는다 */
+  trustProxyHops?: number;
 }
 
 const fail = (reply: FastifyReply, status: number, message: string, errors?: string[]) => reply.code(status).send({ message, ...(errors ? { errors } : {}) });
@@ -43,8 +48,10 @@ export function parseInput(body: unknown): Input | string[] {
   }
 }
 
-export function buildApp({ store, internalSecret, logger = false }: AppOptions): FastifyInstance {
-  const app = Fastify({ logger, bodyLimit: 2 * 1024 * 1024 });
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0 }: AppOptions): FastifyInstance {
+  // 프록시를 몇 단계 믿을지: 가까운 쪽부터 trustProxyHops 개의 주소는 프록시로 보고, 그 바로 앞 주소를 고객 주소로 쓴다
+  const trustProxy = (_address: string, hop: number) => hop < trustProxyHops;
+  const app = Fastify({ logger, bodyLimit: 2 * 1024 * 1024, trustProxy });
   // 휴대폰 번호의 대조 값을 만드는 열쇠 — 내부 비밀에서 갈라 쓴다(같은 값을 다른 용도로 그대로 쓰지 않는다)
   setHashKey('phone-key:' + internalSecret);
 
@@ -109,42 +116,55 @@ export function buildApp({ store, internalSecret, logger = false }: AppOptions):
     });
   }, { prefix: '/internal' });
 
-  /* ── 대화 API: 챗봇 페이지가 부른다 ── */
-  // 대화할 수 있는 봇 — 지금 릴리스에 흐름이 하나라도 있는 봇
-  app.get('/v1/bots', async () => (await store.currentReleases()).filter((s) => s.flows.length > 0).map((s) => ({ id: s.botId, name: s.name, channels: s.channels })));
-
-  app.get<{ Params: { botId: string } }>('/v1/bots/:botId', async (request, reply) => {
-    const snapshot = await store.currentRelease(request.params.botId);
-    if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
-    return { id: snapshot.botId, name: snapshot.name, release: snapshot.release, skin: snapshot.skin, intro: snapshot.intro };
-  });
-
-  app.post<{ Params: { botId: string } }>('/v1/bots/:botId/sessions', async (request, reply) => {
-    const snapshot = await store.currentRelease(request.params.botId);
-    if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
-    const bot = botOf(snapshot);
-    const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: start(bot, snapshot.intro.use) };
-    await store.createSession(record);
-    return reply.code(201).send({ sessionId: record.id, release: record.release, ...view(bot, record.state) });
-  });
-
-  app.post<{ Params: { sessionId: string } }>('/v1/sessions/:sessionId/input', async (request, reply) => {
-    const input = parseInput(request.body);
-    if (Array.isArray(input)) return fail(reply, 422, '입력의 모양이 맞지 않습니다.', input);
-    const record = await store.session(request.params.sessionId);
-    if (!record) return fail(reply, 404, '대화를 찾을 수 없어요. 새로 시작해 주세요.');
-    const snapshot = await store.release(record.botId, record.release);
-    if (!snapshot) return fail(reply, 409, '이 대화가 쓰던 버전을 더 이상 찾을 수 없어요. 새로 시작해 주세요.');
-    const bot = botOf(snapshot);
-    try {
-      apply(bot, record.state, input);
-      await store.saveSession(record);
-    } catch (error) {
-      if (error instanceof NotApplicable || error instanceof Conflict) return fail(reply, 409, error.message);
-      throw error;
+  /* ── 대화 API: 챗봇 페이지가 부른다. 로그인 없이 열려 있으므로 고객 주소마다 호출 수를 제한한다 ── */
+  app.register(async (v1) => {
+    if (rateLimit) {
+      const limiter = new RateLimiter(rateLimit);
+      v1.addHook('onRequest', async (request, reply) => {
+        const decision = limiter.take(request.ip);
+        if (!decision.allowed) {
+          reply.header('retry-after', String(decision.retryAfterSeconds));
+          return fail(reply, 429, '잠시 요청이 너무 많아요. 조금 뒤에 다시 시도해 주세요.');
+        }
+      });
     }
-    return view(bot, record.state);
-  });
+
+    // 대화할 수 있는 봇 — 지금 릴리스에 흐름이 하나라도 있는 봇
+    v1.get('/bots', async () => (await store.currentReleases()).filter((s) => s.flows.length > 0).map((s) => ({ id: s.botId, name: s.name, channels: s.channels })));
+
+    v1.get<{ Params: { botId: string } }>('/bots/:botId', async (request, reply) => {
+      const snapshot = await store.currentRelease(request.params.botId);
+      if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
+      return { id: snapshot.botId, name: snapshot.name, release: snapshot.release, skin: snapshot.skin, intro: snapshot.intro };
+    });
+
+    v1.post<{ Params: { botId: string } }>('/bots/:botId/sessions', async (request, reply) => {
+      const snapshot = await store.currentRelease(request.params.botId);
+      if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
+      const bot = botOf(snapshot);
+      const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: start(bot, snapshot.intro.use) };
+      await store.createSession(record);
+      return reply.code(201).send({ sessionId: record.id, release: record.release, ...view(bot, record.state) });
+    });
+
+    v1.post<{ Params: { sessionId: string } }>('/sessions/:sessionId/input', async (request, reply) => {
+      const input = parseInput(request.body);
+      if (Array.isArray(input)) return fail(reply, 422, '입력의 모양이 맞지 않습니다.', input);
+      const record = await store.session(request.params.sessionId);
+      if (!record) return fail(reply, 404, '대화를 찾을 수 없어요. 새로 시작해 주세요.');
+      const snapshot = await store.release(record.botId, record.release);
+      if (!snapshot) return fail(reply, 409, '이 대화가 쓰던 버전을 더 이상 찾을 수 없어요. 새로 시작해 주세요.');
+      const bot = botOf(snapshot);
+      try {
+        apply(bot, record.state, input);
+        await store.saveSession(record);
+      } catch (error) {
+        if (error instanceof NotApplicable || error instanceof Conflict) return fail(reply, 409, error.message);
+        throw error;
+      }
+      return view(bot, record.state);
+    });
+  }, { prefix: '/v1' });
 
   return app;
 }

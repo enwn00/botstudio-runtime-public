@@ -23,7 +23,13 @@ async function openStore(): Promise<Store> {
 }
 
 const store = await openStore();
-const app = buildApp({ store, internalSecret: config.internalSecret, logger: true });
+const app = buildApp({
+  store,
+  internalSecret: config.internalSecret,
+  logger: true,
+  rateLimit: config.rateLimitPerMinute > 0 ? { max: config.rateLimitPerMinute, windowMs: 60_000 } : undefined,
+  trustProxyHops: config.trustProxyHops,
+});
 
 const stopSweeper = config.sessionIdleHours > 0
   ? startSessionSweeper(store, { idleMs: config.sessionIdleHours * 3_600_000, everyMs: config.sessionSweepMinutes * 60_000, log: app.log })
@@ -37,4 +43,4 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 await app.listen({ host: config.host, port: config.port });
-app.log.info(`오래된 세션 정리: ${config.sessionIdleHours > 0 ? `${config.sessionIdleHours}시간 입력이 없으면 지움` : '끔'}`);
+app.log.info(`호출 제한: ${config.rateLimitPerMinute > 0 ? `주소마다 1분에 ${config.rateLimitPerMinute}번` : '끔'} · 오래된 세션 정리: ${config.sessionIdleHours > 0 ? `${config.sessionIdleHours}시간 입력이 없으면 지움` : '끔'}`);
