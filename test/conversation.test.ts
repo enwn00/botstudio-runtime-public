@@ -2,7 +2,7 @@
 // 엔진을 고치거나 다른 곳으로 옮겼을 때 고객이 보는 말이 달라지지 않았는지 여기서 잡는다.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { passMemberForm, serve, talk } from './helpers.ts';
+import { fixture, passMemberForm, serve, talk } from './helpers.ts';
 
 test('인트로를 쓰는 봇은 빈 대화로 시작한다', async () => {
   const { app } = await serve();
@@ -93,6 +93,18 @@ test('되물은 뒤 시작한 시나리오에도 처음 한 말에서 뽑은 값
   await t.choose('네, 맞아요');
 
   assert.equal((await store.session(t.id))!.state.vars.branch, '강남점');
+});
+
+test('갈 곳(시나리오 · 간편 답변)이 없는 인텐트는 되묻지 않는다', async () => {
+  const snapshot = fixture();
+  snapshot.flows = snapshot.flows.filter((f) => f.id !== 'f_booking'); // 「회의실 예약」 시나리오가 공개되지 않은 봇
+  const { app } = await serve(snapshot);
+  const t = await talk(app);
+
+  const answered = await t.say('회의실 좀');
+
+  assert.equal(answered.wait, null, '도울 수 없는 것을 「도와드릴까요?」 하고 묻지 않는다');
+  assert.equal(t.botTexts().at(-1), '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.');
 });
 
 test('시나리오가 없는 인텐트는 간편 답변으로 바로 답한다', async () => {

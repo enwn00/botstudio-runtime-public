@@ -271,6 +271,7 @@ function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: string }
  * 보기 고르기 → 되물음에 답하기 → 상담사 → 인텐트(확신) → 문서 → 인텐트(되묻기 구간이면 되묻는다) → 「못 알아들었을 때」 흐름(kind '폴백').
  * 되물음에 「네」 · 「아니요」가 아닌 말을 하면 되물음을 접고 그 말을 새 문의로 처리한다(상담사를 찾거나 다른 것을 물은 경우).
  * 시나리오 중간(입력 폼 · 목록 · 보기에서 기다리는 중)에는 되묻지 않고, 문서로 답한 뒤 하던 단계로 돌아온다.
+ * 갈 곳(시나리오 · 간편 답변)이 없는 인텐트는 알아들어도 도울 수 없으므로 되묻지 않고 문서 · 못 알아들음으로 넘긴다.
  */
 export function userText(s: Session, raw: string) {
   const text = String(raw).trim(); if (!text) return;
@@ -292,9 +293,13 @@ export function userText(s: Session, raw: string) {
   let c = classify(text, bot);
   // 시작 인사의 메뉴에서 기다리는 것은 「시나리오 중간」으로 보지 않는다 — 거기서 한 말은 새 문의다
   const midScenario = !!w && flowById(w.flow)?.kind !== '시작';
-  if (c.kind === 'intent' && c.band === 'ask' && midScenario) {
-    const d = searchDocs(text);
-    c = d ? { kind: 'doc', doc: d, conf: c.conf, ents: c.ents, label: '문서 · ' + d.name } : { kind: 'none', conf: c.conf, near: c.intent, ents: c.ents, label: '근거 없음' };
+  if (c.kind === 'intent') {
+    const noWay = !c.flow && !c.it.answer;
+    if (noWay || (c.band === 'ask' && midScenario)) {
+      const d = searchDocs(text);
+      c = d ? { kind: 'doc', doc: d, conf: c.conf, ents: c.ents, label: '문서 · ' + d.name }
+        : { kind: 'none', conf: c.conf, near: c.intent, ents: c.ents, label: noWay ? `근거 없음 · #${c.intent} 에 연결된 시나리오 · 간편 답변이 없음` : '근거 없음' };
+    }
   }
   tr(s, '나누기', `「${text}」 → ${c.label}`);
   if (c.ents.length) tr(s, '엔터티', c.ents.map((g) => `@${entityName(bot.entities, g.entity)}=${g.value}`).join(', '));
