@@ -20,31 +20,61 @@ export interface AppOptions {
   trustProxyHops?: number;
 }
 
+const MAX_TEXT_LENGTH = 500;
+const INPUT_TYPES = 'text · choice · form · form_exit · send_code · check_code · pick';
+
 const fail = (reply: FastifyReply, status: number, message: string, errors?: string[]) => reply.code(status).send({ message, ...(errors ? { errors } : {}) });
 
 function sameSecret(given: unknown, expected: string): boolean {
   if (typeof given !== 'string') return false;
-  const a = Buffer.from(given), b = Buffer.from(expected);
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** 요청 본문을 입력으로 읽는다. 모양이 틀리면 사람이 읽을 문장을 돌려준다. */
+/** 요청 본문을 입력으로 읽는다. 모양이 틀리면 사람이 읽을 문장(들)을 돌려준다. */
 export function parseInput(body: unknown): Input | string[] {
-  const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
-  const text = (key: string) => (typeof b[key] === 'string' ? (b[key] as string) : null);
-  switch (b.type) {
-    case 'text': { const v = text('text'); return v === null ? ['text 에 보낼 말을 넣어 주세요.'] : v.length > 500 ? ['한 번에 500자까지 보낼 수 있습니다.'] : { type: 'text', text: v }; }
-    case 'choice': { const v = text('label'); return v === null ? ['label 에 고른 보기를 넣어 주세요.'] : { type: 'choice', label: v }; }
+  const fields = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+  const textOf = (key: string): string | null => (typeof fields[key] === 'string' ? (fields[key] as string) : null);
+
+  switch (fields.type) {
+    case 'text': {
+      const text = textOf('text');
+      if (text === null) return ['text 에 보낼 말을 넣어 주세요.'];
+      if (text.length > MAX_TEXT_LENGTH) return [`한 번에 ${MAX_TEXT_LENGTH}자까지 보낼 수 있습니다.`];
+      return { type: 'text', text };
+    }
+    case 'choice': {
+      const label = textOf('label');
+      if (label === null) return ['label 에 고른 보기를 넣어 주세요.'];
+      return { type: 'choice', label };
+    }
     case 'form': {
-      const values = b.values;
-      if (typeof values !== 'object' || values === null || Array.isArray(values) || !Object.values(values).every((x) => typeof x === 'string')) return ['values 는 항목 이름과 글자 값의 묶음이어야 합니다.'];
+      const values = fields.values;
+      const isTextMap = typeof values === 'object' && values !== null && !Array.isArray(values) && Object.values(values).every((value) => typeof value === 'string');
+      if (!isTextMap) return ['values 는 항목 이름과 글자 값의 묶음이어야 합니다.'];
       return { type: 'form', values: values as Record<string, string> };
     }
-    case 'form_exit': return { type: 'form_exit' };
-    case 'send_code': { const field = text('field'), phone = text('phone'); return field === null || phone === null ? ['field 와 phone 을 넣어 주세요.'] : { type: 'send_code', field, phone }; }
-    case 'check_code': { const field = text('field'), code = text('code'); return field === null || code === null ? ['field 와 code 를 넣어 주세요.'] : { type: 'check_code', field, code }; }
-    case 'pick': return Number.isInteger(b.index) ? { type: 'pick', index: b.index as number } : ['index 에 고른 항목의 순번을 넣어 주세요.'];
-    default: return ['type 은 text · choice · form · form_exit · send_code · check_code · pick 중 하나여야 합니다.'];
+    case 'form_exit':
+      return { type: 'form_exit' };
+    case 'send_code': {
+      const field = textOf('field');
+      const phone = textOf('phone');
+      if (field === null || phone === null) return ['field 와 phone 을 넣어 주세요.'];
+      return { type: 'send_code', field, phone };
+    }
+    case 'check_code': {
+      const field = textOf('field');
+      const code = textOf('code');
+      if (field === null || code === null) return ['field 와 code 를 넣어 주세요.'];
+      return { type: 'check_code', field, code };
+    }
+    case 'pick': {
+      if (!Number.isInteger(fields.index)) return ['index 에 고른 항목의 순번을 넣어 주세요.'];
+      return { type: 'pick', index: fields.index as number };
+    }
+    default:
+      return [`type 은 ${INPUT_TYPES} 중 하나여야 합니다.`];
   }
 }
 
@@ -77,7 +107,10 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
   };
   app.setErrorHandler((error: { code?: string; statusCode?: number }, request, reply) => {
     const status = error.statusCode ?? 500;
-    if (status >= 500) { request.log.error(error); return fail(reply, 500, '잠시 문제가 생겼어요. 다시 시도해 주세요.'); }
+    if (status >= 500) {
+      request.log.error(error);
+      return fail(reply, 500, '잠시 문제가 생겼어요. 다시 시도해 주세요.');
+    }
     return fail(reply, status, REQUEST_ERRORS[error.code ?? ''] ?? '요청을 처리할 수 없습니다.');
   });
   app.setNotFoundHandler((_request, reply) => fail(reply, 404, '없는 주소입니다.'));
@@ -94,7 +127,9 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const errors = snapshotErrors(request.body);
       if (errors.length) return fail(reply, 422, '스냅샷의 모양이 맞지 않습니다.', errors);
       const snapshot = request.body as Snapshot;
-      if (snapshot.botId !== request.params.botId || String(snapshot.release) !== request.params.release) return fail(reply, 422, '주소의 봇 · 릴리스와 본문의 botId · release 가 다릅니다.');
+      if (snapshot.botId !== request.params.botId || String(snapshot.release) !== request.params.release) {
+        return fail(reply, 422, '주소의 봇 · 릴리스와 본문의 botId · release 가 다릅니다.');
+      }
       bots.delete(`${snapshot.botId}:${snapshot.release}`);
       const current = await store.putRelease(snapshot);
       // 늦게 도착한 옛 릴리스도 받아 두지만(그 버전으로 하던 대화가 있을 수 있다), 「지금 것」은 번호가 가장 큰 것이다
@@ -106,7 +141,9 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
 
     internal.delete<{ Params: { botId: string } }>('/bots/:botId', async (request) => {
       await store.removeBot(request.params.botId);
-      for (const key of [...bots.keys()]) if (key.startsWith(request.params.botId + ':')) bots.delete(key);
+      for (const key of [...bots.keys()]) {
+        if (key.startsWith(request.params.botId + ':')) bots.delete(key);
+      }
       return { botId: request.params.botId, removed: true };
     });
 
@@ -130,7 +167,9 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     }
 
     // 대화할 수 있는 봇 — 지금 릴리스에 흐름이 하나라도 있는 봇
-    v1.get('/bots', async () => (await store.currentReleases()).filter((s) => s.flows.length > 0).map((s) => ({ id: s.botId, name: s.name, channels: s.channels })));
+    v1.get('/bots', async () => (await store.currentReleases())
+      .filter((s) => s.flows.length > 0)
+      .map((s) => ({ id: s.botId, name: s.name, channels: s.channels })));
 
     v1.get<{ Params: { botId: string } }>('/bots/:botId', async (request, reply) => {
       const snapshot = await store.currentRelease(request.params.botId);
