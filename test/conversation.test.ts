@@ -134,6 +134,37 @@ test('필수 항목을 비우고 내면 항목마다 안내하고 폼에 머문�
   assert.equal(rejected.wait?.type, 'form');
 });
 
+test('보기에 없는 값을 내면 고르지 않은 것으로 보고, 조건부 필수 항목을 건너뛰게 두지 않는다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('예약 변경할게요');
+
+  const rejected = await t.send({ type: 'form', values: { member_type: '외계인' } });
+
+  const form = rejected.messages.at(-1)!;
+  assert.equal(form.type === 'form' && form.errors.member_type, '하나를 골라 주세요.');
+  assert.equal(form.type === 'form' && form.values.member_type, '', '보기 밖 값은 남기지 않는다');
+  assert.equal(rejected.wait?.type, 'form', '회원 확인을 거치지 않고는 다음으로 가지 않는다');
+});
+
+test('고르는 항목은 보기 안의 값만 받는다 — 바꿀 시간에 보기 밖 값을 내면 바꾸지 않는다', async () => {
+  const { app, store } = await serve();
+  const t = await talk(app);
+  await t.say('예약 변경할게요');
+  await passMemberForm(t);
+  const picked = await t.send({ type: 'pick', index: 0 });
+  const timeForm = picked.messages.at(-1)!;
+  assert.equal(timeForm.type, 'form');
+  const field = timeForm.type === 'form' ? timeForm.fields.find((f) => (f.options || []).length > 0)! : null;
+
+  const rejected = await t.send({ type: 'form', values: { [field!.key]: '2099-01-01 아무때나' } });
+
+  const again = rejected.messages.at(-1)!;
+  assert.equal(again.type === 'form' && again.errors[field!.key], '하나를 골라 주세요.');
+  assert.equal(rejected.wait?.type, 'form');
+  assert.equal((await store.session(t.id))!.state.vars[field!.key], undefined);
+});
+
 test('인증번호를 세 번 틀리면 상담사 연결로 넘어간다', async () => {
   const { app } = await serve();
   const t = await talk(app);

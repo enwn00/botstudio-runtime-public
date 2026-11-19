@@ -325,15 +325,31 @@ export function fieldVisible(field: { visible?: { target: string; op: string; va
 }
 
 type Field = { key: string; label: string; type: string; required?: boolean; options?: string[]; visible?: { target: string; op: string; value: string } | null };
+const PICK_TYPES = ['radio', 'select'];
+
+/**
+ * 낸 값 중 검사에 쓸 값만 남긴다. 고르는 항목(radio · select)은 보기 안의 값만 받고, 보기 밖 값은 고르지 않은 것으로 본다.
+ * 「앞 항목이 ○○일 때만 보인다」도 이 값으로 판단한다 — 보기 밖 값을 내서 조건부 필수 항목을 건너뛸 수 없게 한다.
+ */
+function acceptedValues(fields: Field[], given: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  fields.forEach((f) => {
+    const v = String(given[f.key] ?? '').trim();
+    out[f.key] = PICK_TYPES.includes(f.type) && !(f.options || []).includes(v) ? '' : v;
+  });
+  return out;
+}
 
 export function submitForm(s: Session, mi: number) {
   const m = s.msgs[mi], n = formNodeOf(s, m); if (!n) return;
   m.errors = {};
-  const vis = (n.cfg.fields as Field[]).filter((f) => fieldVisible(f, m.values!, s));
+  const fields = (n.cfg.fields || []) as Field[];
+  m.values = acceptedValues(fields, m.values || {});
+  const vis = fields.filter((f) => fieldVisible(f, m.values!, s));
   vis.forEach((f) => {
     const v = String(m.values![f.key] || '').trim();
     if (f.type === 'phone_verify') { if (!(m.verify![f.key] || {}).ok) m.errors![f.key] = '휴대폰 인증을 마쳐 주세요.'; return; }
-    if (f.required && !v) { m.errors![f.key] = ['radio', 'select'].includes(f.type) ? '하나를 골라 주세요.' : `${f.label}${eulreul(f.label)} 입력해 주세요.`; return; }
+    if (f.required && !v) { m.errors![f.key] = PICK_TYPES.includes(f.type) ? '하나를 골라 주세요.' : `${f.label}${eulreul(f.label)} 입력해 주세요.`; return; }
     if (f.type === 'bizno' && v && !/^\d{10}$/.test(v.replace(/-/g, ''))) m.errors![f.key] = '숫자 10자리로 입력해 주세요.';
     if (f.type === 'number' && v && !/^\d+$/.test(v)) m.errors![f.key] = '숫자만 입력해 주세요.';
   });
