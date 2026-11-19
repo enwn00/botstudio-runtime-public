@@ -2,7 +2,7 @@
 // 엔진(src/engine)은 화면에 있던 것을 그대로 옮긴 것이고, 여기가 HTTP 와 엔진 사이의 얇은 층이다.
 import { LIST_COLUMNS, type Reservation } from './engine/catalog.ts';
 import { withBot } from './engine/context.ts';
-import { checkCode, choose, exitForm, formNodeOf, newSession, pickItem, resetSession, sendCode, sessStart, submitForm, userText, type Msg, type Session } from './engine/engine.ts';
+import { checkCode, choose, exitForm, formNodeOf, maskBiz, maskPhone, newSession, pickItem, resetSession, sendCode, sessStart, submitForm, userText, type Msg, type Session } from './engine/engine.ts';
 import type { Bot } from './engine/types.ts';
 
 export type Input =
@@ -45,56 +45,75 @@ export function start(bot: Bot, useIntro: boolean): Session {
   });
 }
 
+/**
+ * 입력 폼에 남은 휴대폰 번호 · 사업자등록번호를 가린다. 엔진은 낸 값(원문)으로 검사하고 변수에는 가려서 넣는다 —
+ * 폼 메시지에 남은 원문은 여기서 가려, 대화 상태(DB)와 응답 어디에도 원문이 남지 않게 한다. 인증번호만 받고 그만둔 폼도 같다.
+ */
+function hideRawValues(s: Session): void {
+  s.msgs.forEach((m) => {
+    if (m.who !== 'form' || !m.values) return;
+    const fields = (formNodeOf(s, m)?.cfg.fields || []) as FieldSpec[];
+    fields.forEach((f) => {
+      const v = m.values![f.key];
+      if (!v) return;
+      if (f.type === 'phone_verify') m.values![f.key] = maskPhone(v);
+      if (f.type === 'bizno') m.values![f.key] = maskBiz(v);
+    });
+  });
+}
+
 /** 고객의 입력 하나를 처리한다. 대화 상태(s)를 바꾼다. */
 export function apply(bot: Bot, s: Session, input: Input): void {
   withBot(bot, () => {
-    const w = s.wait;
-    const waitingForm = (): { m: Msg; mi: number; fields: FieldSpec[] } => {
-      if (!w || w.type !== 'form') throw new NotApplicable('지금은 입력 폼을 기다리고 있지 않습니다.');
-      const m = s.msgs[w.m], node = formNodeOf(s, m);
-      if (!node) throw new NotApplicable('입력 폼을 찾지 못했습니다.');
-      return { m, mi: w.m, fields: (node.cfg.fields || []) as FieldSpec[] };
-    };
-    const verifyField = (fields: FieldSpec[], key: string) => {
-      if (!fields.some((f) => f.key === key && f.type === 'phone_verify')) throw new NotApplicable(`「${key}」는 휴대폰 인증 항목이 아닙니다.`);
-    };
-    switch (input.type) {
-      case 'text':
-        if (!input.text.trim()) throw new NotApplicable('보낼 말이 비어 있습니다.');
-        userText(s, input.text); return;
-      case 'choice': {
-        if (!w || (w.type !== 'choice' && w.type !== 'confirm')) throw new NotApplicable('지금은 고를 보기가 없습니다.');
-        if (!(s.msgs[w.m].replies || []).includes(input.label)) throw new NotApplicable(`「${input.label}」는 지금 보기에 없습니다.`);
-        choose(s, input.label); return;
-      }
-      case 'form': {
-        const { m, mi, fields } = waitingForm();
-        const keys = new Set(fields.map((f) => f.key));
-        m.values = Object.fromEntries(Object.entries(input.values).filter(([k]) => keys.has(k)).map(([k, v]) => [k, String(v)]));
-        submitForm(s, mi); return;
-      }
-      case 'form_exit': exitForm(s, waitingForm().mi); return;
-      case 'send_code': {
-        const { m, mi, fields } = waitingForm();
-        verifyField(fields, input.field);
-        m.values![input.field] = input.phone;
-        sendCode(s, mi, input.field); return;
-      }
-      case 'check_code': {
-        const { m, mi, fields } = waitingForm();
-        verifyField(fields, input.field);
-        const state = m.verify![input.field];
-        if (!state?.sent) throw new NotApplicable('인증번호를 먼저 받아 주세요.');
-        state.code = input.code;
-        checkCode(s, mi, input.field); return;
-      }
-      case 'pick': {
-        if (!w || w.type !== 'list') throw new NotApplicable('지금은 고를 목록이 없습니다.');
-        if (!(s.msgs[w.m].items || [])[input.index]) throw new NotApplicable('목록에 없는 항목입니다.');
-        pickItem(s, w.m, input.index); return;
-      }
-    }
+    try { applyInput(s, input); } finally { hideRawValues(s); }
   });
+}
+
+function applyInput(s: Session, input: Input): void {
+  const w = s.wait;
+  const waitingForm = (): { m: Msg; mi: number; fields: FieldSpec[] } => {
+    if (!w || w.type !== 'form') throw new NotApplicable('지금은 입력 폼을 기다리고 있지 않습니다.');
+    const m = s.msgs[w.m], node = formNodeOf(s, m);
+    if (!node) throw new NotApplicable('입력 폼을 찾지 못했습니다.');
+    return { m, mi: w.m, fields: (node.cfg.fields || []) as FieldSpec[] };
+  };
+  const verifyField = (fields: FieldSpec[], key: string) => {
+    if (!fields.some((f) => f.key === key && f.type === 'phone_verify')) throw new NotApplicable(`「${key}」는 휴대폰 인증 항목이 아닙니다.`);
+  };
+  switch (input.type) {
+    case 'text':
+      if (!input.text.trim()) throw new NotApplicable('보낼 말이 비어 있습니다.');
+      userText(s, input.text); return;
+    case 'choice': {
+      if (!w || (w.type !== 'choice' && w.type !== 'confirm')) throw new NotApplicable('지금은 고를 보기가 없습니다.');
+      if (!(s.msgs[w.m].replies || []).includes(input.label)) throw new NotApplicable(`「${input.label}」는 지금 보기에 없습니다.`);
+      choose(s, input.label); return;
+    }
+    case 'form': {
+      const { m, mi, fields } = waitingForm();
+      const keys = new Set(fields.map((f) => f.key));
+      m.values = Object.fromEntries(Object.entries(input.values).filter(([k]) => keys.has(k)).map(([k, v]) => [k, String(v)]));
+      submitForm(s, mi); return;
+    }
+    case 'form_exit': exitForm(s, waitingForm().mi); return;
+    case 'send_code': {
+      const { m, mi, fields } = waitingForm();
+      verifyField(fields, input.field);
+      m.values![input.field] = input.phone;
+      sendCode(s, mi, input.field); return;
+    }
+    case 'check_code': {
+      const { m, mi, fields } = waitingForm();
+      verifyField(fields, input.field);
+      if (!m.verify![input.field]?.sent) throw new NotApplicable('인증번호를 먼저 받아 주세요.');
+      checkCode(s, mi, input.field, input.code); return;
+    }
+    case 'pick': {
+      if (!w || w.type !== 'list') throw new NotApplicable('지금은 고를 목록이 없습니다.');
+      if (!(s.msgs[w.m].items || [])[input.index]) throw new NotApplicable('목록에 없는 항목입니다.');
+      pickItem(s, w.m, input.index); return;
+    }
+  }
 }
 
 /** 고객 화면이 그릴 메시지. 실행 기록(trace) · 지나간 노드(via) · 넘긴 값 같은 관리 정보는 넣지 않는다. */

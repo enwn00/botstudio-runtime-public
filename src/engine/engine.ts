@@ -5,7 +5,7 @@ import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, isMasked, maskValue } from './nlu.ts';
 import { branchTrue, classify, evalRow, type Branch, type Classified } from './rules.ts';
-import { curBot, flowById } from './context.ts';
+import { curBot, flowById, phoneKey } from './context.ts';
 import type { Bot, Flow, GNode, Graph } from './types.ts';
 
 export interface Msg {
@@ -19,7 +19,8 @@ export interface Msg {
   node?: string;
   values?: Record<string, string>;
   errors?: Record<string, string>;
-  verify?: Record<string, { sent?: boolean; ok?: boolean; tries?: number; code?: string }>;
+  /** 휴대폰 인증 상태. to 는 인증번호를 보낸 번호의 대조 값(phoneKey)이고, code 는 화면이 치는 중인 값을 잠깐 두는 자리다 — 엔진은 code 를 읽지 않고 확인할 때 지운다 */
+  verify?: Record<string, { sent?: boolean; ok?: boolean; tries?: number; code?: string; to?: string }>;
   items?: Reservation[];
   chosen?: number | null;
   done?: boolean;
@@ -312,8 +313,12 @@ export function userText(s: Session, raw: string) {
 }
 
 /* ── 입력 폼 · 목록 ── */
-const maskPhone = (p: string) => (p.length === 11 ? `${p.slice(0, 3)}-****-${p.slice(7)}` : p);
-const maskBiz = (b: string) => (b.length === 10 ? `${b.slice(0, 3)}-${b.slice(3, 5)}-*****` : b);
+const digitsOf = (v: unknown) => String(v ?? '').replace(/[-\s]/g, '');
+/** 제 모양이 아닌 값은 끝 네 글자만 남기고 가린다(원문을 그대로 돌려주지 않는다) */
+const maskTail = (v: string) => String(v).replace(/[^\s-](?=(?:[\s-]*[^\s-]){4})/g, '*');
+/** 휴대폰 번호는 가운데를, 사업자등록번호는 뒤 다섯 자리를 가린다 */
+export const maskPhone = (p: string) => { const d = digitsOf(p); return d.length === 11 ? `${d.slice(0, 3)}-****-${d.slice(7)}` : maskTail(p); };
+export const maskBiz = (b: string) => { const d = digitsOf(b); return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 5)}-*****` : maskTail(b); };
 
 export function formNodeOf(s: Session, m: Msg): GNode | undefined {
   const f = flowById(m.flow!); return f ? gOf(s, f).nodes.find((x) => x.id === m.node) : undefined;
@@ -348,7 +353,13 @@ export function submitForm(s: Session, mi: number) {
   const vis = fields.filter((f) => fieldVisible(f, m.values!, s));
   vis.forEach((f) => {
     const v = String(m.values![f.key] || '').trim();
-    if (f.type === 'phone_verify') { if (!(m.verify![f.key] || {}).ok) m.errors![f.key] = '휴대폰 인증을 마쳐 주세요.'; return; }
+    if (f.type === 'phone_verify') {
+      const st = m.verify![f.key] || {};
+      if (!st.ok) m.errors![f.key] = '휴대폰 인증을 마쳐 주세요.';
+      // 인증번호를 받은 번호와 낸 번호가 다르면 인증을 무르고 다시 받게 한다
+      else if (st.to !== phoneKey(digitsOf(v))) { m.verify![f.key] = { tries: st.tries || 0 }; m.errors![f.key] = '인증한 번호와 달라요. 번호를 확인하고 다시 인증해 주세요.'; }
+      return;
+    }
     if (f.required && !v) { m.errors![f.key] = PICK_TYPES.includes(f.type) ? '하나를 골라 주세요.' : `${f.label}${eulreul(f.label)} 입력해 주세요.`; return; }
     if (f.type === 'bizno' && v && !/^\d{10}$/.test(v.replace(/-/g, ''))) m.errors![f.key] = '숫자 10자리로 입력해 주세요.';
     if (f.type === 'number' && v && !/^\d+$/.test(v)) m.errors![f.key] = '숫자만 입력해 주세요.';
@@ -357,8 +368,8 @@ export function submitForm(s: Session, mi: number) {
   const shown: string[] = [];
   vis.forEach((f) => {
     let v = String(m.values![f.key] || '').trim();
-    if (f.type === 'phone_verify') { v = maskPhone(v.replace(/-/g, '')); s.vars[f.key + '_verified'] = '예'; }
-    if (f.type === 'bizno') v = maskBiz(v.replace(/-/g, ''));
+    if (f.type === 'phone_verify') { v = maskPhone(v); s.vars[f.key + '_verified'] = '예'; }
+    if (f.type === 'bizno') v = maskBiz(v);
     s.vars[f.key] = v; shown.push(v);
   });
   tr(s, '저장', vis.map((f) => f.key).join(', ') + ' (개인정보는 가려서 저장)');
@@ -370,16 +381,20 @@ export function exitForm(s: Session, mi: number) {
   const m = s.msgs[mi]; m.done = true; say(s, 'me', '나가기'); s.wait = null; follow(s, m.flow!, m.node!, '나가기');
 }
 
+/** 폼에 넣은 번호로 인증번호를 보낸다. 번호 원문은 인증 상태에 남기지 않고 대조 값(phoneKey)만 남긴다. */
 export function sendCode(s: Session, mi: number, key: string) {
-  const m = s.msgs[mi], v = String(m.values![key] || '').replace(/-/g, '');
+  const m = s.msgs[mi], v = digitsOf(m.values![key]);
   if (!/^010\d{8}$/.test(v)) m.errors![key] = '010으로 시작하는 11자리 번호를 넣어 주세요.';
-  else { delete m.errors![key]; m.verify![key] = { sent: true, ok: false, tries: (m.verify![key] || {}).tries || 0, code: '' }; tr(s, '인증', '인증번호 발송(시험용)'); }
+  else { delete m.errors![key]; m.verify![key] = { sent: true, ok: false, tries: (m.verify![key] || {}).tries || 0, to: phoneKey(v) }; tr(s, '인증', '인증번호 발송(시험용)'); }
 }
 
-export function checkCode(s: Session, mi: number, key: string) {
+/** 받은 인증번호를 확인한다. 인증번호는 대화 상태에 남기지 않는다. */
+export function checkCode(s: Session, mi: number, key: string, code: string) {
   const m = s.msgs[mi], vs = m.verify![key];
-  if (vs.code === '123456') { vs.ok = true; delete m.errors![key]; tr(s, '인증', '확인 완료'); return; }
-  vs.tries = (vs.tries || 0) + 1; vs.code = '';
+  if (!vs || !vs.sent) return;
+  delete vs.code;
+  if (String(code).trim() === '123456') { vs.ok = true; delete m.errors![key]; tr(s, '인증', '확인 완료'); return; }
+  vs.tries = (vs.tries || 0) + 1;
   if (vs.tries >= 3) { m.done = true; s.wait = null; tr(s, '인증', '3회 실패'); follow(s, m.flow!, m.node!, '인증 3회 실패'); }
   else m.errors![key] = '인증번호가 맞지 않아요.';
 }

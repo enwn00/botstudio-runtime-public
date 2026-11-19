@@ -3,6 +3,7 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { apply, NotApplicable, start, view, type Input } from './conversation.ts';
+import { setHashKey } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
 import { snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
 import { Conflict, type Store } from './store/store.ts';
@@ -44,6 +45,8 @@ export function parseInput(body: unknown): Input | string[] {
 
 export function buildApp({ store, internalSecret, logger = false }: AppOptions): FastifyInstance {
   const app = Fastify({ logger, bodyLimit: 2 * 1024 * 1024 });
+  // 휴대폰 번호의 대조 값을 만드는 열쇠 — 내부 비밀에서 갈라 쓴다(같은 값을 다른 용도로 그대로 쓰지 않는다)
+  setHashKey('phone-key:' + internalSecret);
 
   // 스냅샷을 엔진용 봇으로 바꾼 것을 잠깐 들고 있는다(봇 · 릴리스가 같으면 내용이 같다)
   const bots = new Map<string, Bot>();

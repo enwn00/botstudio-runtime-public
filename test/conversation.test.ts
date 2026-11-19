@@ -104,7 +104,51 @@ test('휴대폰 번호는 가려서 보여 주고 가려서 저장한다', async
 
   const mine = t.view().messages.filter((m) => m.type === 'user').at(-1)!;
   assert.equal(mine.type === 'user' && mine.text, '개인 · 홍길동 · 010-****-5678');
-  assert.equal((await store.session(t.id))!.state.vars.phone, '010-****-5678');
+  const saved = (await store.session(t.id))!.state;
+  assert.equal(saved.vars.phone, '010-****-5678');
+  assert.doesNotMatch(JSON.stringify(saved), /01012345678|1234-?5678|123456/, '대화 상태에 번호 원문도 인증번호도 남지 않는다');
+  assert.doesNotMatch(t.raw(), /01012345678|1234-?5678|123456/, '응답에도 내려가지 않는다');
+});
+
+test('인증번호만 받고 그만둔 폼에도 번호 원문이 남지 않는다', async () => {
+  const { app, store } = await serve();
+  const t = await talk(app);
+  await t.say('예약 변경할게요');
+
+  const sent = await t.send({ type: 'send_code', field: 'phone', phone: '010-1234-5678' });
+
+  const form = sent.messages.at(-1)!;
+  assert.equal(form.type === 'form' && form.values.phone, '010-****-5678');
+  assert.deepEqual(form.type === 'form' && form.verify.phone, { sent: true, ok: false });
+  assert.doesNotMatch(JSON.stringify((await store.session(t.id))!.state), /01012345678|1234-?5678/);
+});
+
+test('인증번호를 받은 번호와 다른 번호를 내면 통과시키지 않고 다시 인증하게 한다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('예약 변경할게요');
+  await t.send({ type: 'send_code', field: 'phone', phone: '01011112222' });
+  await t.send({ type: 'check_code', field: 'phone', code: '123456' });
+
+  const rejected = await t.send({ type: 'form', values: { member_type: '개인', member_name_input: '김철수', phone: '01099998888' } });
+
+  const form = rejected.messages.at(-1)!;
+  assert.equal(form.type === 'form' && form.errors.phone, '인증한 번호와 달라요. 번호를 확인하고 다시 인증해 주세요.');
+  assert.deepEqual(form.type === 'form' && form.verify.phone, { sent: false, ok: false }, '인증을 무른다');
+  assert.equal(rejected.wait?.type, 'form');
+});
+
+test('인증하지 않은 번호 칸에 아무 글자나 내도 통과하지 않는다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('예약 변경할게요');
+  await t.send({ type: 'send_code', field: 'phone', phone: '01011112222' });
+  await t.send({ type: 'check_code', field: 'phone', code: '123456' });
+
+  const rejected = await t.send({ type: 'form', values: { member_type: '개인', member_name_input: '김철수', phone: '아무거나-글자' } });
+
+  assert.equal(rejected.wait?.type, 'form');
+  assert.doesNotMatch(t.raw(), /아무거나/, '낸 값을 그대로 돌려주지 않는다');
 });
 
 test('시나리오 중간에 다른 것을 물으면 문서로 답하고 하던 폼으로 돌아온다', async () => {
