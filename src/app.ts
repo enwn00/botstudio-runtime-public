@@ -1,0 +1,130 @@
+// HTTP 경로. 바깥(챗봇 페이지)에 여는 대화 API 와, 설계 서비스만 부르는 내부 API 를 한 앱에 둔다.
+// 계약은 botstudio-docker/docs/설계_MSA_전환.md 의 계약 1(공개 스냅샷) · 계약 2(대화 API)다.
+import { randomUUID, timingSafeEqual } from 'node:crypto';
+import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
+import { apply, NotApplicable, start, view, type Input } from './conversation.ts';
+import type { Bot } from './engine/types.ts';
+import { snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
+import { Conflict, type Store } from './store/store.ts';
+
+export interface AppOptions {
+  store: Store;
+  /** 설계 서비스와 나눠 가진 비밀. 내부 API 는 이 값이 X-Internal-Secret 헤더에 있어야 받는다 */
+  internalSecret: string;
+  logger?: boolean;
+}
+
+const fail = (reply: FastifyReply, status: number, message: string, errors?: string[]) => reply.code(status).send({ message, ...(errors ? { errors } : {}) });
+
+function sameSecret(given: unknown, expected: string): boolean {
+  if (typeof given !== 'string') return false;
+  const a = Buffer.from(given), b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** 요청 본문을 입력으로 읽는다. 모양이 틀리면 사람이 읽을 문장을 돌려준다. */
+export function parseInput(body: unknown): Input | string[] {
+  const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+  const text = (key: string) => (typeof b[key] === 'string' ? (b[key] as string) : null);
+  switch (b.type) {
+    case 'text': { const v = text('text'); return v === null ? ['text 에 보낼 말을 넣어 주세요.'] : v.length > 500 ? ['한 번에 500자까지 보낼 수 있습니다.'] : { type: 'text', text: v }; }
+    case 'choice': { const v = text('label'); return v === null ? ['label 에 고른 보기를 넣어 주세요.'] : { type: 'choice', label: v }; }
+    case 'form': {
+      const values = b.values;
+      if (typeof values !== 'object' || values === null || Array.isArray(values) || !Object.values(values).every((x) => typeof x === 'string')) return ['values 는 항목 이름과 글자 값의 묶음이어야 합니다.'];
+      return { type: 'form', values: values as Record<string, string> };
+    }
+    case 'form_exit': return { type: 'form_exit' };
+    case 'send_code': { const field = text('field'), phone = text('phone'); return field === null || phone === null ? ['field 와 phone 을 넣어 주세요.'] : { type: 'send_code', field, phone }; }
+    case 'check_code': { const field = text('field'), code = text('code'); return field === null || code === null ? ['field 와 code 를 넣어 주세요.'] : { type: 'check_code', field, code }; }
+    case 'pick': return Number.isInteger(b.index) ? { type: 'pick', index: b.index as number } : ['index 에 고른 항목의 순번을 넣어 주세요.'];
+    default: return ['type 은 text · choice · form · form_exit · send_code · check_code · pick 중 하나여야 합니다.'];
+  }
+}
+
+export function buildApp({ store, internalSecret, logger = false }: AppOptions): FastifyInstance {
+  const app = Fastify({ logger, bodyLimit: 2 * 1024 * 1024 });
+
+  // 스냅샷을 엔진용 봇으로 바꾼 것을 잠깐 들고 있는다(봇 · 릴리스가 같으면 내용이 같다)
+  const bots = new Map<string, Bot>();
+  const botOf = (snapshot: Snapshot): Bot => {
+    const key = `${snapshot.botId}:${snapshot.release}`;
+    let bot = bots.get(key);
+    if (!bot) {
+      bot = toBot(snapshot);
+      if (bots.size >= 50) bots.delete(bots.keys().next().value!);
+      bots.set(key, bot);
+    }
+    return bot;
+  };
+
+  app.get('/health', async () => ({ ok: true, service: 'botstudio-runtime', node: process.version }));
+
+  /* ── 내부 API: 설계 서비스가 공개 스냅샷을 넘긴다 ── */
+  app.register(async (internal) => {
+    internal.addHook('onRequest', async (request, reply) => {
+      if (!sameSecret(request.headers['x-internal-secret'], internalSecret)) return fail(reply, 401, '내부 호출에는 올바른 X-Internal-Secret 이 필요합니다.');
+    });
+
+    internal.put<{ Params: { botId: string; release: string } }>('/bots/:botId/releases/:release', async (request, reply) => {
+      const errors = snapshotErrors(request.body);
+      if (errors.length) return fail(reply, 422, '스냅샷의 모양이 맞지 않습니다.', errors);
+      const snapshot = request.body as Snapshot;
+      if (snapshot.botId !== request.params.botId || String(snapshot.release) !== request.params.release) return fail(reply, 422, '주소의 봇 · 릴리스와 본문의 botId · release 가 다릅니다.');
+      bots.delete(`${snapshot.botId}:${snapshot.release}`);
+      const current = await store.putRelease(snapshot);
+      // 늦게 도착한 옛 릴리스도 받아 두지만(그 버전으로 하던 대화가 있을 수 있다), 「지금 것」은 번호가 가장 큰 것이다
+      return { botId: snapshot.botId, release: snapshot.release, current, serving: current === snapshot.release };
+    });
+
+    internal.delete<{ Params: { botId: string } }>('/bots/:botId', async (request) => {
+      await store.removeBot(request.params.botId);
+      for (const key of [...bots.keys()]) if (key.startsWith(request.params.botId + ':')) bots.delete(key);
+      return { botId: request.params.botId, removed: true };
+    });
+
+    internal.get<{ Params: { botId: string } }>('/bots/:botId/release', async (request) => {
+      const snapshot = await store.currentRelease(request.params.botId);
+      return { botId: request.params.botId, current: snapshot ? snapshot.release : null };
+    });
+  }, { prefix: '/internal' });
+
+  /* ── 대화 API: 챗봇 페이지가 부른다 ── */
+  // 대화할 수 있는 봇 — 지금 릴리스에 흐름이 하나라도 있는 봇
+  app.get('/v1/bots', async () => (await store.currentReleases()).filter((s) => s.flows.length > 0).map((s) => ({ id: s.botId, name: s.name, channels: s.channels })));
+
+  app.get<{ Params: { botId: string } }>('/v1/bots/:botId', async (request, reply) => {
+    const snapshot = await store.currentRelease(request.params.botId);
+    if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
+    return { id: snapshot.botId, name: snapshot.name, release: snapshot.release, skin: snapshot.skin, intro: snapshot.intro };
+  });
+
+  app.post<{ Params: { botId: string } }>('/v1/bots/:botId/sessions', async (request, reply) => {
+    const snapshot = await store.currentRelease(request.params.botId);
+    if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
+    const bot = botOf(snapshot);
+    const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: start(bot, snapshot.intro.use) };
+    await store.createSession(record);
+    return reply.code(201).send({ sessionId: record.id, release: record.release, ...view(bot, record.state) });
+  });
+
+  app.post<{ Params: { sessionId: string } }>('/v1/sessions/:sessionId/input', async (request, reply) => {
+    const input = parseInput(request.body);
+    if (Array.isArray(input)) return fail(reply, 422, '입력의 모양이 맞지 않습니다.', input);
+    const record = await store.session(request.params.sessionId);
+    if (!record) return fail(reply, 404, '대화를 찾을 수 없어요. 새로 시작해 주세요.');
+    const snapshot = await store.release(record.botId, record.release);
+    if (!snapshot) return fail(reply, 409, '이 대화가 쓰던 버전을 더 이상 찾을 수 없어요. 새로 시작해 주세요.');
+    const bot = botOf(snapshot);
+    try {
+      apply(bot, record.state, input);
+      await store.saveSession(record);
+    } catch (error) {
+      if (error instanceof NotApplicable || error instanceof Conflict) return fail(reply, 409, error.message);
+      throw error;
+    }
+    return view(bot, record.state);
+  });
+
+  return app;
+}

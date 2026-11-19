@@ -1,0 +1,125 @@
+// 대화 한 번을 엔진에 넘기고, 고객 화면이 그릴 수 있는 모양으로 돌려준다.
+// 엔진(src/engine)은 화면에 있던 것을 그대로 옮긴 것이고, 여기가 HTTP 와 엔진 사이의 얇은 층이다.
+import { LIST_COLUMNS, type Reservation } from './engine/catalog.ts';
+import { withBot } from './engine/context.ts';
+import { checkCode, choose, exitForm, formNodeOf, newSession, pickItem, resetSession, sendCode, sessStart, submitForm, userText, type Msg, type Session } from './engine/engine.ts';
+import type { Bot } from './engine/types.ts';
+
+export type Input =
+  | { type: 'text'; text: string }
+  | { type: 'choice'; label: string }
+  | { type: 'form'; values: Record<string, string> }
+  | { type: 'form_exit' }
+  | { type: 'send_code'; field: string; phone: string }
+  | { type: 'check_code'; field: string; code: string }
+  | { type: 'pick'; index: number };
+
+/** 지금 대화 상태에서는 받을 수 없는 입력(예: 기다리는 폼이 없는데 폼을 냈다) */
+export class NotApplicable extends Error {}
+
+interface FieldSpec { key: string; label: string; type: string; required?: boolean; options?: string[]; visible?: { target: string; op: string; value: string } | null }
+
+export type ViewMessage =
+  | { index: number; type: 'user'; text: string }
+  | { index: number; type: 'bot'; text: string; source?: string; replies?: string[] }
+  | { index: number; type: 'notice'; text: string }
+  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean }>; done: boolean; abandoned: boolean }
+  | { index: number; type: 'list'; title: string; columns: { key: string; label: string }[]; items: Reservation[]; chosen: number | null; done: boolean };
+
+export interface View {
+  messages: ViewMessage[];
+  /** 고객의 답을 기다리는 메시지(index 는 messages 의 index 값). 글은 언제든 칠 수 있다 */
+  wait: { type: 'choice' | 'confirm' | 'form' | 'list'; index: number } | null;
+  ended: boolean;
+}
+
+/** 엔진이 남기는 안내 중 경고 · 오류는 시나리오를 만든 사람에게 하는 말이라, 고객에게는 이 문장으로 바꿔 보여 준다 */
+const TROUBLE = '죄송해요, 여기서는 더 도와드리기 어려워요. 다른 문의를 입력하시거나 「상담사」라고 말씀해 주세요.';
+
+/** 대화를 시작한다. 인트로를 쓰는 봇은 인사 흐름을 돌리지 않고 빈 대화로 시작한다(인사는 인트로가 대신한다). */
+export function start(bot: Bot, useIntro: boolean): Session {
+  return withBot(bot, () => {
+    const s = newSession('phone', 'live', {});
+    if (useIntro) resetSession(s); else sessStart(s, null);
+    return s;
+  });
+}
+
+/** 고객의 입력 하나를 처리한다. 대화 상태(s)를 바꾼다. */
+export function apply(bot: Bot, s: Session, input: Input): void {
+  withBot(bot, () => {
+    const w = s.wait;
+    const waitingForm = (): { m: Msg; mi: number; fields: FieldSpec[] } => {
+      if (!w || w.type !== 'form') throw new NotApplicable('지금은 입력 폼을 기다리고 있지 않습니다.');
+      const m = s.msgs[w.m], node = formNodeOf(s, m);
+      if (!node) throw new NotApplicable('입력 폼을 찾지 못했습니다.');
+      return { m, mi: w.m, fields: (node.cfg.fields || []) as FieldSpec[] };
+    };
+    const verifyField = (fields: FieldSpec[], key: string) => {
+      if (!fields.some((f) => f.key === key && f.type === 'phone_verify')) throw new NotApplicable(`「${key}」는 휴대폰 인증 항목이 아닙니다.`);
+    };
+    switch (input.type) {
+      case 'text':
+        if (!input.text.trim()) throw new NotApplicable('보낼 말이 비어 있습니다.');
+        userText(s, input.text); return;
+      case 'choice': {
+        if (!w || (w.type !== 'choice' && w.type !== 'confirm')) throw new NotApplicable('지금은 고를 보기가 없습니다.');
+        if (!(s.msgs[w.m].replies || []).includes(input.label)) throw new NotApplicable(`「${input.label}」는 지금 보기에 없습니다.`);
+        choose(s, input.label); return;
+      }
+      case 'form': {
+        const { m, mi, fields } = waitingForm();
+        const keys = new Set(fields.map((f) => f.key));
+        m.values = Object.fromEntries(Object.entries(input.values).filter(([k]) => keys.has(k)).map(([k, v]) => [k, String(v)]));
+        submitForm(s, mi); return;
+      }
+      case 'form_exit': exitForm(s, waitingForm().mi); return;
+      case 'send_code': {
+        const { m, mi, fields } = waitingForm();
+        verifyField(fields, input.field);
+        m.values![input.field] = input.phone;
+        sendCode(s, mi, input.field); return;
+      }
+      case 'check_code': {
+        const { m, mi, fields } = waitingForm();
+        verifyField(fields, input.field);
+        const state = m.verify![input.field];
+        if (!state?.sent) throw new NotApplicable('인증번호를 먼저 받아 주세요.');
+        state.code = input.code;
+        checkCode(s, mi, input.field); return;
+      }
+      case 'pick': {
+        if (!w || w.type !== 'list') throw new NotApplicable('지금은 고를 목록이 없습니다.');
+        if (!(s.msgs[w.m].items || [])[input.index]) throw new NotApplicable('목록에 없는 항목입니다.');
+        pickItem(s, w.m, input.index); return;
+      }
+    }
+  });
+}
+
+/** 고객 화면이 그릴 메시지. 실행 기록(trace) · 지나간 노드(via) · 넘긴 값 같은 관리 정보는 넣지 않는다. */
+export function view(bot: Bot, s: Session): View {
+  return withBot(bot, () => {
+    const w = s.wait, messages: ViewMessage[] = [];
+    s.msgs.forEach((m, index) => {
+      if (m.who === 'me') { messages.push({ index, type: 'user', text: m.text || '' }); return; }
+      if (m.who === 'sys') { if (m.tone) messages.push({ index, type: 'notice', text: TROUBLE }); return; }
+      if (m.who === 'bot') {
+        const waitingHere = !!w && w.m === index && (w.type === 'choice' || w.type === 'confirm');
+        messages.push({ index, type: 'bot', text: m.text || '', ...(m.src ? { source: m.src.replace(/ · 유사도.*$/, '') } : {}), ...(waitingHere && m.replies ? { replies: m.replies } : {}) });
+        return;
+      }
+      const node = formNodeOf(s, m);
+      if (!node) return;
+      if (m.who === 'form') {
+        const verify = Object.fromEntries(Object.entries(m.verify || {}).map(([k, v]) => [k, { sent: !!v.sent, ok: !!v.ok }]));
+        messages.push({ index, type: 'form', title: String(node.cfg.title || ''), desc: String(node.cfg.desc || ''), fields: (node.cfg.fields || []) as FieldSpec[], values: m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned });
+        return;
+      }
+      const chosen: string[] = node.cfg.columns || [];
+      const columns = (LIST_COLUMNS[node.cfg.source] || []).filter(([key]) => chosen.includes(key)).map(([key, label]) => ({ key: String(key), label }));
+      messages.push({ index, type: 'list', title: String(node.cfg.title || ''), columns, items: m.items || [], chosen: m.chosen ?? null, done: !!m.done });
+    });
+    return { messages, wait: w ? { type: w.type, index: w.m } : null, ended: s.ended };
+  });
+}
