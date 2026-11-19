@@ -1,0 +1,109 @@
+// 발화에서 엔터티를 뽑고, 예시 문장과 얼마나 닮았는지로 인텐트를 고른다(낱말 단위).
+// 언어 모델을 붙이기 전의 구현이다 — 같은 입력에 늘 같은 결과가 나오고, 어느 예시와 닮아서 골랐는지 보여 줄 수 있다.
+// botstudio-admin 과 botstudio-chat 에 같은 사본이 있다.
+import type { Entity, Intent, Nlu } from './types.ts';
+
+/** 기본 엔터티 — 봇마다 만들지 않아도 쓸 수 있다. id 는 서버(BotNlu::SYSTEM_ENTITIES)와 같다. */
+export interface SystemEntity { id: string; name: string; desc: string; example: string; mask?: boolean; re: RegExp }
+export const SYSTEM_ENTITIES: SystemEntity[] = [
+  { id: 'sys.date', name: '날짜', desc: '오늘 · 내일 · 요일 · 월일 같은 날짜 표현', example: '내일, 다음 주 금요일, 11월 20일', re: /(오늘|내일|모레|어제|이번 ?주|다음 ?주)?\s?(월|화|수|목|금|토|일)요일|오늘|내일|모레|\d{1,2}월 ?\d{1,2}일|\d{1,2}\/\d{1,2}/g },
+  { id: 'sys.time', name: '시간', desc: '시각과 시간대', example: '오후 2시, 14:00, 10시 반', re: /(오전|오후|저녁|아침)\s?\d{1,2}시( ?\d{1,2}분| ?반)?|\d{1,2}시( ?\d{1,2}분| ?반)?|\d{1,2}:\d{2}/g },
+  { id: 'sys.number', name: '숫자', desc: '수량 · 인원 같은 숫자', example: '3명, 20개, 2시간', re: /\d+(?=\s?(명|개|시간|일|건|인|번))/g },
+  { id: 'sys.phone', name: '휴대폰 번호', desc: '010으로 시작하는 번호 — 변수에 넣을 때 가운데를 가립니다', example: '010-1234-5678', mask: true, re: /01[016789][- ]?\d{3,4}[- ]?\d{4}/g },
+  { id: 'sys.bizno', name: '사업자등록번호', desc: '숫자 10자리 — 변수에 넣을 때 가립니다', example: '123-45-67890', mask: true, re: /\d{3}-?\d{2}-?\d{5}/g },
+  { id: 'sys.email', name: '이메일', desc: '이메일 주소 — 변수에 넣을 때 가립니다', example: 'name@example.com', mask: true, re: /[\w.+-]+@[\w-]+\.[\w.]+/g },
+];
+
+export const entityName = (entities: Entity[], id: string) => entities.find((e) => e.id === id)?.name || SYSTEM_ENTITIES.find((e) => e.id === id)?.name || id;
+export const isMasked = (id: string) => !!SYSTEM_ENTITIES.find((e) => e.id === id)?.mask;
+/** 개인정보는 끝 네 자리만 남기고 가린다 */
+export const maskValue = (value: string) => value.replace(/[\w](?=(?:[^\w]*[\w]){4})/g, '*');
+
+/** 문장에서 찾은 엔터티 하나 — s·e 는 글자 위치, value 는 대표값(동의어로 말해도 대표값으로 맞춘다) */
+export interface Found { s: number; e: number; entity: string; value: string; text: string }
+
+function safeRegExp(pattern: string): RegExp | null {
+  try { return new RegExp(pattern, 'g'); } catch { return null; }
+}
+
+/** 문장에서 엔터티를 찾는다. 봇이 만든 엔터티가 기본 엔터티보다 먼저이고, 긴 낱말이 먼저이며, 겹치면 먼저 잡은 것이 이긴다. */
+export function extractEntities(text: string, entities: Entity[]): Found[] {
+  const t = String(text || ''), found: Found[] = [];
+  const take = (s: number, e: number, entity: string, value: string) => {
+    if (e <= s || found.some((f) => s < f.e && e > f.s)) return;
+    found.push({ s, e, entity, value, text: t.slice(s, e) });
+  };
+  const scan = (re: RegExp, entity: string) => {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(t))) { if (!m[0]) { re.lastIndex++; continue; } take(m.index, m.index + m[0].length, entity, m[0].trim()); }
+  };
+  entities.forEach((en) => {
+    if (en.type === 'regex') { const re = safeRegExp(en.pattern); if (re) scan(re, en.id); return; }
+    const words = en.values.flatMap((v) => [v.value, ...v.synonyms].map((w) => ({ w, value: v.value }))).filter((x) => x.w).sort((a, b) => b.w.length - a.w.length);
+    words.forEach(({ w, value }) => { let i = -1; while ((i = t.indexOf(w, i + 1)) >= 0) take(i, i + w.length, en.id, value); });
+  });
+  SYSTEM_ENTITIES.forEach((en) => scan(new RegExp(en.re.source, 'g'), en.id));
+  return found.sort((a, b) => a.s - b.s);
+}
+
+/* ── 인텐트 고르기: 엔터티를 지우고, 말끝 · 조사를 떼고, 남은 낱말(어간)끼리 얼마나 맞는지 본다 ── */
+const TAIL = /(하고 ?싶어요|하고 ?싶은데요|고 ?싶어요|고 ?싶은데요|고 ?싶은데|해 ?주세요|해 ?줘요|해 ?줘|하려고요|하려면 어떻게 해요|어떻게 해요|어떻게 하나요|가능한가요|가능해요|되나요|인가요|있나요|있어요|궁금해요|알려 ?주세요|알려 ?줘|주세요|줘요|할 수 있나요|수 있나요|수 있을까요|수 있어요|싶어요|예요|이에요|요)[?.!~ ]*$/;
+const STOP_WORDS = new Set(['좀', '제', '저', '혹시', '그', '이거', '저거', '것', '거', '건', '수', '줄', '더', '또', '꼭', '다', '그냥', '지금', '저기', '음']);
+
+function stem(word: string): string {
+  let t = word.replace(/(으로|에서|에게|까지|부터|이나|이랑|랑|을|를|이|가|은|는|에|의|도|만|로|과|와)$/, '');
+  if (t.length >= 3) t = t.replace(/(한|할|하는|했던|된|되는|하고|해서)$/, '');
+  return t.length ? t : word;
+}
+
+/** 문장을 비교할 낱말들로 바꾼다 */
+export function tokens(text: string, entities: Entity[]): string[] {
+  let t = String(text || '');
+  extractEntities(t, entities).sort((a, b) => b.s - a.s).forEach((g) => { t = t.slice(0, g.s) + ' ' + t.slice(g.e); });
+  t = t.trim().replace(TAIL, '').trim().replace(TAIL, '');
+  return t.split(/[\s.,!?~'"“”‘’()]+/).filter(Boolean).map(stem).filter((w) => w && !STOP_WORDS.has(w));
+}
+
+/** 한글 한 글자의 첫소리 번호(한글이 아니면 -1) */
+const firstSound = (ch: string) => { const c = ch.charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 ? Math.floor(c / 588) : -1; };
+
+/** 두 낱말이 같은 말인가: 같으면 1, 앞 두 글자가 같으면 0.85, 첫 글자가 같고 둘째 글자의 첫소리가 같으면(바꾸 · 바꿀 · 바꿔) 0.7 */
+export function wordSim(a: string, b: string): number {
+  if (a === b) return 1;
+  const n = Math.min(a.length, b.length);
+  let k = 0;
+  while (k < n && a[k] === b[k]) k++;
+  if (k >= 2) return 0.85;
+  if (k === 1 && n >= 2 && firstSound(a[1]) >= 0 && firstSound(a[1]) === firstSound(b[1])) return 0.7;
+  return 0;
+}
+
+/** 두 문장(낱말 묶음)이 얼마나 닮았나: 낱말을 하나씩 짝지어 더하고, 긴 쪽 길이로 나눈다 */
+export function sentenceSim(A: string[], B: string[]): number {
+  if (!A.length || !B.length) return 0;
+  const used = new Set<number>();
+  let sum = 0;
+  A.forEach((a) => {
+    let best = 0, bi = -1;
+    B.forEach((b, i) => { if (used.has(i)) return; const s = wordSim(a, b); if (s > best) { best = s; bi = i; } });
+    if (bi >= 0) { used.add(bi); sum += best; }
+  });
+  return sum / Math.max(A.length, B.length);
+}
+
+export interface Scored { intent: Intent; conf: number; example: string }
+
+/** 인텐트 후보를 확신도 순으로. 학습 전 예시는 쓰지 않는다. */
+export function scoreIntents(text: string, intents: Intent[], entities: Entity[]): Scored[] {
+  const q = tokens(text, entities);
+  return intents.map((intent) => {
+    let best = 0, example = '';
+    intent.examples.filter((e) => e.trained).forEach((e) => { const s = sentenceSim(q, tokens(e.text, entities)); if (s > best) { best = s; example = e.text; } });
+    return { intent, conf: Math.min(0.99, Math.round(best * 100) / 100), example };
+  }).sort((a, b) => b.conf - a.conf);
+}
+
+export const DEFAULT_NLU: Nlu = { ok: 0.6, ask: 0.4 };
+export type Band = 'ok' | 'ask' | 'fail';
+/** 확신 기준 이상이면 바로 시작(ok), 되묻기 기준 이상이면 되묻고(ask), 그 아래면 못 알아들은 것(fail) */
+export const bandOf = (nlu: Nlu | undefined, conf: number): Band => { const n = nlu || DEFAULT_NLU; return conf >= n.ok ? 'ok' : conf >= n.ask ? 'ask' : 'fail'; };
