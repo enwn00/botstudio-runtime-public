@@ -3,10 +3,10 @@
 import { ENDABLE, partById, searchDocs, type Reservation } from './catalog.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
-import { entityName, isMasked, maskValue } from './nlu.ts';
-import { branchTrue, classify, evalRow, type Branch, type Classified } from './rules.ts';
+import { entityName, isMasked, maskValue, type Found } from './nlu.ts';
+import { branchTrue, classify, evalRow, type Branch } from './rules.ts';
 import { curBot, flowById, phoneKey } from './context.ts';
-import type { Bot, Flow, GNode, Graph } from './types.ts';
+import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
 
 export interface Msg {
   who: 'me' | 'bot' | 'sys' | 'form' | 'list';
@@ -227,20 +227,32 @@ const flowOfKind = (bot: Bot, kind: Flow['kind']) => bot.flows.find((f) => f.kin
 export const CONFIRM_REPLIES = ['네, 맞아요', '아니에요'];
 
 /** 인텐트의 슬롯을 발화에서 뽑은 엔터티 값으로 채운다. 개인정보는 가려서 넣는다. */
-function fillSlots(s: Session, bot: Bot, c: Extract<Classified, { kind: 'intent' }>) {
+function fillSlots(s: Session, it: Intent, ents: Found[]) {
   const got: string[] = [];
-  c.it.slots.forEach((slot) => {
-    const g = c.ents.find((x) => x.entity === slot.entity); if (!g) return;
+  it.slots.forEach((slot) => {
+    const g = ents.find((x) => x.entity === slot.entity); if (!g) return;
     s.vars[slot.name] = isMasked(g.entity) ? maskValue(g.value) : g.value;
     got.push(`${slot.name}=${s.vars[slot.name]}`);
   });
   if (got.length) tr(s, '슬롯', got.join(', '));
 }
 
-/** 되물음에 답했을 때 — 맞다고 하면 그 인텐트로, 아니라고 하면 처음 한 말을 못 알아들은 것으로 처리한다. */
-function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: string }, text: string) {
+const YES = /^((네|넵|넹|예|응)+(맞아요?|맞습니다|그래요?|좋아요|부탁해요|부탁드려요|부탁합니다|해주세요)?|맞아요?|맞습니다|그래요?|좋아요)$/;
+const NO = /^(아니(요|에요|예요|야)?|아뇨|아닌데요?|아닙니다|틀렸어요?|틀려요)$/;
+/**
+ * 되물음에 한 말을 읽는다. 「네」 · 「아니요」로 볼 수 있는 짧은 답만 답으로 본다 —
+ * 글머리만 보면 「예전에 결제한 거 …」 · 「응급 상황이라 …」도 「네」가 된다. 답이 아닌 말(null)은 새 문의로 처리한다.
+ */
+export function confirmAnswer(text: string): 'yes' | 'no' | null {
+  const t = String(text).replace(/[\s.,!?~]/g, '');
+  return YES.test(t) ? 'yes' : NO.test(t) ? 'no' : null;
+}
+
+/** 되물음에 답했을 때 — 맞다고 하면 처음 한 말로 그 인텐트를 시작하고, 아니라고 하면 처음 한 말을 못 알아들은 것으로 처리한다. */
+function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: string }, yes: boolean) {
   s.wait = null;
-  if (/^(네|예|넵|응|맞)/.test(text)) {
+  s.vars.sys_utterance = w.text;
+  if (yes) {
     const it = bot.intents.find((i) => i.name === w.intent);
     const fl = it && bot.flows.find((f) => f.kind === '일반' && f.active && startIntent(f) === it.name);
     tr(s, '되물음', `맞다고 답함 → #${w.intent}`);
@@ -248,26 +260,33 @@ function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: string }
     if (it && it.answer) { say(s, 'bot', it.answer, { via: `간편 답변 · #${it.name}` }); return; }
   } else tr(s, '되물음', '아니라고 답함');
   const fb = flowOfKind(bot, '폴백');
-  if (fb) { s.vars.sys_utterance = w.text; run(s, fb.id, startOfFlow(s, fb)); return; }
+  if (fb) { run(s, fb.id, startOfFlow(s, fb)); return; }
   say(s, 'bot', '다시 한번 말씀해 주세요.');
 }
 
 /**
  * 고객이 글을 쳤을 때.
  * 보기 고르기 → 되물음에 답하기 → 상담사 → 인텐트(확신) → 문서 → 인텐트(되묻기 구간이면 되묻는다) → 「못 알아들었을 때」 흐름(kind '폴백').
+ * 되물음에 「네」 · 「아니요」가 아닌 말을 하면 되물음을 접고 그 말을 새 문의로 처리한다(상담사를 찾거나 다른 것을 물은 경우).
  * 시나리오 중간(입력 폼 · 목록 · 보기에서 기다리는 중)에는 되묻지 않고, 문서로 답한 뒤 하던 단계로 돌아온다.
  */
 export function userText(s: Session, raw: string) {
   const text = String(raw).trim(); if (!text) return;
   say(s, 'me', text);
   s.vars.sys_utterance = text;
-  const bot = curBot(), w = s.wait;
+  const bot = curBot();
+  let w = s.wait;
+  if (w && w.type === 'confirm') {
+    const answer = confirmAnswer(text);
+    if (answer) { answerConfirm(s, bot, w, answer === 'yes'); return; }
+    tr(s, '되물음', '답 대신 다른 말을 함 → 새 문의로 처리');
+    s.wait = null; w = null;
+  }
   if (w && w.type === 'choice') {
     const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node)!;
     const opt = (n.cfg.options || []).find((o: { label: string }) => o.label === text || text.includes(o.label));
     if (opt) { choose(s, opt.label, true); return; }
   }
-  if (w && w.type === 'confirm') { answerConfirm(s, bot, w, text); return; }
   let c = classify(text, bot);
   // 시작 인사의 메뉴에서 기다리는 것은 「시나리오 중간」으로 보지 않는다 — 거기서 한 말은 새 문의다
   const midScenario = !!w && flowById(w.flow)?.kind !== '시작';
@@ -281,7 +300,7 @@ export function userText(s: Session, raw: string) {
     say(s, 'bot', `「${c.intent}」${eulreul(c.intent)} 도와드릴까요?`, { via: `되물음 · 확신도 ${c.conf.toFixed(2)}`, replies: CONFIRM_REPLIES });
     s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1 }; return;
   }
-  if (c.kind === 'intent') fillSlots(s, bot, c);
+  if (c.kind === 'intent') fillSlots(s, c.it, c.ents);
   if (c.kind === 'intent' && !c.flow && c.it.answer) {
     say(s, 'bot', c.it.answer, { via: `간편 답변 · #${c.intent}` });
     if (w) resumePending(s);

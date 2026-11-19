@@ -39,6 +39,51 @@ test('되물음에 아니라고 하면 못 알아들은 것으로 안내한다',
   assert.equal(answered.ended, true);
 });
 
+test('되물음 중에 상담사를 찾으면 되물음을 접고 상담사 연결로 간다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('시간 좀 바꿀 수 있을까요');
+
+  const answered = await t.say('상담사 연결해 주세요');
+
+  assert.equal(t.botTexts().at(-1), '상담사에게 연결할게요.');
+  assert.notEqual(answered.wait?.type, 'confirm');
+});
+
+test('되물음 중에 다른 것을 물으면 그 말에 답한다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('시간 좀 바꿀 수 있을까요');
+
+  await t.say('요금이 얼마예요');
+
+  assert.match(t.botTexts().at(-1)!, /^이용권은 1일권 2만 원/);
+});
+
+test('「예 · 응」으로 시작할 뿐인 다른 말은 「네」로 듣지 않는다', async () => {
+  for (const other of ['예전에 결제한 거 영수증 주세요', '응급 상황이에요', '맞춤 상담 되나요']) {
+    const { app } = await serve();
+    const t = await talk(app);
+    await t.say('시간 좀 바꿀 수 있을까요');
+
+    const answered = await t.say(other);
+
+    assert.notEqual(answered.messages.at(-1)!.type, 'form', `「${other}」에 예약 변경을 시작하면 안 된다`);
+  }
+});
+
+test('짧게 「네」 · 「넵 맞아요」라고 쳐도 맞다는 답으로 듣는다', async () => {
+  for (const yes of ['네', '넵 맞아요', '예 부탁드려요', '맞아요!']) {
+    const { app } = await serve();
+    const t = await talk(app);
+    await t.say('시간 좀 바꿀 수 있을까요');
+
+    const started = await t.say(yes);
+
+    assert.equal(started.wait?.type, 'form', `「${yes}」`);
+  }
+});
+
 test('시나리오가 없는 인텐트는 간편 답변으로 바로 답한다', async () => {
   const { app } = await serve();
   const t = await talk(app);
