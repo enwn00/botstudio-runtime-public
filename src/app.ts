@@ -61,6 +61,20 @@ export function buildApp({ store, internalSecret, logger = false }: AppOptions):
     return bot;
   };
 
+  // 프레임워크가 내는 오류(깨진 JSON · 빈 본문 · 없는 주소 …)도 사람이 읽을 문장으로 돌려준다 — 챗봇 화면은 message 를 그대로 보여 준다
+  const REQUEST_ERRORS: Record<string, string> = {
+    FST_ERR_CTP_INVALID_JSON_BODY: '요청 본문이 올바른 JSON 이 아닙니다.',
+    FST_ERR_CTP_EMPTY_JSON_BODY: '요청 본문이 비어 있습니다.',
+    FST_ERR_CTP_INVALID_MEDIA_TYPE: 'Content-Type 은 application/json 이어야 합니다.',
+    FST_ERR_CTP_BODY_TOO_LARGE: '요청이 너무 큽니다.',
+  };
+  app.setErrorHandler((error: { code?: string; statusCode?: number }, request, reply) => {
+    const status = error.statusCode ?? 500;
+    if (status >= 500) { request.log.error(error); return fail(reply, 500, '잠시 문제가 생겼어요. 다시 시도해 주세요.'); }
+    return fail(reply, status, REQUEST_ERRORS[error.code ?? ''] ?? '요청을 처리할 수 없습니다.');
+  });
+  app.setNotFoundHandler((_request, reply) => fail(reply, 404, '없는 주소입니다.'));
+
   app.get('/health', async () => ({ ok: true, service: 'botstudio-runtime', node: process.version }));
 
   /* ── 내부 API: 설계 서비스가 공개 스냅샷을 넘긴다 ── */

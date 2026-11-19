@@ -141,6 +141,23 @@ test('모양이 틀린 입력은 422 와 이유를 돌려준다', async () => {
   assert.deepEqual(noText.json().errors, ['text 에 보낼 말을 넣어 주세요.']);
 });
 
+test('깨진 JSON · 빈 본문 · 없는 주소에도 사람이 읽을 문장으로 답한다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  const post = (payload: string) => app.inject({ method: 'POST', url: `/v1/sessions/${t.id}/input`, headers: { 'content-type': 'application/json' }, payload });
+
+  const broken = await post('{bad');
+  const empty = await post('');
+  const nowhere = await app.inject({ method: 'GET', url: '/nope' });
+
+  assert.equal(broken.statusCode, 400);
+  assert.deepEqual(broken.json(), { message: '요청 본문이 올바른 JSON 이 아닙니다.' });
+  assert.equal(empty.statusCode, 400);
+  assert.deepEqual(empty.json(), { message: '요청 본문이 비어 있습니다.' });
+  assert.equal(nowhere.statusCode, 404);
+  assert.deepEqual(nowhere.json(), { message: '없는 주소입니다.' });
+});
+
 test('지금 받을 수 없는 입력은 409 로 거절하고 대화를 바꾸지 않는다', async () => {
   const { app, store } = await serve();
   const t = await talk(app);
