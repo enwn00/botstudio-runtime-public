@@ -1,6 +1,6 @@
 // 발화에서 엔터티를 뽑고, 예시 문장과 얼마나 닮았는지로 인텐트를 고른다(낱말 단위).
 // 언어 모델을 붙이기 전의 구현이다 — 같은 입력에 늘 같은 결과가 나오고, 어느 예시와 닮아서 골랐는지 보여 줄 수 있다.
-// botstudio-admin 과 botstudio-chat 에 같은 사본이 있다.
+// botstudio-runtime(대화 실행 서비스)과 botstudio-admin(테스트 탭)에 같은 사본이 있다 — 고칠 때는 두 곳을 같이 고친다.
 import type { Entity, Intent, Nlu } from './types.ts';
 
 /** 기본 엔터티 — 봇마다 만들지 않아도 쓸 수 있다. id 는 서버(BotNlu::SYSTEM_ENTITIES)와 같다. */
@@ -50,8 +50,12 @@ export function extractEntities(text: string, entities: Entity[]): Found[] {
 const TAIL = /(하고 ?싶어요|하고 ?싶은데요|고 ?싶어요|고 ?싶은데요|고 ?싶은데|해 ?주세요|해 ?줘요|해 ?줘|하려고요|하려면 어떻게 해요|어떻게 해요|어떻게 하나요|가능한가요|가능해요|되나요|인가요|있나요|있어요|궁금해요|알려 ?주세요|알려 ?줘|주세요|줘요|할 수 있나요|수 있나요|수 있을까요|수 있어요|싶어요|예요|이에요|요)[?.!~ ]*$/;
 const STOP_WORDS = new Set(['좀', '제', '저', '혹시', '그', '이거', '저거', '것', '거', '건', '수', '줄', '더', '또', '꼭', '다', '그냥', '지금', '저기', '음']);
 
+const PARTICLE = /(으로|에서|에게|까지|부터|이나|이랑|랑|을|를|이|가|은|는|에|의|도|만|로|과|와)$/;
+/** 조사뿐인 조각 — 엔터티를 지우고 나면 「2시에」의 「에」처럼 조사만 남는다. 낱말로 세지 않는다 */
+const ONLY_PARTICLE = new RegExp(`^${PARTICLE.source.slice(0, -1)}$`);
+
 function stem(word: string): string {
-  let t = word.replace(/(으로|에서|에게|까지|부터|이나|이랑|랑|을|를|이|가|은|는|에|의|도|만|로|과|와)$/, '');
+  let t = word.replace(PARTICLE, '');
   if (t.length >= 3) t = t.replace(/(한|할|하는|했던|된|되는|하고|해서)$/, '');
   return t.length ? t : word;
 }
@@ -61,20 +65,28 @@ export function tokens(text: string, entities: Entity[]): string[] {
   let t = String(text || '');
   extractEntities(t, entities).sort((a, b) => b.s - a.s).forEach((g) => { t = t.slice(0, g.s) + ' ' + t.slice(g.e); });
   t = t.trim().replace(TAIL, '').trim().replace(TAIL, '');
-  return t.split(/[\s.,!?~'"“”‘’()]+/).filter(Boolean).map(stem).filter((w) => w && !STOP_WORDS.has(w));
+  return t.split(/[\s.,!?~'"“”‘’()]+/).filter((w) => w && !ONLY_PARTICLE.test(w)).map(stem).filter((w) => w && !STOP_WORDS.has(w));
 }
 
-/** 한글 한 글자의 첫소리 번호(한글이 아니면 -1) */
-const firstSound = (ch: string) => { const c = ch.charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 ? Math.floor(c / 588) : -1; };
+/** 한글 한 글자의 첫소리 · 가운뎃소리 번호(한글이 아니면 null) */
+const sounds = (ch: string) => { const c = ch.charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 ? { first: Math.floor(c / 588), mid: Math.floor((c % 588) / 28) } : null; };
+/** 활용하면서 바뀌는 모음 짝(가운뎃소리 번호): ㅜ·ㅝ(바꾸 → 바꿔), ㅗ·ㅘ(보 → 봐), ㅣ·ㅕ(알리 → 알려), ㅡ·ㅓ(쓰 → 써), ㅡ·ㅏ(바쁘 → 바빠), ㅏ·ㅐ(하 → 해), ㅚ·ㅙ(되 → 돼) */
+const VOWEL_PAIRS = new Set(['13-14', '8-9', '6-20', '4-18', '0-18', '0-1', '10-11']);
+/** 둘째 글자가 같은 말의 활용으로 볼 만큼 닮았는가 — 첫소리가 같고, 모음이 같거나 활용 짝이어야 한다(꾸 · 꿀 · 꿔). 첫소리만 같은 것(구 · 게 · 격)은 다른 말이다 */
+function sameStemSound(a: string, b: string): boolean {
+  const x = sounds(a), y = sounds(b);
+  if (!x || !y || x.first !== y.first) return false;
+  return x.mid === y.mid || VOWEL_PAIRS.has(`${Math.min(x.mid, y.mid)}-${Math.max(x.mid, y.mid)}`);
+}
 
-/** 두 낱말이 같은 말인가: 같으면 1, 앞 두 글자가 같으면 0.85, 첫 글자가 같고 둘째 글자의 첫소리가 같으면(바꾸 · 바꿀 · 바꿔) 0.7 */
+/** 두 낱말이 같은 말인가: 같으면 1, 앞 두 글자가 같으면 0.85, 첫 글자가 같고 둘째 글자가 활용으로 볼 만큼 닮았으면(바꾸 · 바꿀 · 바꿔) 0.7 */
 export function wordSim(a: string, b: string): number {
   if (a === b) return 1;
   const n = Math.min(a.length, b.length);
   let k = 0;
   while (k < n && a[k] === b[k]) k++;
   if (k >= 2) return 0.85;
-  if (k === 1 && n >= 2 && firstSound(a[1]) >= 0 && firstSound(a[1]) === firstSound(b[1])) return 0.7;
+  if (k === 1 && n >= 2 && sameStemSound(a[1], b[1])) return 0.7;
   return 0;
 }
 
@@ -93,14 +105,20 @@ export function sentenceSim(A: string[], B: string[]): number {
 
 export interface Scored { intent: Intent; conf: number; example: string }
 
-/** 인텐트 후보를 확신도 순으로. 학습 전 예시는 쓰지 않는다. */
+/**
+ * 인텐트 후보를 확신도 순으로. 학습 전 예시는 쓰지 않는다.
+ * 확신도가 같으면 발화에 나온 엔터티를 슬롯으로 더 많이 받는 인텐트가 먼저다 —
+ * 「강남점 대회의실 내일 오후 2시에 예약하고 싶어요」는 낱말로는 「예약」뿐이지만, 회의실 종류와 시간을 받는 쪽이 맞는 인텐트다.
+ */
 export function scoreIntents(text: string, intents: Intent[], entities: Entity[]): Scored[] {
   const q = tokens(text, entities);
+  const said = new Set(extractEntities(text, entities).map((g) => g.entity));
+  const covers = (intent: Intent) => intent.slots.filter((slot) => said.has(slot.entity)).length;
   return intents.map((intent) => {
     let best = 0, example = '';
     intent.examples.filter((e) => e.trained).forEach((e) => { const s = sentenceSim(q, tokens(e.text, entities)); if (s > best) { best = s; example = e.text; } });
     return { intent, conf: Math.min(0.99, Math.round(best * 100) / 100), example };
-  }).sort((a, b) => b.conf - a.conf);
+  }).sort((a, b) => b.conf - a.conf || covers(b.intent) - covers(a.intent));
 }
 
 export const DEFAULT_NLU: Nlu = { ok: 0.6, ask: 0.4 };
