@@ -71,9 +71,11 @@ export function allVars(flow: Flow, bot: Bot | undefined = currentBot()): Record
 
 export function botVarUsage(bot: Bot): Record<string, { label: string; made: string[]; used: string[] }> {
   const out: Record<string, { label: string; made: string[]; used: string[] }> = {};
+  // 한 노드가 같은 변수를 여러 번 써도(입력 폼의 「보이는 조건」 셋이 같은 항목을 볼 때처럼) 자리는 한 번만 적는다
+  const once = (list: string[], where: string) => { if (!list.includes(where)) list.push(where); };
   bot.flows.forEach((f) => f.graph.nodes.forEach((n) => {
-    varsProduced(n, bot).forEach((v) => { (out[v.key] = out[v.key] || { label: v.label, made: [], used: [] }).made.push(`${f.name} › ${n.title}`); });
-    varsUsed(n).forEach((v) => { (out[v.key] = out[v.key] || { label: v.key, made: [], used: [] }).used.push(`${f.name} › ${n.title}`); });
+    varsProduced(n, bot).forEach((v) => once((out[v.key] = out[v.key] || { label: v.label, made: [], used: [] }).made, `${f.name} › ${n.title}`));
+    varsUsed(n).forEach((v) => once((out[v.key] = out[v.key] || { label: v.key, made: [], used: [] }).used, `${f.name} › ${n.title}`));
   }));
   return out;
 }
