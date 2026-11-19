@@ -94,6 +94,9 @@ export function buildApp({ store, internalSecret, logger = false }: AppOptions):
       return { botId: snapshot.botId, release: snapshot.release, current, serving: current === snapshot.release };
     });
 
+    // 실행 서비스가 가진 봇과 지금 릴리스 — 설계 서비스가 지운 봇이 남아 있는지 견줄 때 본다
+    internal.get('/bots', async () => ({ bots: (await store.currentReleases()).map((s) => ({ id: s.botId, release: s.release })) }));
+
     internal.delete<{ Params: { botId: string } }>('/bots/:botId', async (request) => {
       await store.removeBot(request.params.botId);
       for (const key of [...bots.keys()]) if (key.startsWith(request.params.botId + ':')) bots.delete(key);

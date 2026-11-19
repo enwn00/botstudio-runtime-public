@@ -79,6 +79,17 @@ test('봇을 내리면 목록에서 빠지고 새 대화를 시작할 수 없다
   assert.equal(session.statusCode, 404);
 });
 
+test('내부 API 로 가진 봇과 지금 릴리스를 알려 준다 — 흐름이 없는 봇도 빠뜨리지 않는다', async () => {
+  const { app, put } = await serve();
+  await put({ ...fixture(), botId: 'b2', name: '빈 봇', flows: [] });
+
+  const listed = await app.inject({ method: 'GET', url: '/internal/bots', headers: { 'x-internal-secret': SECRET } });
+  const refused = await app.inject({ method: 'GET', url: '/internal/bots' });
+
+  assert.deepEqual(listed.json(), { bots: [{ id: 'b1', release: fixture().release }, { id: 'b2', release: fixture().release }] });
+  assert.equal(refused.statusCode, 401);
+});
+
 test('없는 봇은 404 로 답한다', async () => {
   const { app } = await serve();
 
