@@ -1,18 +1,22 @@
-import mysql, { type Pool, type RowDataPacket } from 'mysql2/promise';
+import mysql, { type Pool, type PoolConnection, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import type { Snapshot } from '../snapshot.ts';
 import { Conflict, type SessionRecord, type Store } from './store.ts';
 
 export interface MysqlConfig { host: string; port: number; user: string; password: string; database: string }
 
-const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS bot_releases (
+/**
+ * 테이블을 만들고 바꾸는 단계. 순서대로 한 번씩만 실행하고, 어디까지 했는지 schema_migrations 에 적는다.
+ * 이미 나간 단계는 고치지 않는다 — 바꿀 것이 생기면 맨 뒤에 새 단계를 붙인다.
+ */
+const schemaSteps = (t: Tables): string[] => [
+  `CREATE TABLE IF NOT EXISTS ${t.releases} (
     bot_id VARCHAR(40) NOT NULL,
     release_no INT UNSIGNED NOT NULL,
     snapshot JSON NOT NULL,
     received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (bot_id, release_no)
   )`,
-  `CREATE TABLE IF NOT EXISTS sessions (
+  `CREATE TABLE IF NOT EXISTS ${t.sessions} (
     id CHAR(32) NOT NULL PRIMARY KEY,
     bot_id VARCHAR(40) NOT NULL,
     release_no INT UNSIGNED NOT NULL,
@@ -24,64 +28,125 @@ const SCHEMA = [
   )`,
 ];
 
+interface Tables { releases: string; sessions: string; migrations: string }
+
+const tablesOf = (prefix: string): Tables => ({ releases: `${prefix}bot_releases`, sessions: `${prefix}sessions`, migrations: `${prefix}schema_migrations` });
+
 /** MySQL 저장소. 실행 서비스만 쓰는 DB 를 따로 둔다 — 설계 서비스의 DB 와 테이블을 나누지 않는다. */
 export class MysqlStore implements Store {
   private pool: Pool;
+  private t: Tables;
 
-  private constructor(pool: Pool) { this.pool = pool; }
+  private constructor(pool: Pool, tables: Tables) {
+    this.pool = pool;
+    this.t = tables;
+  }
 
-  /** 연결하고 테이블이 없으면 만든다 */
-  static async open(config: MysqlConfig): Promise<MysqlStore> {
+  /**
+   * 연결하고, 아직 실행하지 않은 스키마 단계를 실행한다.
+   * tablePrefix 를 주면 그 이름을 앞에 붙인 테이블을 쓴다 — 테스트가 실제 대화가 든 테이블을 건드리지 않게 하는 데 쓴다.
+   */
+  static async open(config: MysqlConfig, tablePrefix = ''): Promise<MysqlStore> {
+    if (!/^[a-z0-9_]{0,20}$/.test(tablePrefix)) throw new Error('테이블 앞 이름은 영문 소문자 · 숫자 · 밑줄 20자까지입니다.');
     const pool = mysql.createPool({ ...config, connectionLimit: 10, charset: 'utf8mb4' });
-    for (const sql of SCHEMA) await pool.query(sql);
-    return new MysqlStore(pool);
+    const tables = tablesOf(tablePrefix);
+    try {
+      await migrate(pool, tables);
+    } catch (error) {
+      await pool.end();
+      throw error;
+    }
+    return new MysqlStore(pool, tables);
   }
 
   async putRelease(snapshot: Snapshot): Promise<number> {
     await this.pool.execute(
-      'INSERT INTO bot_releases (bot_id, release_no, snapshot) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE snapshot = VALUES(snapshot)',
+      `INSERT INTO ${this.t.releases} (bot_id, release_no, snapshot) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE snapshot = VALUES(snapshot)`,
       [snapshot.botId, snapshot.release, JSON.stringify(snapshot)],
     );
-    const [rows] = await this.pool.execute<RowDataPacket[]>('SELECT MAX(release_no) AS current FROM bot_releases WHERE bot_id = ?', [snapshot.botId]);
+    const [rows] = await this.pool.execute<RowDataPacket[]>(`SELECT MAX(release_no) AS current FROM ${this.t.releases} WHERE bot_id = ?`, [snapshot.botId]);
     return Number(rows[0].current);
   }
 
   async currentRelease(botId: string): Promise<Snapshot | null> {
-    const [rows] = await this.pool.execute<RowDataPacket[]>('SELECT snapshot FROM bot_releases WHERE bot_id = ? ORDER BY release_no DESC LIMIT 1', [botId]);
+    const [rows] = await this.pool.execute<RowDataPacket[]>(`SELECT snapshot FROM ${this.t.releases} WHERE bot_id = ? ORDER BY release_no DESC LIMIT 1`, [botId]);
     return rows.length ? (rows[0].snapshot as Snapshot) : null;
   }
 
   async release(botId: string, release: number): Promise<Snapshot | null> {
-    const [rows] = await this.pool.execute<RowDataPacket[]>('SELECT snapshot FROM bot_releases WHERE bot_id = ? AND release_no = ?', [botId, release]);
+    const [rows] = await this.pool.execute<RowDataPacket[]>(`SELECT snapshot FROM ${this.t.releases} WHERE bot_id = ? AND release_no = ?`, [botId, release]);
     return rows.length ? (rows[0].snapshot as Snapshot) : null;
   }
 
   async currentReleases(): Promise<Snapshot[]> {
     const [rows] = await this.pool.query<RowDataPacket[]>(
-      'SELECT r.snapshot FROM bot_releases r JOIN (SELECT bot_id, MAX(release_no) AS latest FROM bot_releases GROUP BY bot_id) m ON m.bot_id = r.bot_id AND m.latest = r.release_no ORDER BY r.bot_id',
+      `SELECT r.snapshot FROM ${this.t.releases} r
+       JOIN (SELECT bot_id, MAX(release_no) AS latest FROM ${this.t.releases} GROUP BY bot_id) m ON m.bot_id = r.bot_id AND m.latest = r.release_no
+       ORDER BY r.bot_id`,
     );
     return rows.map((row) => row.snapshot as Snapshot);
   }
 
   async removeBot(botId: string): Promise<void> {
-    await this.pool.execute('DELETE FROM bot_releases WHERE bot_id = ?', [botId]);
+    await this.pool.execute(`DELETE FROM ${this.t.releases} WHERE bot_id = ?`, [botId]);
   }
 
   async createSession(record: SessionRecord): Promise<void> {
-    await this.pool.execute('INSERT INTO sessions (id, bot_id, release_no, rev, state) VALUES (?, ?, ?, ?, ?)', [record.id, record.botId, record.release, record.rev, JSON.stringify(record.state)]);
+    await this.pool.execute(
+      `INSERT INTO ${this.t.sessions} (id, bot_id, release_no, rev, state) VALUES (?, ?, ?, ?, ?)`,
+      [record.id, record.botId, record.release, record.rev, JSON.stringify(record.state)],
+    );
   }
 
   async session(id: string): Promise<SessionRecord | null> {
-    const [rows] = await this.pool.execute<RowDataPacket[]>('SELECT id, bot_id, release_no, rev, state FROM sessions WHERE id = ?', [id]);
+    const [rows] = await this.pool.execute<RowDataPacket[]>(`SELECT id, bot_id, release_no, rev, state FROM ${this.t.sessions} WHERE id = ?`, [id]);
     if (!rows.length) return null;
     const row = rows[0];
     return { id: row.id, botId: row.bot_id, release: Number(row.release_no), rev: Number(row.rev), state: row.state as SessionRecord['state'] };
   }
 
   async saveSession(record: SessionRecord): Promise<void> {
-    const [result] = await this.pool.execute<mysql.ResultSetHeader>('UPDATE sessions SET state = ?, rev = rev + 1 WHERE id = ? AND rev = ?', [JSON.stringify(record.state), record.id, record.rev]);
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `UPDATE ${this.t.sessions} SET state = ?, rev = rev + 1 WHERE id = ? AND rev = ?`,
+      [JSON.stringify(record.state), record.id, record.rev],
+    );
     if (result.affectedRows !== 1) throw new Conflict('다른 요청이 먼저 이 대화를 바꿨습니다.');
   }
 
-  async close(): Promise<void> { await this.pool.end(); }
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
 }
+
+/** 아직 실행하지 않은 스키마 단계를 순서대로 실행한다. 인스턴스 둘이 함께 떠도 한쪽만 실행하게 이름 있는 잠금을 잡는다. */
+async function migrate(pool: Pool, t: Tables): Promise<void> {
+  const connection = await pool.getConnection();
+  const lockName = `${t.migrations}:lock`;
+  try {
+    const [locked] = await connection.query<RowDataPacket[]>('SELECT GET_LOCK(?, 30) AS ok', [lockName]);
+    if (Number(locked[0].ok) !== 1) throw new Error('스키마를 바꾸는 다른 인스턴스를 기다리다 시간이 넘었습니다.');
+    try {
+      await runSteps(connection, t);
+    } finally {
+      await connection.query('SELECT RELEASE_LOCK(?)', [lockName]);
+    }
+  } finally {
+    connection.release();
+  }
+}
+
+async function runSteps(connection: PoolConnection, t: Tables): Promise<void> {
+  await connection.query(
+    `CREATE TABLE IF NOT EXISTS ${t.migrations} (version INT UNSIGNED NOT NULL PRIMARY KEY, applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+  );
+  const [rows] = await connection.query<RowDataPacket[]>(`SELECT COALESCE(MAX(version), 0) AS version FROM ${t.migrations}`);
+  const applied = Number(rows[0].version);
+  const steps = schemaSteps(t);
+  for (let version = applied + 1; version <= steps.length; version++) {
+    await connection.query(steps[version - 1]);
+    await connection.query(`INSERT INTO ${t.migrations} (version) VALUES (?)`, [version]);
+  }
+}
+
+/** 스키마 단계의 수 — 테스트가 모두 실행됐는지 볼 때 쓴다 */
+export const SCHEMA_VERSION = schemaSteps(tablesOf('')).length;
