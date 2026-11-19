@@ -1,0 +1,53 @@
+# 대화 실행 서비스 검사 — main 에 올리거나 PR 을 열 때 타입 검사 · 린트 · 테스트를 돌린다.
+# MySQL 을 함께 띄워 저장소 테스트도 MySQL 로 돌린다(test_ 로 시작하는 테이블을 쓴다).
+name: 검사
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:26.10.0
+        env:
+          MYSQL_DATABASE: botstudio_runtime
+          MYSQL_USER: runtime
+          MYSQL_PASSWORD: runtime_ci
+          MYSQL_ROOT_PASSWORD: root_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot_ci --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=40
+    env:
+      RUNTIME_DB_HOST: 127.0.0.1
+      RUNTIME_DB_PORT: '3306'
+      RUNTIME_DB_USER: runtime
+      RUNTIME_DB_PASSWORD: runtime_ci
+      RUNTIME_DB_NAME: botstudio_runtime
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: npm
+
+      - name: 의존성 설치
+        run: npm ci --no-audit --no-fund
+
+      - name: 타입 검사
+        run: npm run typecheck
+
+      - name: 린트
+        run: npm run lint
+
+      - name: 테스트
+        run: npm test
