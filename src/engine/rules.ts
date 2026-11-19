@@ -1,6 +1,7 @@
 // 변수 · 조건 · 검사 · 발화 나누기. 서버(GraphValidator)는 이 중 저장 · 공개를 막는 일부만 다시 본다.
+// 서버가 공개를 막는 것은 여기서도 오류(err)로 보여 준다 — 화면이 「공개는 된다」고 했는데 서버가 거절하는 일이 없게 한다.
 import { ENDABLE, LIST_COLUMNS, partById, portTone, portsOf, searchDocs, type Doc } from './catalog.ts';
-import { ancestors, edgeFrom, reachable, startIntent } from './graph.ts';
+import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
 import { eulreul, euro, iga } from './josa.ts';
 import { bandOf, entityName, extractEntities, scoreIntents, type Found } from './nlu.ts';
 import { curBot } from './context.ts';
@@ -194,16 +195,21 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         if (!vars[c.source] || vars[c.source].type !== 'list') out.push({ level: 'err', node: n.id, text: `${T}의 원본 「${c.source || ''}」는 목록 변수가 아닙니다` });
         break;
       case 'choice': if (!(c.options || []).length) out.push({ level: 'err', node: n.id, text: `${T}에 보기가 없습니다` }); break;
-      case 'jump':
-        if (!c.flow || !flowById(c.flow)) out.push({ level: 'err', node: n.id, text: `${T}: 넘어갈 시나리오를 고르세요` });
-        else if (c.flow === flow.id) out.push({ level: 'err', node: n.id, text: `${T}: 자기 자신으로는 넘어갈 수 없습니다` });
-        else if (flowById(c.flow)!.kind === '모듈') out.push({ level: 'err', node: n.id, text: `${T}: 모듈로는 넘어갈 수 없습니다. 「모듈 호출」 노드를 쓰세요` });
+      case 'jump': {
+        const target = c.flow ? flowById(c.flow) : undefined;
+        if (!target) out.push({ level: 'err', node: n.id, text: `${T}: 넘어갈 시나리오를 고르세요` });
+        else if (target.id === flow.id) out.push({ level: 'err', node: n.id, text: `${T}: 자기 자신으로는 넘어갈 수 없습니다` });
+        else if (target.kind === '모듈') out.push({ level: 'err', node: n.id, text: `${T}: 모듈로는 넘어갈 수 없습니다. 「모듈 호출」 노드를 쓰세요` });
+        // 고객에게는 공개되고 켜진 시나리오만 나간다 — 그렇지 않은 곳으로 넘어가면 그 자리에서 대화가 끝난다
+        else if (!target.live) out.push({ level: 'err', node: n.id, text: `${T}: 넘어갈 시나리오 「${target.name}」 공개 전입니다. 그 시나리오를 먼저 공개하세요` });
+        else if (!target.active) out.push({ level: 'err', node: n.id, text: `${T}: 넘어갈 시나리오 「${target.name}」 사용이 꺼져 있습니다. 켜거나 다른 시나리오로 바꾸세요` });
         break;
+      }
       case 'module': {
         const mf = bot.flows.find((f) => f.id === c.module && f.kind === '모듈');
         if (!mf) out.push({ level: 'err', node: n.id, text: `${T}: 부를 모듈을 고르세요` });
         else if (mf.id === flow.id || moduleReach(mf.id, bot.flows).has(flow.id)) out.push({ level: 'err', node: n.id, text: `${T}: 모듈이 돌고 돌아 자기 자신을 부릅니다` });
-        else if (!mf.live) out.push({ level: 'warn', node: n.id, text: `${T}: 「${mf.name}」 모듈이 아직 공개되지 않았습니다. 이 시나리오를 공개하려면 모듈을 먼저 공개하세요` });
+        else if (!mf.live) out.push({ level: 'err', node: n.id, text: `${T}: 「${mf.name}」 모듈이 아직 공개되지 않았습니다. 모듈을 먼저 공개하세요` });
         break;
       }
       case 'set': if (!KEY_RE.test(c.key || '')) out.push({ level: 'err', node: n.id, text: `${T}: 저장 이름을 영문 소문자로 넣어 주세요` }); break;
@@ -211,6 +217,11 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         if (flow.kind !== '일반') break;
         if (!c.intent) out.push({ level: 'err', node: n.id, text: `${T}: 시작 인텐트를 고르세요` });
         else if (!bot.intents.some((i) => i.name === c.intent)) out.push({ level: 'err', node: n.id, text: `${T}: 「${c.intent}」 인텐트가 없습니다` });
+        else {
+          // 대화는 인텐트 하나에 시나리오 하나만 고른다 — 같은 인텐트로 시작하는 것이 이미 공개되어 켜져 있으면 이쪽은 고객에게 나가지 않는다
+          const other = flow.active ? bot.flows.find((f) => f.id !== flow.id && f.kind === '일반' && f.active && !!f.live && startOf(f.live.graph)?.cfg.intent === c.intent) : undefined;
+          if (other) out.push({ level: 'err', node: n.id, text: `${T}: 「${c.intent}」 인텐트로 시작하는 시나리오가 이미 공개되어 있습니다(「${other.name}」). 한 인텐트에는 시나리오 하나만 공개할 수 있습니다` });
+        }
         break;
     }
     varsUsed(n).forEach((u) => { if (!vars[u.key] && !['tool', 'condition'].includes(n.type)) out.push({ level: 'warn', node: n.id, text: `${T} ${u.where}: 변수 「${u.key}」가 이 흐름에 없습니다` }); });
