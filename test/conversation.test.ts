@@ -1,0 +1,160 @@
+// 대화 대조 테스트 — 엔진이 브라우저에 있을 때 화면으로 확인한 대화를 그대로 넣는다.
+// 엔진을 고치거나 다른 곳으로 옮겼을 때 고객이 보는 말이 달라지지 않았는지 여기서 잡는다.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { passMemberForm, serve, talk } from './helpers.ts';
+
+test('인트로를 쓰는 봇은 빈 대화로 시작한다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+
+  assert.deepEqual(t.view().messages, []);
+  assert.equal(t.view().wait, null);
+  assert.equal(t.view().ended, false);
+});
+
+test('확신이 부족한 말은 되묻고, 맞다고 하면 그 시나리오를 시작한다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+
+  const asked = await t.say('시간 좀 바꿀 수 있을까요');
+  assert.deepEqual(asked.messages.at(-1), { index: 1, type: 'bot', text: '「예약 변경」을 도와드릴까요?', replies: ['네, 맞아요', '아니에요'] });
+  assert.deepEqual(asked.wait, { type: 'confirm', index: 1 });
+
+  const started = await t.choose('네, 맞아요');
+  const form = started.messages.at(-1)!;
+  assert.equal(form.type, 'form');
+  assert.equal(form.type === 'form' && form.title, '회원 확인');
+  assert.equal(started.wait?.type, 'form');
+});
+
+test('되물음에 아니라고 하면 못 알아들은 것으로 안내한다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('시간 좀 바꿀 수 있을까요');
+
+  const answered = await t.choose('아니에요');
+
+  assert.equal(t.botTexts().at(-1), '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.');
+  assert.equal(answered.ended, true);
+});
+
+test('시나리오가 없는 인텐트는 간편 답변으로 바로 답한다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+
+  await t.say('요금이 얼마예요');
+
+  assert.equal(t.botTexts().at(-1), '이용권은 1일권 2만 원, 시간권 시간당 4천 원, 월 정기권 35만 원이에요. 회의실은 크기에 따라 시간당 1만~3만 원이에요.');
+});
+
+test('맞는 인텐트가 없으면 문서에서 찾아 근거와 함께 답한다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+
+  await t.say('취소 수수료 있어요?');
+
+  const answer = t.view().messages.at(-1)!;
+  assert.equal(answer.type, 'bot');
+  assert.equal(answer.type === 'bot' && answer.source, '환불규정.pdf 2조');
+});
+
+test('인텐트에도 문서에도 없으면 모른다고 안내한다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+
+  await t.say('오늘 점심 뭐 먹지?');
+
+  assert.equal(t.botTexts().at(-1), '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.');
+});
+
+test('상담사를 찾으면 상담사 연결 흐름으로 간다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+
+  await t.say('상담사 연결해 주세요');
+
+  assert.match(t.botTexts().at(-1)!, /상담사/);
+});
+
+test('발화에서 뽑은 값을 슬롯에 넣고, 모듈을 불렀다가 부른 자리로 돌아온다', async () => {
+  const { app, store } = await serve();
+  const t = await talk(app);
+
+  const called = await t.say('판교점 대회의실 예약할래요');
+  const form = called.messages.at(-1)!;
+  assert.equal(form.type === 'form' && form.title, '회원 확인', '회의실 예약이 부른 「본인 확인」 모듈의 폼이 보여야 한다');
+
+  const finished = await passMemberForm(t);
+
+  assert.equal(t.botTexts().at(-1), '홍길동님, 회의실 예약은 웹에서 바로 하실 수 있어요. (준비 중인 시나리오)');
+  assert.equal(finished.ended, true);
+  const saved = (await store.session(t.id))!.state;
+  assert.equal(saved.vars.branch, '판교점');
+  assert.equal(saved.vars.room_type, '대회의실');
+  assert.deepEqual(saved.stack, [], '모듈에서 돌아온 뒤에는 돌아갈 자리가 남지 않는다');
+});
+
+test('휴대폰 번호는 가려서 보여 주고 가려서 저장한다', async () => {
+  const { app, store } = await serve();
+  const t = await talk(app);
+  await t.say('판교점 대회의실 예약할래요');
+
+  await passMemberForm(t);
+
+  const mine = t.view().messages.filter((m) => m.type === 'user').at(-1)!;
+  assert.equal(mine.type === 'user' && mine.text, '개인 · 홍길동 · 010-****-5678');
+  assert.equal((await store.session(t.id))!.state.vars.phone, '010-****-5678');
+});
+
+test('시나리오 중간에 다른 것을 물으면 문서로 답하고 하던 폼으로 돌아온다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('예약 변경할게요');
+
+  const answered = await t.say('주차 되나요?');
+
+  const [docAnswer, resume, form] = answered.messages.slice(-3);
+  assert.equal(docAnswer.type === 'bot' && docAnswer.source, '이용안내.pdf 1장');
+  assert.equal(resume.type === 'bot' && resume.text, '이어서 입력해 주세요.');
+  assert.equal(form.type, 'form');
+  assert.deepEqual(answered.wait, { type: 'form', index: form.index });
+});
+
+test('필수 항목을 비우고 내면 항목마다 안내하고 폼에 머문다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('예약 변경할게요');
+
+  const rejected = await t.send({ type: 'form', values: {} });
+
+  const form = rejected.messages.at(-1)!;
+  assert.equal(form.type === 'form' && form.errors.member_type, '하나를 골라 주세요.');
+  assert.equal(form.type === 'form' && form.done, false);
+  assert.equal(rejected.wait?.type, 'form');
+});
+
+test('인증번호를 세 번 틀리면 상담사 연결로 넘어간다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('예약 변경할게요');
+  await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' });
+
+  await t.send({ type: 'check_code', field: 'phone', code: '000000' });
+  await t.send({ type: 'check_code', field: 'phone', code: '000000' });
+  const third = await t.send({ type: 'check_code', field: 'phone', code: '000000' });
+
+  assert.equal(t.botTexts().at(-1), '상담사에게 연결할게요. 입력하신 내용을 함께 넘겨 드려요.');
+  assert.notEqual(third.wait?.type, 'form');
+});
+
+test('시나리오를 만든 사람에게 하는 안내는 고객에게 내보내지 않는다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('판교점 대회의실 예약할래요');
+  await passMemberForm(t);
+
+  const raw = t.raw();
+
+  for (const hidden of ['대화 끝', '넘긴 값', '"via"', '"trace"', '"nodes"', 'member_no']) assert.equal(raw.includes(hidden), false, `응답에 「${hidden}」이 있으면 안 된다`);
+});

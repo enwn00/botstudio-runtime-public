@@ -1,0 +1,55 @@
+import { readFileSync } from 'node:fs';
+import type { FastifyInstance } from 'fastify';
+import { buildApp } from '../src/app.ts';
+import type { Input, View, ViewMessage } from '../src/conversation.ts';
+import type { Snapshot } from '../src/snapshot.ts';
+import { MemoryStore } from '../src/store/memory.ts';
+
+export const SECRET = 'test-secret-0123456789';
+
+/** 설계 서비스의 처음 데이터(가상의 공유오피스 봇)로 만든 스냅샷. 「회의실 예약」도 공개된 것으로 넣었다. */
+export const fixture = (): Snapshot => JSON.parse(readFileSync(new URL('./fixtures/snapshot-b1.json', import.meta.url), 'utf8')) as Snapshot;
+
+export async function serve(snapshot: Snapshot | null = fixture()) {
+  const store = new MemoryStore();
+  const app = buildApp({ store, internalSecret: SECRET });
+  const put = (s: unknown, secret: string | null = SECRET, path?: string) => app.inject({
+    method: 'PUT', url: path ?? `/internal/bots/${(s as Snapshot).botId}/releases/${(s as Snapshot).release}`,
+    headers: secret === null ? {} : { 'x-internal-secret': secret }, payload: s as object,
+  });
+  if (snapshot) await put(snapshot);
+  return { app, store, put };
+}
+
+/** 대화 하나를 시작하고, 입력을 보낼 때마다 마지막 응답을 들고 있는다. */
+export async function talk(app: FastifyInstance, botId = 'b1') {
+  const started = await app.inject({ method: 'POST', url: `/v1/bots/${botId}/sessions` });
+  if (started.statusCode !== 201) throw new Error(`${started.statusCode} ${started.body}`);
+  const body = started.json() as View & { sessionId: string; release: number };
+  let last: View = body;
+  const send = async (input: Input): Promise<View> => {
+    const response = await app.inject({ method: 'POST', url: `/v1/sessions/${body.sessionId}/input`, payload: input });
+    if (response.statusCode !== 200) throw new Error(`${response.statusCode} ${response.body}`);
+    last = response.json() as View;
+    return last;
+  };
+  return {
+    id: body.sessionId,
+    release: body.release,
+    send,
+    say: (text: string) => send({ type: 'text', text }),
+    choose: (label: string) => send({ type: 'choice', label }),
+    view: () => last,
+    last: () => last.messages[last.messages.length - 1],
+    /** 봇이 한 말만 차례로 */
+    botTexts: () => last.messages.filter((m): m is Extract<ViewMessage, { type: 'bot' }> => m.type === 'bot').map((m) => m.text),
+    raw: () => JSON.stringify(last),
+  };
+}
+
+/** 「회원 확인」 폼을 개인 회원으로 채워 낸다(휴대폰 인증 포함). 시험 인증번호는 123456 이다. */
+export async function passMemberForm(t: Awaited<ReturnType<typeof talk>>) {
+  await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' });
+  await t.send({ type: 'check_code', field: 'phone', code: '123456' });
+  return t.send({ type: 'form', values: { member_type: '개인', member_name_input: '홍길동', phone: '01012345678' } });
+}

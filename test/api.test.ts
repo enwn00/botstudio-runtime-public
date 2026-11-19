@@ -1,0 +1,167 @@
+// HTTP 계약 테스트 — 내부 API(스냅샷 받기)와 대화 API 의 상태 코드 · 문장 · 릴리스 규칙.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { fixture, SECRET, serve, talk } from './helpers.ts';
+
+const NEW_PRICE = '요금표가 바뀌었어요. 새 요금은 홈페이지에서 확인해 주세요.';
+const withPrice = (release: number, answer: string) => {
+  const snapshot = fixture();
+  snapshot.release = release;
+  snapshot.intents.find((i) => i.name === '이용 요금 문의')!.answer = answer;
+  return snapshot;
+};
+
+test('비밀 없이 스냅샷을 보내면 401 로 거절하고 저장하지 않는다', async () => {
+  const { app, put, store } = await serve(null);
+
+  const none = await put(fixture(), null);
+  const wrong = await put(fixture(), 'wrong-secret-0123456789');
+
+  assert.equal(none.statusCode, 401);
+  assert.equal(wrong.statusCode, 401);
+  assert.equal(none.json().message, '내부 호출에는 올바른 X-Internal-Secret 이 필요합니다.');
+  assert.equal(await store.currentRelease('b1'), null);
+  await app.close();
+});
+
+test('모양이 틀린 스냅샷은 422 와 이유를 돌려주고 저장하지 않는다', async () => {
+  const { put, store } = await serve(null);
+  const broken = fixture();
+  broken.nlu = { ok: 0.4, ask: 0.6 };
+  broken.flows[0].graph.nodes = [];
+
+  const response = await put(broken);
+
+  assert.equal(response.statusCode, 422);
+  assert.deepEqual(response.json().errors, ['nlu 는 0 < ask < ok ≤ 1 이어야 합니다.', '흐름 「시작 인사」의 시작 노드가 하나가 아닙니다.']);
+  assert.equal(await store.currentRelease('b1'), null);
+});
+
+test('주소와 본문의 릴리스가 다르면 422 로 거절한다', async () => {
+  const { put } = await serve(null);
+
+  const response = await put(fixture(), SECRET, '/internal/bots/b1/releases/7');
+
+  assert.equal(response.statusCode, 422);
+  assert.equal(response.json().message, '주소의 봇 · 릴리스와 본문의 botId · release 가 다릅니다.');
+});
+
+test('채팅창용 봇 정보에는 이름 · 스킨 · 인트로만 있고 그래프와 인텐트는 없다', async () => {
+  const { app } = await serve();
+
+  const response = await app.inject({ method: 'GET', url: '/v1/bots/b1' });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(Object.keys(response.json()), ['id', 'name', 'release', 'skin', 'intro']);
+  assert.equal(response.json().name, '공유오피스 고객센터');
+});
+
+test('봇 목록에는 지금 릴리스에 흐름이 있는 봇만 나온다', async () => {
+  const { app, put } = await serve();
+  const empty = { ...fixture(), botId: 'b_empty', name: '빈 봇', flows: [] };
+  await put(empty);
+
+  const response = await app.inject({ method: 'GET', url: '/v1/bots' });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), [{ id: 'b1', name: '공유오피스 고객센터', channels: ['웹 채팅', '카카오톡'] }]);
+});
+
+test('봇을 내리면 목록에서 빠지고 새 대화를 시작할 수 없다', async () => {
+  const { app } = await serve();
+
+  const removed = await app.inject({ method: 'DELETE', url: '/internal/bots/b1', headers: { 'x-internal-secret': SECRET } });
+  const list = await app.inject({ method: 'GET', url: '/v1/bots' });
+  const session = await app.inject({ method: 'POST', url: '/v1/bots/b1/sessions' });
+
+  assert.deepEqual(removed.json(), { botId: 'b1', removed: true });
+  assert.deepEqual(list.json(), []);
+  assert.equal(session.statusCode, 404);
+});
+
+test('없는 봇은 404 로 답한다', async () => {
+  const { app } = await serve();
+
+  const info = await app.inject({ method: 'GET', url: '/v1/bots/nobody' });
+  const session = await app.inject({ method: 'POST', url: '/v1/bots/nobody/sessions' });
+
+  assert.equal(info.statusCode, 404);
+  assert.equal(session.statusCode, 404);
+  assert.equal(session.json().message, '이 주소의 챗봇을 찾을 수 없어요.');
+});
+
+test('하던 대화는 시작할 때의 릴리스로 끝내고, 새 대화는 새 릴리스로 시작한다', async () => {
+  const { app, put } = await serve();
+  const before = await talk(app);
+
+  const published = await put(withPrice(2, NEW_PRICE));
+  const after = await talk(app);
+  await before.say('요금이 얼마예요');
+  await after.say('요금이 얼마예요');
+
+  assert.deepEqual(published.json(), { botId: 'b1', release: 2, current: 2, serving: true });
+  assert.equal(before.release, 1);
+  assert.match(before.botTexts().at(-1)!, /^이용권은 1일권 2만 원/);
+  assert.equal(after.release, 2);
+  assert.equal(after.botTexts().at(-1), NEW_PRICE);
+});
+
+test('늦게 도착한 옛 릴리스는 받아 두지만 지금 것을 바꾸지 않는다', async () => {
+  const { app, put } = await serve();
+  await put(withPrice(3, NEW_PRICE));
+
+  const late = await put(withPrice(2, '옛 요금 안내'));
+  const current = await app.inject({ method: 'GET', url: '/internal/bots/b1/release', headers: { 'x-internal-secret': SECRET } });
+  const t = await talk(app);
+  await t.say('요금이 얼마예요');
+
+  assert.deepEqual(late.json(), { botId: 'b1', release: 2, current: 3, serving: false });
+  assert.deepEqual(current.json(), { botId: 'b1', current: 3 });
+  assert.equal(t.botTexts().at(-1), NEW_PRICE);
+});
+
+test('없는 대화에 입력을 보내면 404 로 답한다', async () => {
+  const { app } = await serve();
+
+  const response = await app.inject({ method: 'POST', url: '/v1/sessions/0123456789abcdef0123456789abcdef/input', payload: { type: 'text', text: '안녕하세요' } });
+
+  assert.equal(response.statusCode, 404);
+  assert.equal(response.json().message, '대화를 찾을 수 없어요. 새로 시작해 주세요.');
+});
+
+test('모양이 틀린 입력은 422 와 이유를 돌려준다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+
+  const unknown = await app.inject({ method: 'POST', url: `/v1/sessions/${t.id}/input`, payload: { type: 'shout' } });
+  const noText = await app.inject({ method: 'POST', url: `/v1/sessions/${t.id}/input`, payload: { type: 'text' } });
+
+  assert.equal(unknown.statusCode, 422);
+  assert.deepEqual(unknown.json().errors, ['type 은 text · choice · form · form_exit · send_code · check_code · pick 중 하나여야 합니다.']);
+  assert.deepEqual(noText.json().errors, ['text 에 보낼 말을 넣어 주세요.']);
+});
+
+test('지금 받을 수 없는 입력은 409 로 거절하고 대화를 바꾸지 않는다', async () => {
+  const { app, store } = await serve();
+  const t = await talk(app);
+
+  const choice = await app.inject({ method: 'POST', url: `/v1/sessions/${t.id}/input`, payload: { type: 'choice', label: '네, 맞아요' } });
+  const form = await app.inject({ method: 'POST', url: `/v1/sessions/${t.id}/input`, payload: { type: 'form', values: {} } });
+
+  assert.equal(choice.statusCode, 409);
+  assert.equal(choice.json().message, '지금은 고를 보기가 없습니다.');
+  assert.equal(form.statusCode, 409);
+  assert.equal(form.json().message, '지금은 입력 폼을 기다리고 있지 않습니다.');
+  assert.deepEqual((await store.session(t.id))!.state.msgs, []);
+});
+
+test('보기에 없는 것을 고르면 409 로 거절한다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('시간 좀 바꿀 수 있을까요');
+
+  const response = await app.inject({ method: 'POST', url: `/v1/sessions/${t.id}/input`, payload: { type: 'choice', label: '글쎄요' } });
+
+  assert.equal(response.statusCode, 409);
+  assert.equal(response.json().message, '「글쎄요」는 지금 보기에 없습니다.');
+});
