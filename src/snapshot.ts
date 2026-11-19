@@ -24,7 +24,7 @@ export interface Snapshot {
   flows: { id: string; name: string; kind: FlowKind; ver: number; graph: Graph }[];
 }
 
-const KINDS: FlowKind[] = ['일반', '모듈', '시작', '폴백', '상담사', '이벤트'];
+export const FLOW_KINDS: FlowKind[] = ['일반', '모듈', '시작', '폴백', '상담사', '이벤트'];
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === 'string';
 
@@ -48,7 +48,7 @@ export function snapshotErrors(input: unknown): string[] {
   else {
     const ids = new Set<string>();
     input.flows.forEach((f, i) => {
-      if (!isObject(f) || !isText(f.id) || !isText(f.name) || !KINDS.includes(f.kind as FlowKind) || !Number.isInteger(f.ver)) { errors.push(`flows[${i}] 의 모양이 맞지 않습니다(id · name · kind · ver).`); return; }
+      if (!isObject(f) || !isText(f.id) || !isText(f.name) || !FLOW_KINDS.includes(f.kind as FlowKind) || !Number.isInteger(f.ver)) { errors.push(`flows[${i}] 의 모양이 맞지 않습니다(id · name · kind · ver).`); return; }
       if (ids.has(f.id)) errors.push(`흐름 id 가 겹칩니다: ${f.id}`);
       ids.add(f.id);
       const g = f.graph;
