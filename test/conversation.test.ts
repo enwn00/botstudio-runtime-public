@@ -178,6 +178,19 @@ test('휴대폰 번호는 가려서 보여 주고 가려서 저장한다', async
   assert.doesNotMatch(t.raw(), /01012345678|1234-?5678|123456/, '응답에도 내려가지 않는다');
 });
 
+test('말로 한 휴대폰 번호도 입력 폼과 같은 모양으로 가려서 넣는다', async () => {
+  const snapshot = fixture();
+  snapshot.intents.find((i) => i.name === '인사')!.slots = [{ name: 'contact', entity: 'sys.phone' }];
+  const { app, store } = await serve(snapshot);
+  const t = await talk(app);
+
+  await t.say('안녕하세요 010-1234-5678');
+
+  const saved = (await store.session(t.id))!.state;
+  assert.equal(saved.vars.contact, '010-****-5678');
+  assert.deepEqual(saved.trace.filter((x) => x.kind === '엔터티' || x.kind === '슬롯').map((x) => x.text), ['@휴대폰 번호=010-****-5678', 'contact=010-****-5678'], '뽑은 값을 적는 실행 기록에도 가린 값만 남긴다');
+});
+
 test('인증번호만 받고 그만둔 폼에도 번호 원문이 남지 않는다', async () => {
   const { app, store } = await serve();
   const t = await talk(app);

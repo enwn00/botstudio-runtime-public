@@ -231,7 +231,7 @@ function fillSlots(s: Session, it: Intent, ents: Found[]) {
   const got: string[] = [];
   it.slots.forEach((slot) => {
     const g = ents.find((x) => x.entity === slot.entity); if (!g) return;
-    s.vars[slot.name] = isMasked(g.entity) ? maskValue(g.value) : g.value;
+    s.vars[slot.name] = hideEntity(g.entity, g.value);
     got.push(`${slot.name}=${s.vars[slot.name]}`);
   });
   if (got.length) tr(s, '슬롯', got.join(', '));
@@ -302,7 +302,7 @@ export function userText(s: Session, raw: string) {
     }
   }
   tr(s, '나누기', `「${text}」 → ${c.label}`);
-  if (c.ents.length) tr(s, '엔터티', c.ents.map((g) => `@${entityName(bot.entities, g.entity)}=${g.value}`).join(', '));
+  if (c.ents.length) tr(s, '엔터티', c.ents.map((g) => `@${entityName(bot.entities, g.entity)}=${hideEntity(g.entity, g.value)}`).join(', '));
   if (c.kind === 'intent' && c.band === 'ask') {
     say(s, 'bot', `「${c.intent}」${eulreul(c.intent)} 도와드릴까요?`, { via: `되물음 · 확신도 ${c.conf.toFixed(2)}`, replies: CONFIRM_REPLIES });
     s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1 }; return;
@@ -345,6 +345,8 @@ const maskTail = (v: string) => String(v).replace(/[^\s-](?=(?:[\s-]*[^\s-]){4})
 /** 휴대폰 번호는 가운데를, 사업자등록번호는 뒤 다섯 자리를 가린다 */
 export const maskPhone = (p: string) => { const d = digitsOf(p); return d.length === 11 ? `${d.slice(0, 3)}-****-${d.slice(7)}` : maskTail(p); };
 export const maskBiz = (b: string) => { const d = digitsOf(b); return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 5)}-*****` : maskTail(b); };
+/** 발화에서 뽑은 값 중 개인정보는 가린다 — 휴대폰 번호 · 사업자등록번호는 입력 폼과 같은 모양으로 */
+const hideEntity = (entity: string, value: string) => (entity === 'sys.phone' ? maskPhone(value) : entity === 'sys.bizno' ? maskBiz(value) : isMasked(entity) ? maskValue(value) : value);
 
 export function formNodeOf(s: Session, m: Msg): GNode | undefined {
   const f = flowById(m.flow!); return f ? gOf(s, f).nodes.find((x) => x.id === m.node) : undefined;
