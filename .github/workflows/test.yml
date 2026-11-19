@@ -51,3 +51,27 @@ jobs:
 
       - name: 테스트
         run: npm test
+
+  # 운영 이미지(docker/Dockerfile.prod)가 계속 만들어지고, 만든 것이 실제로 뜨는지 본다
+  image:
+    name: 운영 이미지
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 운영 이미지 만들기
+        run: docker build -f docker/Dockerfile.prod -t botstudio-runtime:ci .
+
+      - name: 떠서 상태를 답하는지(메모리 저장소로)
+        run: |
+          docker run -d --name runtime -e STORE=memory -e INTERNAL_SECRET=ci-secret-0123456789 -p 3000:3000 botstudio-runtime:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs runtime
+          exit 1
+
+      - name: 루트가 아닌 사용자로 도는지
+        run: test "$(docker exec runtime id -un)" = "node"
