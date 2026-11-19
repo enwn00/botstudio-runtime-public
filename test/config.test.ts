@@ -1,0 +1,40 @@
+// 환경 값 읽기 — 기본값, 숫자 검사, 비밀 길이.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readConfig } from '../src/config.ts';
+
+const SECRET = { INTERNAL_SECRET: 'x'.repeat(16) };
+
+test('비어 있는 값은 기본값으로 채운다 — 호출 제한은 켜고, 세션 정리는 끈다', () => {
+  const config = readConfig(SECRET);
+
+  assert.equal(config.port, 3000);
+  assert.equal(config.store, 'mysql');
+  assert.equal(config.db.database, 'botstudio_runtime');
+  assert.equal(config.rateLimitPerMinute, 120);
+  assert.equal(config.trustProxyHops, 0);
+  assert.equal(config.sessionIdleHours, 0);
+  assert.equal(config.sessionSweepMinutes, 10);
+});
+
+test('넣은 값을 숫자로 읽는다', () => {
+  const config = readConfig({ ...SECRET, PORT: '8080', RATE_LIMIT_PER_MINUTE: '0', TRUST_PROXY_HOPS: '1', SESSION_IDLE_HOURS: '72', SESSION_SWEEP_MINUTES: '5', STORE: 'memory' });
+
+  assert.equal(config.port, 8080);
+  assert.equal(config.store, 'memory');
+  assert.equal(config.rateLimitPerMinute, 0);
+  assert.equal(config.trustProxyHops, 1);
+  assert.equal(config.sessionIdleHours, 72);
+  assert.equal(config.sessionSweepMinutes, 5);
+});
+
+test('숫자가 아니거나 음수인 값은 어느 값이 틀렸는지 말하고 멈춘다', () => {
+  assert.throws(() => readConfig({ ...SECRET, RATE_LIMIT_PER_MINUTE: '많이' }), /RATE_LIMIT_PER_MINUTE 는 0 이상의 정수/);
+  assert.throws(() => readConfig({ ...SECRET, SESSION_IDLE_HOURS: '-1' }), /SESSION_IDLE_HOURS 는 0 이상의 정수/);
+  assert.throws(() => readConfig({ ...SECRET, SESSION_SWEEP_MINUTES: '0' }), /SESSION_SWEEP_MINUTES 는 1 이상/);
+});
+
+test('내부 비밀이 16자보다 짧으면 멈춘다', () => {
+  assert.throws(() => readConfig({ INTERNAL_SECRET: 'short' }), /INTERNAL_SECRET 을 16자 이상/);
+  assert.throws(() => readConfig({}), /INTERNAL_SECRET/);
+});
