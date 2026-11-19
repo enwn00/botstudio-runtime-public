@@ -84,6 +84,17 @@ test('짧게 「네」 · 「넵 맞아요」라고 쳐도 맞다는 답으로 �
   }
 });
 
+test('되물은 뒤 시작한 시나리오에도 처음 한 말에서 뽑은 값이 슬롯에 들어간다', async () => {
+  const { app, store } = await serve();
+  const t = await talk(app);
+  const asked = await t.say('강남점 시간 좀 바꿀 수 있을까요');
+  assert.equal(asked.wait?.type, 'confirm');
+
+  await t.choose('네, 맞아요');
+
+  assert.equal((await store.session(t.id))!.state.vars.branch, '강남점');
+});
+
 test('시나리오가 없는 인텐트는 간편 답변으로 바로 답한다', async () => {
   const { app } = await serve();
   const t = await talk(app);

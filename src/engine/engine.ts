@@ -3,7 +3,7 @@
 import { ENDABLE, partById, searchDocs, type Reservation } from './catalog.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
-import { entityName, isMasked, maskValue, type Found } from './nlu.ts';
+import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, evalRow, type Branch } from './rules.ts';
 import { curBot, flowById, phoneKey } from './context.ts';
 import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
@@ -256,6 +256,8 @@ function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: string }
     const it = bot.intents.find((i) => i.name === w.intent);
     const fl = it && bot.flows.find((f) => f.kind === '일반' && f.active && startIntent(f) === it.name);
     tr(s, '되물음', `맞다고 답함 → #${w.intent}`);
+    // 바로 시작했을 때와 같게, 처음 한 말에서 뽑은 값으로 슬롯을 채운다
+    if (it) fillSlots(s, it, extractEntities(w.text, bot.entities));
     if (fl) { run(s, fl.id, startOfFlow(s, fl)); return; }
     if (it && it.answer) { say(s, 'bot', it.answer, { via: `간편 답변 · #${it.name}` }); return; }
   } else tr(s, '되물음', '아니라고 답함');
