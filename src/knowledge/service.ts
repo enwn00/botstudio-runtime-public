@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import type { DocLookup, DocReply, Knowledge } from '../engine/context.ts';
 import type { Answerer } from '../llm/answerer.ts';
+import type { IntentPicker } from '../llm/intent.ts';
 import { knowledgeOf, type Snapshot, type SnapshotKnowledge } from '../snapshot.ts';
 import type { Store } from '../store/store.ts';
 import type { Embedder } from './embedder.ts';
@@ -25,6 +26,8 @@ export interface KnowledgeServiceOptions {
   minScore?: number;
   /** 메모리에 들고 있는 색인 수(봇 · 릴리스마다 하나) */
   cacheSize?: number;
+  /** 못 알아들은 말의 인텐트 보조(없으면 쓰지 않는다) */
+  intentPicker?: IntentPicker;
 }
 
 /** 조각을 임베딩할 때 넣는 글 — 제목 경로를 함께 넣어 「제2조」 같은 짧은 조각도 문맥을 갖게 한다 */
@@ -37,10 +40,12 @@ export class KnowledgeService {
   private readonly answerer: Answerer;
   private readonly minScore: number;
   private readonly cacheSize: number;
+  private readonly intentPicker?: IntentPicker;
   /** 조각 hash 묶음 → 색인(만드는 중이면 Promise) */
   private readonly indexes = new Map<string, Promise<KnowledgeIndex>>();
 
-  constructor({ store, embedder, answerer, minScore, cacheSize = 50 }: KnowledgeServiceOptions) {
+  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker }: KnowledgeServiceOptions) {
+    this.intentPicker = intentPicker;
     this.store = store;
     this.embedder = embedder;
     this.answerer = answerer;
@@ -50,7 +55,7 @@ export class KnowledgeService {
 
   /** /health 와 관리자 화면에 보여 줄 것 — 키는 넣지 않는다 */
   describe() {
-    return { embedding: this.embedder.key, answer: this.answerer.name, fake: this.embedder.fake || this.answerer.fake, minScore: this.minScore };
+    return { embedding: this.embedder.key, answer: this.answerer.name, fake: this.embedder.fake || this.answerer.fake, minScore: this.minScore, intentAssist: this.intentPicker?.name ?? null };
   }
 
   /**
@@ -72,7 +77,16 @@ export class KnowledgeService {
     const k = knowledgeOf(snapshot);
     const allDocs = k.docs.map((d) => d.id);
     const memo = new Map<string, Promise<DocLookup>>();
+    const picker = generate ? this.intentPicker : undefined;
     return {
+      ...(picker ? {
+        pickIntent: async (utterance: string, intents: { name: string; desc: string; examples: string[] }[]) => {
+          if (!intents.length) return { intent: null, notes: [] };
+          const masked = maskForModel(utterance);
+          const r = await picker.pick({ utterance: masked, intents });
+          return { intent: r.intent, notes: [`인텐트 보조: ${r.reason} (${r.model} · ${r.ms}ms)`] };
+        },
+      } : {}),
       find: async (query, { minScore, sources = null } = {}) => {
         // 지식에 없는 문서는 뺀다. 고른 문서가 하나도 없으면(지식이 들어가기 전의 그래프: 「환불규정.pdf」 같은 이름) 모든 문서에서 찾는다
         const known = (sources ?? []).filter((d) => allDocs.includes(d));

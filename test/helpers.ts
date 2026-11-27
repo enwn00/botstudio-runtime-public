@@ -4,6 +4,7 @@ import { buildApp } from '../src/app.ts';
 import { HashEmbedder, type Embedder } from '../src/knowledge/embedder.ts';
 import { KnowledgeService } from '../src/knowledge/service.ts';
 import { FakeAnswerer, type Answerer } from '../src/llm/answerer.ts';
+import type { IntentPicker } from '../src/llm/intent.ts';
 import type { Input, View, ViewMessage } from '../src/conversation.ts';
 import type { Snapshot } from '../src/snapshot.ts';
 import { MemoryStore } from '../src/store/memory.ts';
@@ -14,8 +15,8 @@ export const SECRET = 'test-secret-0123456789';
 export const fixture = (): Snapshot => JSON.parse(readFileSync(new URL('./fixtures/snapshot-b1.json', import.meta.url), 'utf8')) as Snapshot;
 
 /** 테스트용 지식 — 해시 벡터와, 가장 가까운 조각을 그대로 옮기는 가짜 답(결과가 늘 같다) */
-export const testKnowledge = (store: MemoryStore, { embedder = new HashEmbedder(), answerer = new FakeAnswerer() }: { embedder?: Embedder; answerer?: Answerer } = {}) =>
-  new KnowledgeService({ store, embedder, answerer });
+export const testKnowledge = (store: MemoryStore, { embedder = new HashEmbedder(), answerer = new FakeAnswerer(), intentPicker }: { embedder?: Embedder; answerer?: Answerer; intentPicker?: IntentPicker } = {}) =>
+  new KnowledgeService({ store, embedder, answerer, intentPicker });
 
 export async function serve(snapshot: Snapshot | null = fixture(), store = new MemoryStore(), knowledge = testKnowledge(store)) {
   const app = buildApp({ store, internalSecret: SECRET, knowledge });

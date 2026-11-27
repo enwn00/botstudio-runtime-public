@@ -16,7 +16,7 @@ export interface Config {
   /** 오래된 세션을 몇 분마다 찾아 지우는지 */
   sessionSweepMinutes: number;
   /** 답을 만드는 언어 모델. 키가 없으면 가짜(가장 가까운 조각을 그대로 옮김) */
-  llm: { provider: 'anthropic' | 'fake'; apiKey: string; model: string; effort: Effort; timeoutMs: number };
+  llm: { provider: 'anthropic' | 'fake'; apiKey: string; model: string; effort: Effort; timeoutMs: number; intentAssist: boolean };
   /** 임베딩. 키가 없으면 가짜(글자 조각 해시 벡터) */
   embedding: { provider: 'voyage' | 'fake'; apiKey: string; model: string; dim: number };
   /** 「근거가 약하다」의 기준(코사인 유사도). 없으면 임베딩 모델의 기본값 */
@@ -82,6 +82,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       model: (env.LLM_MODEL ?? '').trim() || 'claude-opus-5-5',
       effort: choice(env, 'LLM_EFFORT', EFFORTS, 'low'),
       timeoutMs: wholeNumber(env, 'LLM_TIMEOUT_MS', 20_000),
+      // 못 알아들은 말의 인텐트 보조 — 진짜 모델이 있을 때만, 끄려면 off
+      intentAssist: choice(env, 'LLM_INTENT_ASSIST', ['on', 'off'], 'on') === 'on',
     },
     embedding: {
       provider: choice(env, 'EMBEDDING_PROVIDER', ['voyage', 'fake'], env.VOYAGE_API_KEY ? 'voyage' : 'fake'),
