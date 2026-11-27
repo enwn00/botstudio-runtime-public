@@ -4,7 +4,7 @@
 import type { KnowledgeChunk, SnapshotKnowledge } from '../snapshot.ts';
 import { Bm25 } from './bm25.ts';
 import { cosine } from './embedder.ts';
-import { contentWords, terms, wordIn } from './text.ts';
+import { contentWords, isQuantity, wordIn, wordSource, type WordSource } from './text.ts';
 
 export interface Hit {
   chunk: KnowledgeChunk;
@@ -18,7 +18,10 @@ export interface Hit {
   rrf: number;
   /** 질문의 내용 낱말 가운데 이 조각에 있는 몫(0~1). 드문 낱말일수록 무겁게 센다. 내용 낱말이 없는 질문이면 0 */
   coverage: number;
-  /** 조각에 있는 내용 낱말 중에 드문 것(조각 넷 중 하나 이하에만 나오는 낱말)이 있는가 — 「회의실」 · 「예약」처럼 어디에나 있는 낱말만 맞은 조각은 근거로 보지 않는다 */
+  /**
+   * 조각에 있는 내용 낱말 중에 드문 것(조각 넷 중 하나 이하에만 나오는 낱말)이 있는가 — 「회의실」 · 「예약」처럼 어디에나 있는 낱말만 맞은 조각은 근거로 보지 않는다.
+   * 수량(3명 · 2시간)만 맞은 조각도 근거로 보지 않는다 — 수량이 아닌 낱말이 하나는 같이 맞아야 한다.
+   */
   specific: boolean;
 }
 
@@ -36,6 +39,8 @@ const RRF_K = 60;
 
 export class KnowledgeIndex {
   private readonly bm25: Bm25;
+  /** 조각마다 내용 낱말을 찾아볼 글(chunks 와 같은 순서) */
+  private readonly sources: WordSource[];
   private readonly titles: Map<string, string>;
   readonly knowledge: SnapshotKnowledge;
   private readonly vectors: (Float32Array | null)[];
@@ -44,7 +49,9 @@ export class KnowledgeIndex {
   constructor(knowledge: SnapshotKnowledge, vectors: (Float32Array | null)[]) {
     this.knowledge = knowledge;
     this.vectors = vectors;
-    this.bm25 = new Bm25(knowledge.chunks.map((c) => `${c.heading}\n${c.text}`));
+    const texts = knowledge.chunks.map((c) => `${c.heading}\n${c.text}`);
+    this.bm25 = new Bm25(texts);
+    this.sources = texts.map((text, i) => ({ has: (term) => this.bm25.has(i, term), text: text.toLowerCase() }));
     this.titles = new Map(knowledge.docs.map((d) => [d.id, d.title]));
   }
 
@@ -87,8 +94,8 @@ export class KnowledgeIndex {
     if (!words.length) return null;
     const matched = this.knowledge.docs.filter((d) => {
       if (sources?.length && !sources.includes(d.id)) return false;
-      const inTitle = new Set(terms(d.title));
-      return words.every((word) => wordIn(word, (term) => inTitle.has(term)));
+      const title = wordSource(d.title);
+      return words.every((word) => wordIn(word, title));
     });
     if (matched.length !== 1) return null;
     const [{ id, title }] = matched;
@@ -104,14 +111,15 @@ export class KnowledgeIndex {
   private lexical(query: string): { coverage: number; specific: boolean }[] {
     const n = this.knowledge.chunks.length;
     const words = contentWords(query);
-    const found = words.map((word) => this.knowledge.chunks.map((_c, i) => wordIn(word, (term) => this.bm25.has(i, term))));
+    const found = words.map((word) => this.sources.map((source) => wordIn(word, source)));
     const df = found.map((row) => row.filter(Boolean).length);
     const weight = df.map((d) => Math.log(1 + n / (d + 1)));
     const total = weight.reduce((sum, w) => sum + w, 0);
     const rare = Math.max(1, Math.floor(n / 4));
+    const topical = words.map((word) => !isQuantity(word));
     return this.knowledge.chunks.map((_c, i) => ({
       coverage: total ? found.reduce((sum, row, j) => sum + (row[i] ? weight[j] : 0), 0) / total : 0,
-      specific: found.some((row, j) => row[i] && df[j] <= rare),
+      specific: found.some((row, j) => row[i] && df[j] <= rare) && found.some((row, j) => row[i] && topical[j]),
     }));
   }
 }
