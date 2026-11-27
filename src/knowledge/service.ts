@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import type { DocLookup, DocReply, Knowledge } from '../engine/context.ts';
 import type { Answerer } from '../llm/answerer.ts';
 import type { IntentPicker } from '../llm/intent.ts';
+import type { QueryRewriter } from '../llm/rewrite.ts';
 import { knowledgeOf, type Snapshot, type SnapshotKnowledge } from '../snapshot.ts';
 import type { Store } from '../store/store.ts';
 import type { Embedder } from './embedder.ts';
@@ -28,6 +29,8 @@ export interface KnowledgeServiceOptions {
   cacheSize?: number;
   /** 못 알아들은 말의 인텐트 보조(없으면 쓰지 않는다) */
   intentPicker?: IntentPicker;
+  /** 이어지는 질문의 검색어 다시 쓰기(없으면 쓰지 않는다) */
+  rewriter?: QueryRewriter;
 }
 
 /** 조각을 임베딩할 때 넣는 글 — 제목 경로를 함께 넣어 「제2조」 같은 짧은 조각도 문맥을 갖게 한다 */
@@ -41,11 +44,13 @@ export class KnowledgeService {
   private readonly minScore: number;
   private readonly cacheSize: number;
   private readonly intentPicker?: IntentPicker;
+  private readonly rewriter?: QueryRewriter;
   /** 조각 hash 묶음 → 색인(만드는 중이면 Promise) */
   private readonly indexes = new Map<string, Promise<KnowledgeIndex>>();
 
-  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker }: KnowledgeServiceOptions) {
+  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter }: KnowledgeServiceOptions) {
     this.intentPicker = intentPicker;
+    this.rewriter = rewriter;
     this.store = store;
     this.embedder = embedder;
     this.answerer = answerer;
@@ -55,7 +60,7 @@ export class KnowledgeService {
 
   /** /health 와 관리자 화면에 보여 줄 것 — 키는 넣지 않는다 */
   describe() {
-    return { embedding: this.embedder.key, answer: this.answerer.name, fake: this.embedder.fake || this.answerer.fake, minScore: this.minScore, intentAssist: this.intentPicker?.name ?? null };
+    return { embedding: this.embedder.key, answer: this.answerer.name, fake: this.embedder.fake || this.answerer.fake, minScore: this.minScore, intentAssist: this.intentPicker?.name ?? null, followUp: this.rewriter?.name ?? null };
   }
 
   /**
@@ -78,7 +83,14 @@ export class KnowledgeService {
     const allDocs = k.docs.map((d) => d.id);
     const memo = new Map<string, Promise<DocLookup>>();
     const picker = generate ? this.intentPicker : undefined;
+    const rewriter = generate ? this.rewriter : undefined;
     return {
+      ...(rewriter ? {
+        rewrite: async (utterance: string, history: { who: 'me' | 'bot'; text: string }[]) => {
+          const r = await rewriter.rewrite({ utterance: maskForModel(utterance), history: history.map((t) => ({ who: t.who, text: maskForModel(t.text) })) });
+          return { query: r.query, notes: [`이어지는 질문: ${r.reason} (${r.model} · ${r.ms}ms)`] };
+        },
+      } : {}),
       ...(picker ? {
         pickIntent: async (utterance: string, intents: { name: string; desc: string; examples: string[] }[]) => {
           if (!intents.length) return { intent: null, notes: [] };
