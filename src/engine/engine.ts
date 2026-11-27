@@ -82,10 +82,24 @@ export async function sessStart(s: Session, flowId: string | null) {
 type StepResult = { port?: string; wait?: boolean; end?: boolean; jump?: string; call?: string; ret?: string };
 const MAX_MODULE_DEPTH = 5;
 
+/** 실행 기록에서 흐름이 바뀐 자리를 남기는 종류들 — 「시작」 · 「흐름」은 `「이름」`, 「이동」은 `… → 「이름」`, 「모듈」은 `「이름」 부름 …` */
+const lastFlowNoted = (s: Session): string | undefined => {
+  for (let i = s.trace.length - 1; i >= 0; i--) {
+    const t = s.trace[i];
+    if (t.kind === '시작' || t.kind === '흐름') return /^「(.+)」/.exec(t.text)?.[1];
+    if (t.kind === '이동') return /→ 「(.+)」$/.exec(t.text)?.[1];
+    if (t.kind === '모듈') return (t.text.includes('부름') ? /^「(.+?)」/ : /→ 「(.+?)」[으로]* 돌아감$/).exec(t.text)?.[1];
+  }
+  return undefined;
+};
+
 async function run(s: Session, flowId: string, nodeId: string) {
   s.ended = false; // 새로 달리기 시작하면 「끝남」 표시를 지운다
   delete s.endedIn;
   let flow = flowById(flowId)!;
+  // 어느 흐름을 지나갔는지 남긴다(대화 기록의 「지나간 길」). 같은 흐름을 이어 가는 것이면 다시 적지 않는다.
+  // 「못 알아들었을 때」 흐름은 적지 않는다 — 고객이 가려던 길이 아니라 갈 곳이 없어 들른 곳이고, 문서로 답했는지는 「문서」 줄에 남는다
+  if (flow.kind !== '폴백' && lastFlowNoted(s) !== flow.name) tr(s, '흐름', `「${flow.name}」`);
   let g = gOf(s, flow);
   let node = g.nodes.find((n) => n.id === nodeId);
   let guard = 0;
