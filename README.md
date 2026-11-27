@@ -17,7 +17,7 @@
 | GET | `/v1/bots/{botId}` | 채팅창을 그리는 데 필요한 것만: 이름, 릴리스, 스킨, 인트로 |
 | POST | `/v1/bots/{botId}/sessions` | 대화 시작. `sessionId` 와 지금까지의 메시지, 기다리는 것 |
 | POST | `/v1/sessions/{sessionId}/input` | 고객의 입력 한 번. 지금까지의 메시지 전체, 기다리는 것, 끝났는지 |
-| GET | `/health` | 상태 |
+| GET | `/health` | 상태. `knowledge` 에 진짜 · 가짜 모델 여부와 오늘의 사용량 · 상한(`usage`) |
 
 입력(`type`): `text`(`text`) · `choice`(`label`) · `form`(`values`) · `form_exit` · `send_code`(`field`, `phone`) · `check_code`(`field`, `code`) · `pick`(`index`)
 
@@ -38,6 +38,11 @@
 | GET | `/internal/bots/{botId}/release` | 지금 고객에게 나가는 릴리스 번호 |
 | GET | `/internal/bots` | 가진 봇과 지금 릴리스 — 설계 서비스가 지운 봇을 찾아 내릴 때 본다 |
 | DELETE | `/internal/bots/{botId}` | 봇 내리기 — 릴리스를 모두 지운다 |
+| POST | `/internal/preview/sessions` · `/internal/preview/sessions/{id}/input` | 미리보기 대화(관리자 테스트 탭) — 초안 스냅샷과 시험 상황으로 같은 엔진을 돌리고, 실행 기록 · 변수 · 지금 노드를 함께 돌려준다. DB 에 남기지 않는다 |
+| POST | `/internal/preview/classify` | 문장 여러 개를 어디로 보낼지(의도 테스트 · 평가 세트 · 빠른 메뉴 확인). 언어 모델은 부르지 않는다 |
+| POST | `/internal/preview/knowledge` | 검색 시험(지식 화면) — 찾은 조각마다 뜻 · 낱말 · 섞은 점수와 만든 답 |
+
+릴리스를 받을 때 처음 보는 지식 조각을 임베딩해 둡니다. 임베딩을 못 하면 `503` 과 이유로 거절합니다 — 설계 서비스가 그 이유를 관리자 화면에 보여 주고 다시 보냅니다.
 
 번호가 가장 큰 릴리스가 「지금 것」입니다. 늦게 도착한 옛 릴리스는 받아 두지만(그 버전으로 하던 대화가 있을 수 있어서) 지금 것을 바꾸지 않습니다.
 
@@ -52,7 +57,11 @@ src/session-sweeper.ts  오래된 대화 세션 정리
 src/conversation.ts  입력 하나를 엔진에 넘기고, 고객 화면이 그릴 모양으로 바꾸기
 src/snapshot.ts      공개 스냅샷의 모양 검사, 엔진용 봇으로 바꾸기
 src/store/           저장소 — store(모양) · memory(테스트) · mysql
-src/engine/          대화 엔진과 추론 — 화면에 있던 것을 그대로 옮긴 것(아래 참고)
+src/engine/          대화 엔진과 추론(아래 참고)
+src/knowledge/       지식 검색 — 낱말 조각 · 개인정보 가리기(text), BM25, 임베딩(Voyage · 해시), 하이브리드 색인(search), 서비스(service)
+src/llm/             언어 모델 — 근거로 답하기(claude · 가짜), 인텐트 보조(intent), 이어지는 질문 다시 쓰기(rewrite), 지시문(prompts)
+src/preview.ts       미리보기 대화(관리자 테스트 탭)를 메모리에 잠깐 들고 있기
+scripts/             평가 — 검색(eval-retrieval, 모델 안 부름) · 답(eval-answer, 진짜 모델 · --yes 필요)
 test/                대화 대조 · HTTP 계약 · 저장소 · 설계 서비스가 만든 스냅샷으로 하는 계약 · 추론 · 환경 값 · 호출 제한 · 세션 정리
 docker/              개발용 이미지 · entrypoint
 .github/workflows/   CI — 타입 검사 · 린트 · 테스트(MySQL 함께)
@@ -60,10 +69,18 @@ docker/              개발용 이미지 · entrypoint
 
 ### 엔진에 대해
 
-`src/engine/` 은 화면(브라우저)에 있던 엔진 · 추론 코드를 가져온 것입니다. 챗봇 페이지에 있던 사본은 지웠고, 관리자 페이지(`botstudio-admin/src/lib`)에는 테스트 탭 때문에 아직 같은 사본이 있습니다. 바꾼 것은 둘뿐입니다: 가져오기 경로에 확장자를 붙였고, 화면의 `store` 대신 요청마다 봇을 걸어 두는 `context.ts` 를 씁니다.
-동작을 바꾸지 않고 옮기려고 그렇게 했습니다. 관리자 쪽 사본까지 지우고 나면(설계 문서의 R4) 여기가 엔진의 유일한 자리가 되고, 화면 검사용 코드처럼 실행에 쓰지 않는 부분을 그때 덜어냅니다.
+`src/engine/` 은 화면(브라우저)에 있던 엔진 · 추론 코드를 가져온 것입니다. 관리자 테스트 탭이 미리보기 대화를 부르게 바꾼 뒤(R4) **대화 엔진은 여기에만 있습니다.** 관리자 페이지에는 편집기가 쓰는 부분(그래프 · 노드 · 검사 규칙 · 엔터티 뽑기)만 사본으로 남았고, `botstudio-docker/scripts/check-shared-code.sh` 가 두 사본이 같은지 봅니다.
 
-도구 호출 결과와 문서 검색은 아직 `src/engine/catalog.ts` 에 넣어 둔 값으로 동작합니다(실제 연동 전).
+엔진은 문서 검색 · 언어 모델을 기다리므로 async 입니다. 「지금 처리하는 봇」과 지식은 `context.ts` 의 `AsyncLocalStorage` 에 두어, 기다리는 동안 들어온 다른 요청과 섞이지 않습니다.
+
+### 시나리오 + 지식(RAG) — 고객의 말 한마디
+
+보기 → 되물음 답 → 상담사 → 인텐트(확신, 낱말 비교) → **지식**(가리기 → BM25 + 임베딩 → RRF → 기준 → 언어 모델이 근거 조각만으로 답하고 인용, 인용이 없으면 버림) → 인텐트(되묻기 구간) → **인텐트 보조**(언어 모델이 목록 안에서 고르면 되묻기) → 「못 알아들었을 때」 흐름.
+- 바로 앞이 문서 답이고 이번 말이 앞 말에 기대면(「그럼 판교점은요?」) 언어 모델이 검색어를 다시 씁니다.
+- 한 입력 안에서 같은 질문은 한 번만 찾고 답합니다(말 나누기와 「문서 검색」 노드가 함께 씀).
+- 키가 없으면 가짜(해시 벡터 · 가장 가까운 조각 옮기기)로 돌고, `/health` 의 `knowledge.fake` 가 `true` 입니다. 가짜는 뜻을 모르므로 바꿔 말한 질문을 잘 찾지 못합니다.
+
+도구 호출 결과(회원 찾기 등)는 아직 `src/engine/catalog.ts` 에 넣어 둔 값으로 동작합니다(실제 연동 전).
 
 ## 명령
 
@@ -73,7 +90,14 @@ docker compose exec runtime npm run typecheck
 docker compose exec runtime npm run lint
 ```
 
-MySQL 저장소 테스트는 같은 DB 안의 **`test_` 로 시작하는 테이블**(`test_bot_releases` · `test_sessions` · `test_schema_migrations`)을 쓰고, 끝나면 그 테이블을 비웁니다. 실제 대화가 든 `bot_releases` · `sessions` 는 건드리지 않습니다. (DB 계정이 `botstudio_runtime` 에만 권한이 있어 시험용 DB 를 따로 만들지 않았습니다.)
+```bash
+docker compose exec runtime npm run eval:retrieval      # 검색 평가(임베딩만 — VOYAGE_API_KEY 가 있으면 Voyage, 없으면 가짜)
+docker compose exec runtime npm run eval:answer -- --yes # 답 평가(진짜 모델을 질문 수만큼 부른다 — 돈이 든다)
+```
+
+실제 키(`ANTHROPIC_API_KEY` · `VOYAGE_API_KEY`)를 넣어 바깥 서비스를 부르는 일(평가 포함)은 **보류(사용자 지시로 비공개 유지)** 입니다. 고객의 말과 문서 조각이 바깥으로 나가기 때문입니다 — 지금은 키 없이 가짜 모드로만 확인합니다.
+
+MySQL 저장소 테스트는 같은 DB 안의 **`test_` 로 시작하는 테이블**(`test_bot_releases` · `test_sessions` · `test_knowledge_vectors` · `test_daily_usage` · `test_schema_migrations`)을 쓰고, 끝나면 그 테이블을 비웁니다. 실제 대화가 든 `bot_releases` · `sessions` 는 건드리지 않습니다. (DB 계정이 `botstudio_runtime` 에만 권한이 있어 시험용 DB 를 따로 만들지 않았습니다.)
 
 ## 환경 값
 
@@ -86,10 +110,26 @@ MySQL 저장소 테스트는 같은 DB 안의 **`test_` 로 시작하는 테이�
 | `TRUST_PROXY_HOPS` | `0` | 앞에 둔 프록시 수. compose 는 챗봇 페이지(Next.js)를 거치므로 `1` |
 | `SESSION_IDLE_HOURS` | `0` | 이 시간 동안 입력이 없던 대화 세션을 지운다. `0` 이면 지우지 않는다(대화 기록 서비스가 아직 없어 지운 대화는 다시 볼 수 없다) |
 | `SESSION_SWEEP_MINUTES` | `10` | 오래된 세션을 몇 분마다 찾는지 |
+| `ANTHROPIC_API_KEY` | 빈 값 | 있으면 Claude 로 답을 만든다. 없으면 가짜 답 |
+| `LLM_PROVIDER` | 키가 있으면 `anthropic`, 없으면 `fake` | 답 만드는 쪽을 직접 고를 때 |
+| `LLM_MODEL` | `claude-opus-5-5` | 답 · 인텐트 보조 · 다시 쓰기에 쓰는 모델 |
+| `LLM_EFFORT` | `low` | `low` · `medium` · `high` · `xhigh` · `max`. Opus 5.5 는 생각을 끌 수 없어 이 값으로 깊이를 정한다 |
+| `LLM_TIMEOUT_MS` | `20000` | 모델을 기다리는 시간. 넘으면 「근거 없음」으로 간다 |
+| `LLM_INTENT_ASSIST` · `LLM_FOLLOWUP` | `on` | 인텐트 보조 · 이어지는 질문 다시 쓰기(진짜 모델일 때만) |
+| `VOYAGE_API_KEY` | 빈 값 | 있으면 Voyage 로 임베딩한다. 없으면 해시 벡터(가짜) |
+| `EMBEDDING_PROVIDER` · `EMBEDDING_MODEL` · `EMBEDDING_DIM` | 키에 따라 · `voyage-4` · `1024` | 임베딩. 모델 · 차원을 바꾸면 조각을 새로 임베딩한다 |
+| `KNOWLEDGE_MIN_SCORE` | 임베딩 모델의 기본값 | 근거가 약하다고 보는 기준(코사인 유사도, 0~1). 평가(`eval:retrieval`)로 맞춘다 |
+| `LLM_DAILY_LIMIT` | `300` | 비용 상한 — 언어 모델(답 · 인텐트 보조 · 다시 쓰기)을 하루에 부를 수 있는 횟수. `0` 이면 제한 없음. 넘으면 모델을 부르지 않고 「잠시 쉬고 있어요」라고 안내한다(시나리오 · 간편 답변 · 상담사 연결은 그대로) |
+| `LLM_SESSION_LIMIT` | `20` | 대화 하나에서 언어 모델을 부를 수 있는 횟수. `0` 이면 제한 없음. 센 값은 대화 상태에 저장된다 |
+| `EMBEDDING_DAILY_LIMIT` | `3000` | 고객의 말을 하루에 임베딩할 수 있는 횟수. 넘으면 막지 않고 낱말 검색으로만 찾는다. `0` 이면 제한 없음 |
+| `USAGE_TIMEZONE` | `Asia/Seoul` | 하루 집계를 가르는 시간대(집계는 `daily_usage` 테이블에 있어 재시작해도 이어진다) |
+| `DEMO_NOTICE` | 빈 값 | 챗봇 화면 위에 띄우는 안내(공개 데모용 — 공개는 보류(사용자 지시로 비공개 유지), 300자까지). 비우면 띄우지 않는다. `GET /v1/bots/{botId}` 의 `notice` 로 내려간다 |
 
 숫자가 아닌 값을 넣으면 어느 값이 틀렸는지 말하고 뜨지 않습니다.
 
 ### 테이블
+
+`bot_releases`(받은 릴리스) · `sessions`(대화) · `daily_usage`(하루 언어 모델 · 임베딩 호출 수 — 비용 상한) · `knowledge_vectors`(지식 조각의 임베딩 — 조각 hash · 모델마다 하나, float32 를 BLOB 으로). 이 MySQL(커뮤니티판)에는 `VECTOR` 형식은 있지만 거리 함수가 없어 유사도는 메모리에서 계산합니다. 봇 하나에 조각이 수천 개 정도면 충분하고, 그보다 커지면 전용 벡터 DB 로 바꿀 자리(`KnowledgeIndex`)를 두었습니다.
 
 뜰 때 `src/store/mysql.ts` 의 스키마 단계 중 아직 하지 않은 것만 순서대로 실행하고 `schema_migrations` 에 적습니다(여러 대가 함께 떠도 이름 있는 잠금으로 한 대만 실행). 칸을 바꿀 때는 이미 나간 단계를 고치지 말고 맨 뒤에 새 단계를 붙입니다.
 
@@ -103,6 +143,8 @@ curl -X PUT http://localhost:8300/internal/bots/b1/releases/1 -H 'Content-Type: 
 
 ## 아직 없는 것
 
-- 관리자 테스트 탭의 미리보기 세션(R4), 대화 이벤트 남기기(R5)
+- 대화 이벤트 남기기(R5)
+- 스트리밍 응답(지금은 답이 다 만들어진 뒤 한 번에 보낸다 — 챗봇 화면은 「답을 찾고 있어요」를 보여 준다)
+- 재순위(reranker), PDF 문서
 - 봇별 허용 도메인, 여러 대가 함께 세는 호출 제한(Redis 등)
 - 요청 ID 로 설계 서비스 ↔ 실행 서비스 로그 잇기
