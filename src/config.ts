@@ -21,6 +21,8 @@ export interface Config {
   embedding: { provider: 'voyage' | 'fake'; apiKey: string; model: string; dim: number };
   /** 「근거가 약하다」의 기준(코사인 유사도). 없으면 임베딩 모델의 기본값 */
   knowledgeMinScore?: number;
+  /** 비용 상한 — 언어 모델(하루 · 대화당), 고객 말 임베딩(하루). 0 이면 제한 없음 */
+  usage: { llmDaily: number; llmPerSession: number; embeddingDaily: number; timeZone: string };
 }
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -50,6 +52,13 @@ function minScore(env: NodeJS.ProcessEnv): number | undefined {
   const value = Number(raw);
   if (!(value > 0 && value < 1)) throw new Error(`KNOWLEDGE_MIN_SCORE 는 0 과 1 사이의 소수여야 합니다(지금 값: ${raw}).`);
   return value;
+}
+
+/** 하루를 가르는 시간대 — Intl 이 아는 이름이어야 한다 */
+function timeZone(env: NodeJS.ProcessEnv): string {
+  const raw = (env.USAGE_TIMEZONE ?? '').trim() || 'Asia/Seoul';
+  try { new Intl.DateTimeFormat('en-CA', { timeZone: raw }); } catch { throw new Error(`USAGE_TIMEZONE 은 Asia/Seoul 같은 시간대 이름이어야 합니다(지금 값: ${raw}).`); }
+  return raw;
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -94,5 +103,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       dim: wholeNumber(env, 'EMBEDDING_DIM', 1024),
     },
     knowledgeMinScore: minScore(env),
+    usage: {
+      // 공개 데모를 생각한 기본값 — 언어 모델은 하루 300번 · 대화당 20번, 고객 말 임베딩은 하루 3000번
+      llmDaily: wholeNumber(env, 'LLM_DAILY_LIMIT', 300),
+      llmPerSession: wholeNumber(env, 'LLM_SESSION_LIMIT', 20),
+      embeddingDaily: wholeNumber(env, 'EMBEDDING_DAILY_LIMIT', 3000),
+      timeZone: timeZone(env),
+    },
   };
 }

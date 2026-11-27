@@ -251,12 +251,15 @@ export const moduleUsers = (bot: Bot, id: string) => bot.flows.filter((f) => mod
 export { eulreul, portTone, LIST_COLUMNS };
 
 /* ── 발화 나누기(여기부터는 대화 실행 서비스에만 있다): 상담사 → 인텐트(확신) → 문서 → 인텐트(되묻기 구간) → 근거 없음 ── */
-/** notes 는 문서를 찾으며 남긴 실행 기록 줄(찾은 조각과 점수, 답하지 않은 이유) */
+/**
+ * notes 는 문서를 찾으며 남긴 실행 기록 줄(찾은 조각과 점수, 답하지 않은 이유).
+ * limited 는 문서로 답할 수 있었는데 언어 모델 비용 상한(하루 · 대화)에 닿아 답을 만들지 않았다는 뜻이다.
+ */
 export type Classified =
   | { kind: 'handoff'; label: string; ents: Found[]; notes?: string[] }
-  | { kind: 'intent'; intent: string; it: Intent; flow: Flow | undefined; conf: number; band: 'ok' | 'ask'; example: string; label: string; ents: Found[]; notes?: string[] }
+  | { kind: 'intent'; intent: string; it: Intent; flow: Flow | undefined; conf: number; band: 'ok' | 'ask'; example: string; label: string; ents: Found[]; notes?: string[]; limited?: 'daily' | 'session' }
   | { kind: 'doc'; doc: DocReply; conf: number; label: string; ents: Found[]; notes?: string[] }
-  | { kind: 'none'; conf: number; near: string; label: string; ents: Found[]; notes?: string[] };
+  | { kind: 'none'; conf: number; near: string; label: string; ents: Found[]; notes?: string[]; limited?: 'daily' | 'session' };
 
 /**
  * assist 가 참이면, 낱말 비교로도 문서로도 못 알아들은 말을 언어 모델에게 인텐트 목록 안에서 고르게 한다(지식이 그 기능을 줄 때).
@@ -268,16 +271,16 @@ export async function classify(text: string, bot: Bot, { assist = false, docQuer
   const ents = extractEntities(t, bot.entities);
   if (/상담사|사람이랑|사람과 연결/.test(t)) return { kind: 'handoff', label: '상담사 연결', ents };
   const top = scoreIntents(t, bot.intents, bot.entities)[0], conf = top ? top.conf : 0, band = bandOf(bot.nlu, conf);
-  const asIntent = (b: 'ok' | 'ask'): Classified => ({
+  const asIntent = (b: 'ok' | 'ask'): Extract<Classified, { kind: 'intent' }> => ({
     kind: 'intent', intent: top.intent.name, it: top.intent, conf, band: b, example: top.example, ents,
     flow: bot.flows.find((f) => f.kind === '일반' && f.active && startIntent(f) === top.intent.name),
     label: `인텐트 · ${top.intent.name} (${conf.toFixed(2)}${b === 'ask' ? ' · 되묻기 구간' : ''})`,
   });
   if (top && band === 'ok') return asIntent('ok');
   // 이어지는 질문이면 다시 쓴 검색어로 찾는다(인텐트는 고객이 한 말 그대로 견준다)
-  const { reply: doc, notes } = await curKnowledge().find(docQuery ?? t);
+  const { reply: doc, notes, limited } = await curKnowledge().find(docQuery ?? t);
   if (doc) return { kind: 'doc', doc, conf, label: '문서 · ' + doc.label, ents, notes };
-  if (top && band === 'ask') return { ...asIntent('ask'), notes };
+  if (top && band === 'ask') return { ...asIntent('ask'), notes, limited };
   const k = curKnowledge();
   if (assist && k.pickIntent) {
     // 갈 곳(켜진 시나리오 · 간편 답변)이 있는 인텐트만 고를 수 있다
@@ -290,7 +293,7 @@ export async function classify(text: string, bot: Bot, { assist = false, docQuer
     }
     notes.push(...picked.notes);
   }
-  return { kind: 'none', conf, near: top && conf > 0 ? top.intent.name : '', label: '근거 없음', ents, notes };
+  return { kind: 'none', conf, near: top && conf > 0 ? top.intent.name : '', label: limited ? '근거 있음 · 언어 모델 상한' : '근거 없음', ents, notes, limited };
 }
 
 export async function evalExpectOk(bot: Bot, q: string, expect: string): Promise<boolean> {

@@ -7,6 +7,8 @@ export class MemoryStore implements Store {
   private sessions = new Map<string, SessionRecord>();
   /** `${model} ${hash}` → 벡터 */
   private vectorMap = new Map<string, Float32Array>();
+  /** `${day} ${kind}` → 그날 사용량 */
+  private usage = new Map<string, number>();
   /** 세션이 마지막으로 바뀐 시각(ms) */
   private touched = new Map<string, number>();
   private now: () => number;
@@ -83,5 +85,21 @@ export class MemoryStore implements Store {
 
   async putVectors(model: string, entries: { hash: string; vector: Float32Array }[]): Promise<void> {
     entries.forEach(({ hash, vector }) => { if (!this.vectorMap.has(`${model} ${hash}`)) this.vectorMap.set(`${model} ${hash}`, vector.slice()); });
+  }
+
+  async takeDaily(day: string, kind: string, limit: number): Promise<{ ok: boolean; used: number }> {
+    const key = `${day} ${kind}`, used = this.usage.get(key) ?? 0;
+    if (limit > 0 && used >= limit) return { ok: false, used };
+    this.usage.set(key, used + 1);
+    return { ok: true, used: used + 1 };
+  }
+
+  async daily(day: string): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (const [key, used] of this.usage) {
+      const [d, kind] = key.split(' ');
+      if (d === day) out[kind] = used;
+    }
+    return out;
   }
 }

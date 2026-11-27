@@ -1,0 +1,159 @@
+// 비용 상한 — 언어 모델(하루 · 대화당)과 고객 말 임베딩(하루). 넘으면 모델을 부르지 않고 사람이 읽을 안내를 하고,
+// 시나리오 · 간편 답변 · 상담사 연결은 그대로 동작한다. 모델은 가짜로 바꿔 끼운다.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readConfig } from '../src/config.ts';
+import { LIMIT_NOTICE } from '../src/engine/engine.ts';
+import { UsageBudget, type UsageLimits } from '../src/knowledge/budget.ts';
+import { HashEmbedder } from '../src/knowledge/embedder.ts';
+import { KnowledgeService } from '../src/knowledge/service.ts';
+import { FakeAnswerer } from '../src/llm/answerer.ts';
+import { FakeIntentPicker } from '../src/llm/intent.ts';
+import { MemoryStore } from '../src/store/memory.ts';
+import { fixture, serve, talk } from './helpers.ts';
+
+const DOC_QUESTION = '취소 수수료 있어요?';
+const NO_LIMIT: UsageLimits = { llmDaily: 0, llmPerSession: 0, embeddingDaily: 0, timeZone: 'Asia/Seoul' };
+
+function limited(limits: Partial<UsageLimits>, { store = new MemoryStore(), now, assist = true }: { store?: MemoryStore; now?: () => Date; assist?: boolean } = {}) {
+  const answerer = new FakeAnswerer();
+  const intentPicker = new FakeIntentPicker(() => null);
+  const budget = new UsageBudget(store, { ...NO_LIMIT, ...limits }, now);
+  const knowledge = new KnowledgeService({ store, embedder: new HashEmbedder(), answerer, ...(assist ? { intentPicker } : {}), budget });
+  return { store, answerer, intentPicker, budget, knowledge };
+}
+
+const lastBotText = (t: Awaited<ReturnType<typeof talk>>) => t.botTexts().at(-1);
+
+test('하루 상한에 닿으면 모델을 부르지 않고 안내한다 — 시나리오 · 간편 답변 · 상담사 연결은 그대로', async () => {
+  const { store, answerer, knowledge } = limited({ llmDaily: 1 });
+  const { app } = await serve(fixture(), store, knowledge);
+
+  const first = await talk(app);
+  await first.say(DOC_QUESTION);
+  assert.notEqual(lastBotText(first), LIMIT_NOTICE.daily, '상한 안에서는 문서로 답한다');
+
+  const second = await talk(app);
+  await second.say(DOC_QUESTION);
+  assert.equal(lastBotText(second), LIMIT_NOTICE.daily);
+  assert.equal(answerer.questions.length, 1, '상한을 넘은 뒤에는 모델을 부르지 않는다');
+
+  const quick = await talk(app);
+  await quick.say('이용 요금이 궁금해요');
+  assert.notEqual(lastBotText(quick), LIMIT_NOTICE.daily, '간편 답변은 모델 없이 답한다');
+  const scenario = await talk(app);
+  const started = await scenario.say('예약 변경할게요');
+  assert.equal(started.wait?.type, 'form', '시나리오는 그대로 시작한다');
+  const handoff = await talk(app);
+  await handoff.say('상담사 연결해 주세요');
+  assert.ok(handoff.botTexts().some((x) => x.includes('상담사')), '상담사 연결도 그대로');
+});
+
+test('대화당 상한에 닿으면 그 대화에서만 안내하고, 새 대화는 다시 답한다', async () => {
+  const { store, knowledge } = limited({ llmPerSession: 1 });
+  const { app } = await serve(fixture(), store, knowledge);
+  const t = await talk(app);
+
+  await t.say(DOC_QUESTION);
+  await t.say('와이파이 비밀번호 알려 주세요');
+  assert.equal(lastBotText(t), LIMIT_NOTICE.session);
+
+  const fresh = await talk(app);
+  await fresh.say('와이파이 비밀번호 알려 주세요');
+  assert.notEqual(lastBotText(fresh), LIMIT_NOTICE.session);
+});
+
+test('대화당 사용량은 대화 상태와 함께 저장된다(서버가 다시 떠도 이어진다)', async () => {
+  const { store, knowledge } = limited({ llmPerSession: 5 });
+  const { app } = await serve(fixture(), store, knowledge);
+  const t = await talk(app);
+
+  await t.say(DOC_QUESTION);
+
+  assert.deepEqual((await store.session(t.id))!.state.usage, { llm: 1 });
+});
+
+test('시나리오 중간에 상한에 닿으면 안내하고 하던 단계로 돌아온다', async () => {
+  const { store, knowledge } = limited({ llmDaily: 1 });
+  const { app } = await serve(fixture(), store, knowledge);
+  const used = await talk(app);
+  await used.say(DOC_QUESTION);
+  const t = await talk(app);
+  await t.say('예약 변경할게요');
+
+  const answered = await t.say('주차 되나요?');
+
+  const [notice, resume, form] = answered.messages.slice(-3);
+  assert.equal(notice.type === 'bot' && notice.text, LIMIT_NOTICE.daily);
+  assert.equal(resume.type === 'bot' && resume.text, '이어서 입력해 주세요.');
+  assert.equal(form.type, 'form');
+});
+
+test('근거가 기준보다 약한 말에는 답을 만들지 않으므로 상한도 쓰지 않는다', async () => {
+  const { store, budget, knowledge } = limited({ llmDaily: 1 }, { assist: false });
+  const { app } = await serve(fixture(), store, knowledge);
+  const t = await talk(app);
+
+  await t.say('가가가가');
+
+  assert.equal((await budget.report()).llm.used, 0);
+});
+
+test('인텐트 보조도 언어 모델 호출로 센다 — 상한에 닿으면 건너뛰고 지금처럼 못 알아들었다고 한다', async () => {
+  const { store, intentPicker, knowledge } = limited({ llmDaily: 1 });
+  const { app } = await serve(fixture(), store, knowledge);
+
+  const first = await talk(app);
+  await first.say('오늘 점심 뭐 먹지?'); // 근거가 약해 답은 만들지 않고, 인텐트 보조만 한 번 부른다
+  const second = await talk(app);
+  await second.say('가가가가');
+
+  assert.equal(intentPicker.calls.length, 1);
+  assert.equal(lastBotText(second), '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.');
+});
+
+test('고객 말 임베딩이 하루 상한에 닿으면 막지 않고 낱말 검색으로만 찾는다', async () => {
+  const { store, knowledge } = limited({ embeddingDaily: 1 });
+
+  await knowledge.knowledgeFor(fixture()).find('와이파이 비밀번호');
+  const { reply, notes } = await knowledge.knowledgeFor(fixture()).find('와이파이 비밀번호');
+
+  assert.equal(reply?.source, '이용 안내 › 와이파이');
+  assert.ok(notes.includes('질문 임베딩 하루 상한에 닿아 낱말로만 찾음'), notes.join('\n'));
+  assert.equal((await store.daily(new UsageBudget(store, NO_LIMIT).day())).embedding, 1);
+});
+
+test('하루 집계는 저장소에 있어 다시 떠도 이어지고, 날짜가 바뀌면 새로 센다', async () => {
+  const store = new MemoryStore();
+  let clock = new Date('2026-11-19T23:59:00+09:00');
+  const before = limited({ llmDaily: 1 }, { store, now: () => clock });
+  await before.knowledge.knowledgeFor(fixture()).find(DOC_QUESTION);
+
+  const restarted = limited({ llmDaily: 1 }, { store, now: () => clock }); // 같은 저장소로 다시 뜬 서버
+  assert.equal((await restarted.knowledge.knowledgeFor(fixture()).find(DOC_QUESTION)).limited, 'daily');
+
+  clock = new Date('2026-11-20T00:01:00+09:00'); // 서울 기준 다음 날
+  assert.equal((await restarted.knowledge.knowledgeFor(fixture()).find(DOC_QUESTION)).limited, undefined);
+  assert.equal((await restarted.budget.report()).day, '2026-11-20');
+});
+
+test('/health 에 오늘의 사용량과 상한이 보인다', async () => {
+  const { store, knowledge } = limited({ llmDaily: 50, llmPerSession: 5, embeddingDaily: 500 });
+  const { app } = await serve(fixture(), store, knowledge);
+  const t = await talk(app);
+  await t.say(DOC_QUESTION);
+
+  const usage = (await app.inject({ method: 'GET', url: '/health' })).json().knowledge.usage;
+
+  assert.deepEqual({ llm: usage.llm, embedding: usage.embedding, timeZone: usage.timeZone }, {
+    llm: { used: 1, dailyLimit: 50, perSessionLimit: 5 }, embedding: { used: 1, dailyLimit: 500 }, timeZone: 'Asia/Seoul',
+  });
+});
+
+test('환경 값 — 기본 상한, 0 은 제한 없음, 잘못된 시간대는 뜨지 않는다', () => {
+  const base = { INTERNAL_SECRET: 'x'.repeat(16) };
+  assert.deepEqual(readConfig(base).usage, { llmDaily: 300, llmPerSession: 20, embeddingDaily: 3000, timeZone: 'Asia/Seoul' });
+  assert.equal(readConfig({ ...base, LLM_DAILY_LIMIT: '0' }).usage.llmDaily, 0);
+  assert.throws(() => readConfig({ ...base, USAGE_TIMEZONE: 'Mars/Base' }), /USAGE_TIMEZONE/);
+  assert.throws(() => readConfig({ ...base, LLM_SESSION_LIMIT: '-1' }), /LLM_SESSION_LIMIT/);
+});

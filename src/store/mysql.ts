@@ -40,11 +40,18 @@ const schemaSteps = (t: Tables): string[] => [
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (hash, model)
   )`,
+  // 하루 사용량(언어 모델 · 임베딩 호출 수) — 비용 상한. 재시작해도 그날 센 것이 남는다
+  `CREATE TABLE IF NOT EXISTS ${t.usage} (
+    day DATE NOT NULL,
+    kind VARCHAR(20) NOT NULL,
+    used INT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, kind)
+  )`,
 ];
 
-interface Tables { releases: string; sessions: string; vectors: string; migrations: string }
+interface Tables { releases: string; sessions: string; vectors: string; usage: string; migrations: string }
 
-const tablesOf = (prefix: string): Tables => ({ releases: `${prefix}bot_releases`, sessions: `${prefix}sessions`, vectors: `${prefix}knowledge_vectors`, migrations: `${prefix}schema_migrations` });
+const tablesOf = (prefix: string): Tables => ({ releases: `${prefix}bot_releases`, sessions: `${prefix}sessions`, vectors: `${prefix}knowledge_vectors`, usage: `${prefix}daily_usage`, migrations: `${prefix}schema_migrations` });
 
 /** 한 번에 묻는 · 넣는 벡터 수 */
 const VECTOR_BATCH = 500;
@@ -162,6 +169,22 @@ export class MysqlStore implements Store {
       const rows = entries.slice(i, i + VECTOR_BATCH).map(({ hash, vector }) => [hash, model, toBlob(vector)]);
       await this.pool.query(`INSERT IGNORE INTO ${this.t.vectors} (hash, model, vec) VALUES ?`, [rows]);
     }
+  }
+
+  async takeDaily(day: string, kind: string, limit: number): Promise<{ ok: boolean; used: number }> {
+    await this.pool.execute(`INSERT IGNORE INTO ${this.t.usage} (day, kind, used) VALUES (?, ?, 0)`, [day, kind]);
+    // 조건을 붙인 UPDATE 한 번이라 동시에 와도 limit 을 넘지 않는다
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `UPDATE ${this.t.usage} SET used = used + 1 WHERE day = ? AND kind = ? AND (? = 0 OR used < ?)`,
+      [day, kind, limit, limit],
+    );
+    const [rows] = await this.pool.execute<RowDataPacket[]>(`SELECT used FROM ${this.t.usage} WHERE day = ? AND kind = ?`, [day, kind]);
+    return { ok: result.affectedRows === 1, used: Number(rows[0]?.used ?? 0) };
+  }
+
+  async daily(day: string): Promise<Record<string, number>> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(`SELECT kind, used FROM ${this.t.usage} WHERE day = ?`, [day]);
+    return Object.fromEntries(rows.map((row) => [String(row.kind), Number(row.used)]));
   }
 
   async close(): Promise<void> {

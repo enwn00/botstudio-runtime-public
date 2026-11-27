@@ -12,8 +12,11 @@ import type { Bot } from './types.ts';
  */
 export interface DocReply { answer: string; label: string; source: string; sources: string[]; score: number }
 
-/** 찾은 결과와, 실행 기록에 남길 줄(어느 조각이 몇 점이었는지, 왜 답하지 않았는지) */
-export interface DocLookup { reply: DocReply | null; notes: string[] }
+/**
+ * 찾은 결과와, 실행 기록에 남길 줄(어느 조각이 몇 점이었는지, 왜 답하지 않았는지).
+ * limited 는 언어 모델 비용 상한(하루 · 대화)에 닿아 답을 만들지 않았다는 뜻이다 — 엔진이 고객에게 그 안내를 한다.
+ */
+export interface DocLookup { reply: DocReply | null; notes: string[]; limited?: 'daily' | 'session' }
 
 /**
  * 문서를 찾는 곳. 근거가 약하면 답하지 않는다(reply 가 null).
