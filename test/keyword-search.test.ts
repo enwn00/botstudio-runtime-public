@@ -116,6 +116,35 @@ test('임베딩이 실패해 낱말로만 찾을 때도 근거가 약하면 모�
   assert.deepEqual(answerer.questions, ['취소 수수료 있어요?'], '근거가 있는 질문에만 모델을 불렀다');
 });
 
+/** 모든 조각과 질문의 유사도가 정한 값이 되게 하는 임베딩(조각은 (1,0), 질문은 그 값만큼 기운 벡터) */
+const tilted = (similarity: number): Embedder => ({
+  key: `tilted@${similarity}`, fake: false, defaultMinScore: 0.5,
+  embed: async (texts, kind) => texts.map(() => (kind === 'query' ? new Float32Array([similarity, Math.sqrt(1 - similarity ** 2)]) : new Float32Array([1, 0]))),
+});
+
+test('모델 없이 조각을 옮길 때는 뜻이 가까운 것만으로 답하지 않는다 — 낱말 근거가 있거나 유사도가 훨씬 높아야 한다', async () => {
+  const extractive = (similarity: number) => new KnowledgeService({ store: new MemoryStore(), embedder: tilted(similarity), answerer: new ExtractiveAnswerer() }).knowledgeFor(snapshot);
+
+  const near = await extractive(0.55).find('강아지 데리고 가도 돼요?');
+  const veryNear = await extractive(0.7).find('강아지 데리고 가도 돼요?');
+  const grounded = await extractive(0.55).find('취소 수수료 있어요?');
+
+  assert.equal(near.reply, null);
+  assert.match(near.notes.at(-1)!, /뜻은 가깝지만\(0\.55\) 낱말 근거가 없고, 모델 없이 옮기기에는 0\.65 에 못 미침/);
+  assert.ok(veryNear.reply, '유사도가 기준보다 0.15 넘게 높으면 옮긴다');
+  assert.equal(grounded.reply?.source, '환불 규정 › 제2조 예약 변경 · 취소 수수료', '낱말 근거가 있으면 옮긴다');
+});
+
+test('스스로 거르는 모델에게는 유사도 기준만 넘으면 넘긴다', async () => {
+  const model = new FakeAnswerer(({ hits }) => ({ kind: 'answered', text: '모델의 답', cited: [0], model: 'm', ms: 1, usage: { input: hits.length, output: 1 } }));
+  const service = new KnowledgeService({ store: new MemoryStore(), embedder: tilted(0.55), answerer: model });
+
+  const { reply } = await service.knowledgeFor(snapshot).find('강아지 데리고 가도 돼요?');
+
+  assert.equal(reply?.answer, '모델의 답');
+  assert.equal(model.questions.length, 1);
+});
+
 test('키 없는 모드로 대화하면 문서 답에 근거가 붙고, 문서 밖 질문은 못 알아들었다고 한다', async () => {
   const store = new MemoryStore();
   const { app } = await serve(snapshot, store, keyless(store));

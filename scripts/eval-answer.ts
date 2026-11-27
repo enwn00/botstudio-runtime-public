@@ -24,7 +24,7 @@ if (!process.env.ANTHROPIC_API_KEY || !process.env.VOYAGE_API_KEY) throw new Err
 const results: AnswerResult[] = [];
 const claude = new ClaudeAnswerer({ apiKey: process.env.ANTHROPIC_API_KEY, model, effort: (process.env.LLM_EFFORT as 'low') || 'low', timeoutMs: Number(process.env.LLM_TIMEOUT_MS || 20000) });
 /** 모델이 낸 결과를 모아 둔다(시간 · 토큰) */
-const recording: Answerer = { name: claude.name, fake: false, answer: async (input) => { const r = await claude.answer(input); results.push(r); return r; } };
+const recording: Answerer = { name: claude.name, fake: false, verifies: true, answer: async (input) => { const r = await claude.answer(input); results.push(r); return r; } };
 
 const embedder = embedderFromEnv();
 const minScore = process.env.KNOWLEDGE_MIN_SCORE ? Number(process.env.KNOWLEDGE_MIN_SCORE) : undefined;

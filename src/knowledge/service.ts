@@ -42,6 +42,13 @@ export interface KnowledgeServiceOptions {
 
 /** 조각을 임베딩할 때 넣는 글 — 제목 경로를 함께 넣어 「제2조」 같은 짧은 조각도 문맥을 갖게 한다 */
 const chunkText = (c: { heading: string; text: string }) => `${c.heading}\n${c.text}`;
+
+/**
+ * 언어 모델 없이 조각을 옮길 때, 낱말 근거가 없는 조각은 유사도가 기준보다 이만큼 더 높아야 답한다.
+ * 뜻이 가까운 것만으로는 「문서에 없는 것을 묻는 말」을 가리지 못하기 때문이다(「주차장에 충전기 있나요?」는 주차 조각과 가깝다).
+ * 0.15 는 bge-m3 · 질문 45개 평가에서 고른 값이다(답하지 말아야 할 질문의 최고 유사도 0.61 < 0.50 + 0.15).
+ */
+const UNVERIFIED_MARGIN = 0.15;
 const round = (n: number) => Math.round(n * 100) / 100;
 
 export class KnowledgeService {
@@ -210,6 +217,11 @@ export class KnowledgeService {
     if (queryVector) {
       best = Math.max(...hits.map((h) => h.cosine));
       if (best < minScore) return none(`근거가 약함 — 가장 가까운 조각 ${best.toFixed(2)} < 기준 ${minScore}`);
+      // 모델이 걸러 주지 않을 때는 뜻이 가깝다는 것만으로 옮기지 않는다 — 낱말 근거가 있거나, 유사도가 훨씬 높아야 한다
+      const strong = Math.min(0.99, minScore + UNVERIFIED_MARGIN);
+      if (!this.answerer.verifies && !lexicallyGrounded(hits[0]) && hits[0].cosine < strong) {
+        return none(`근거가 약함 — 뜻은 가깝지만(${hits[0].cosine.toFixed(2)}) 낱말 근거가 없고, 모델 없이 옮기기에는 ${strong.toFixed(2)} 에 못 미침`);
+      }
     } else {
       best = hits[0].coverage;
       if (!lexicallyGrounded(hits[0])) {

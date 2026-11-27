@@ -15,6 +15,11 @@ export interface Answerer {
   /** 화면 · /health 에 보여 줄 이름(모델) */
   readonly name: string;
   readonly fake: boolean;
+  /**
+   * 받은 조각으로 답할 수 있는지 스스로 판단하는가. 언어 모델은 「근거로 답할 수 없음」이라고 할 수 있지만(true),
+   * 조각 옮기기는 받은 조각을 그대로 옮길 뿐이다(false) — 그때는 지식 서비스가 근거를 더 엄하게 본다.
+   */
+  readonly verifies: boolean;
   answer(input: { question: string; hits: Hit[] }): Promise<AnswerResult>;
 }
 
@@ -26,6 +31,7 @@ export interface Answerer {
 export class ExtractiveAnswerer implements Answerer {
   readonly name = 'extractive';
   readonly fake = true;
+  readonly verifies = false;
 
   async answer({ hits }: { question: string; hits: Hit[] }): Promise<AnswerResult> {
     if (!hits.length) return { kind: 'no_answer', reason: '근거 조각이 없음', model: this.name, ms: 0 };
@@ -42,6 +48,7 @@ export class ExtractiveAnswerer implements Answerer {
 export class FakeAnswerer implements Answerer {
   readonly name = 'fake-extractive';
   readonly fake = true;
+  readonly verifies = true;
   /** 받은 질문들 — 개인정보가 가려져 왔는지 테스트가 본다 */
   readonly questions: string[] = [];
   private readonly script?: (input: { question: string; hits: Hit[] }) => AnswerResult | undefined;

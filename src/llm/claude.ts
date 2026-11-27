@@ -17,6 +17,7 @@ export interface ClaudeOptions {
 
 export class ClaudeAnswerer implements Answerer {
   readonly fake = false;
+  readonly verifies = true;
   readonly name: string;
   private readonly client: Anthropic;
   private readonly options: ClaudeOptions;
