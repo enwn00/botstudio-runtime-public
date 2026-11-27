@@ -1,10 +1,10 @@
 // 시작점: 환경 값을 읽고, 저장소를 열고, HTTP 서버를 띄운다. 무엇을 쓸지는 여기서만 정하고 buildApp 에 넘긴다.
 import { buildApp } from './app.ts';
 import { readConfig } from './config.ts';
-import { HashEmbedder, VoyageEmbedder } from './knowledge/embedder.ts';
+import { VoyageEmbedder, type Embedder } from './knowledge/embedder.ts';
 import { UsageBudget } from './knowledge/budget.ts';
 import { KnowledgeService } from './knowledge/service.ts';
-import { FakeAnswerer } from './llm/answerer.ts';
+import { ExtractiveAnswerer } from './llm/answerer.ts';
 import { ClaudeAnswerer } from './llm/claude.ts';
 import { ClaudeIntentPicker } from './llm/intent.ts';
 import { ClaudeQueryRewriter } from './llm/rewrite.ts';
@@ -30,13 +30,15 @@ async function openStore(): Promise<Store> {
 }
 
 const store = await openStore();
-// 키가 없으면 가짜 임베딩 · 가짜 답으로 돈다(/health 의 knowledge.fake 로 알 수 있다)
-const embedder = config.embedding.provider === 'voyage'
-  ? new VoyageEmbedder({ apiKey: config.embedding.apiKey, model: config.embedding.model, dim: config.embedding.dim })
-  : new HashEmbedder();
+// 키가 없으면 임베딩 없이 낱말로 찾고, 찾은 조각을 그대로 옮겨 답한다(/health 의 knowledge.fake 로 알 수 있다).
+const embedders: Record<typeof config.embedding.provider, () => Embedder | null> = {
+  voyage: () => new VoyageEmbedder({ apiKey: config.embedding.apiKey, model: config.embedding.model, dim: config.embedding.dim }),
+  keyword: () => null,
+};
+const embedder = embedders[config.embedding.provider]();
 const answerer = config.llm.provider === 'anthropic'
   ? new ClaudeAnswerer({ apiKey: config.llm.apiKey, model: config.llm.model, effort: config.llm.effort, timeoutMs: config.llm.timeoutMs })
-  : new FakeAnswerer();
+  : new ExtractiveAnswerer();
 const intentPicker = config.llm.provider === 'anthropic' && config.llm.intentAssist
   ? new ClaudeIntentPicker({ apiKey: config.llm.apiKey, model: config.llm.model, timeoutMs: config.llm.timeoutMs })
   : undefined;
@@ -68,7 +70,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 await app.listen({ host: config.host, port: config.port });
-app.log.info(`지식 검색: 임베딩 ${embedder.key}${embedder.fake ? '(가짜 — VOYAGE_API_KEY 없음)' : ''} · 답 ${answerer.name}${answerer.fake ? '(가짜 — ANTHROPIC_API_KEY 없음)' : ''} · 기준 ${knowledge.describe().minScore} · 인텐트 보조 ${intentPicker ? intentPicker.name : '끔'} · 이어지는 질문 ${rewriter ? rewriter.name : '끔'}`);
+const described = knowledge.describe();
+app.log.info(`지식 검색: 임베딩 ${embedder ? embedder.key : '없음 — 낱말로만 찾음'} · 답 ${answerer.name}${answerer.fake ? '(조각 옮기기 — ANTHROPIC_API_KEY 없음)' : ''} · 근거 기준 ${embedder ? `유사도 ${described.minScore}` : `낱말 겹침 ${described.minCoverage}`} · 인텐트 보조 ${intentPicker ? intentPicker.name : '끔'} · 이어지는 질문 ${rewriter ? rewriter.name : '끔'}`);
 const limit = (n: number) => (n > 0 ? `${n}번` : '제한 없음');
 app.log.info(`비용 상한(${config.usage.timeZone} 하루): 언어 모델 하루 ${limit(config.usage.llmDaily)} · 대화당 ${limit(config.usage.llmPerSession)} · 고객 말 임베딩 하루 ${limit(config.usage.embeddingDaily)} · 데모 안내 ${config.demoNotice ? '켬' : '끔'}`);
 app.log.info(`호출 제한: ${config.rateLimitPerMinute > 0 ? `주소마다 1분에 ${config.rateLimitPerMinute}번` : '끔'} · 오래된 세션 정리: ${config.sessionIdleHours > 0 ? `${config.sessionIdleHours}시간 입력이 없으면 지움` : '끔'}`);

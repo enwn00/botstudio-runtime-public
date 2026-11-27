@@ -22,8 +22,8 @@ function fakeFetch(respond: (sent: Sent) => Response) {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 const hits: Hit[] = [
-  { chunk: { id: 'refund_policy#3', doc: 'refund_policy', heading: '환불 규정 › 제2조 예약 변경 · 취소 수수료', text: '24시간 전까지는 무료입니다.', hash: 'a'.repeat(64) }, title: '환불 규정', cosine: 0.7, bm25: 3, rrf: 0.03 },
-  { chunk: { id: 'usage_guide#3', doc: 'usage_guide', heading: '이용 안내 › 주차', text: '2시간 무료입니다.', hash: 'b'.repeat(64) }, title: '이용 안내', cosine: 0.4, bm25: 0, rrf: 0.02 },
+  { chunk: { id: 'refund_policy#3', doc: 'refund_policy', heading: '환불 규정 › 제2조 예약 변경 · 취소 수수료', text: '24시간 전까지는 무료입니다.', hash: 'a'.repeat(64) }, title: '환불 규정', cosine: 0.7, bm25: 3, rrf: 0.03, coverage: 1, specific: true },
+  { chunk: { id: 'usage_guide#3', doc: 'usage_guide', heading: '이용 안내 › 주차', text: '2시간 무료입니다.', hash: 'b'.repeat(64) }, title: '이용 안내', cosine: 0.4, bm25: 0, rrf: 0.02, coverage: 0, specific: false },
 ];
 
 const message = (content: unknown[], stop_reason = 'end_turn', extra: Record<string, unknown> = {}) => json({

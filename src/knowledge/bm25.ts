@@ -22,6 +22,11 @@ export class Bm25 {
     this.avgLength = this.lengths.reduce((a, n) => a + n, 0) / Math.max(1, this.lengths.length);
   }
 
+  /** i 번째 조각에 이 낱말 조각이 있는가 */
+  has(i: number, term: string): boolean {
+    return this.docs[i].has(term);
+  }
+
   /** 조각마다의 점수(같은 순서). 질문의 낱말 조각이 하나도 없으면 0 */
   scores(query: string): number[] {
     const q = [...new Set(terms(query))];

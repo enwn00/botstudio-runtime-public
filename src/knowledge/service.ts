@@ -3,9 +3,12 @@
 //   릴리스를 받을 때(prepare): 처음 보는 조각만 임베딩해 저장한다. 실패하면 던진다 — 설계 서비스가 다시 보낸다.
 //   물을 때(knowledgeFor → find):
 //     1. 고객의 말에서 개인정보를 가린다
-//     2. 낱말(BM25)과 뜻(임베딩)으로 찾아 RRF 로 섞는다 — 상위 5개
-//     3. 가장 가까운 조각의 유사도가 기준(minScore)보다 낮으면 모델을 부르지 않고 「근거 없음」
+//     2. 낱말(BM25)과 뜻(임베딩)으로 찾아 RRF 로 섞는다 — 상위 5개. 임베딩을 쓰지 않거나 실패하면 낱말로만 찾는다
+//     3. 근거가 약하면 모델을 부르지 않고 「근거 없음」
+//        - 질문 벡터가 있으면: 가장 가까운 조각의 유사도가 기준(minScore)보다 낮을 때
+//        - 없으면: 질문의 내용 낱말이 조각에 충분히 없을 때(search.ts 의 낱말 근거 기준)
 //     4. 모델이 근거 조각만으로 답하고 인용을 단다. 인용이 없거나, 거절 · 실패하면 「근거 없음」
+//        (언어 모델이 없으면 가장 앞선 조각을 그대로 옮긴다 — llm/answerer.ts 의 ExtractiveAnswerer)
 //
 // 엔진은 이 결과만 본다(engine/context.ts 의 Knowledge). 모델 · 임베딩 제공자는 server.ts 에서 고른다.
 import { createHash } from 'node:crypto';
@@ -17,12 +20,13 @@ import { knowledgeOf, type Snapshot, type SnapshotKnowledge } from '../snapshot.
 import type { Store } from '../store/store.ts';
 import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
-import { KnowledgeIndex, type Hit } from './search.ts';
+import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './search.ts';
 import { maskForModel } from './text.ts';
 
 export interface KnowledgeServiceOptions {
   store: Store;
-  embedder: Embedder;
+  /** 임베딩. null 이면 쓰지 않고 낱말로만 찾는다(키 없는 모드) */
+  embedder: Embedder | null;
   answerer: Answerer;
   /** 근거가 약하다고 보는 기준(코사인). 없으면 임베딩 모델의 기본값 */
   minScore?: number;
@@ -42,7 +46,7 @@ const round = (n: number) => Math.round(n * 100) / 100;
 
 export class KnowledgeService {
   private readonly store: Store;
-  private readonly embedder: Embedder;
+  private readonly embedder: Embedder | null;
   private readonly answerer: Answerer;
   private readonly minScore: number;
   private readonly cacheSize: number;
@@ -59,13 +63,20 @@ export class KnowledgeService {
     this.store = store;
     this.embedder = embedder;
     this.answerer = answerer;
-    this.minScore = minScore ?? embedder.defaultMinScore;
+    this.minScore = minScore ?? embedder?.defaultMinScore ?? 0;
     this.cacheSize = cacheSize;
   }
 
-  /** /health 와 관리자 화면에 보여 줄 것 — 키는 넣지 않는다 */
+  /** 벡터를 저장 · 색인할 때의 열쇠. 임베딩을 쓰지 않으면 'keyword' */
+  private get embeddingKey(): string { return this.embedder?.key ?? 'keyword'; }
+
+  /**
+   * /health 와 관리자 화면에 보여 줄 것 — 키는 넣지 않는다.
+   * fake 는 바깥 모델 없이 도는 부분이 있다는 뜻이다(임베딩을 쓰지 않거나, 답을 조각 옮기기로 만든다).
+   * minScore 는 유사도 기준(임베딩이 있을 때), minCoverage 는 낱말 근거 기준(질문 벡터가 없을 때)이다.
+   */
   describe() {
-    return { embedding: this.embedder.key, answer: this.answerer.name, fake: this.embedder.fake || this.answerer.fake, minScore: this.minScore, intentAssist: this.intentPicker?.name ?? null, followUp: this.rewriter?.name ?? null };
+    return { embedding: this.embeddingKey, answer: this.answerer.name, fake: !this.embedder || this.embedder.fake || this.answerer.fake, minScore: this.minScore, minCoverage: MIN_COVERAGE, intentAssist: this.intentPicker?.name ?? null, followUp: this.rewriter?.name ?? null };
   }
 
   /** 오늘의 사용량과 상한(상한을 두지 않았으면 null) */
@@ -147,13 +158,14 @@ export class KnowledgeService {
     if (k.chunks.length) {
       const index = await this.indexOf(k);
       const masked = maskForModel(query);
-      const [queryVector] = await this.embedder.embed([masked], 'query').catch(() => [null]);
+      const [queryVector] = this.embedder ? await this.embedder.embed([masked], 'query').catch(() => [null]) : [null];
       hits = index.search(masked, queryVector, { limit: 5 });
     }
     const { reply, notes } = await this.find(k, query, { minScore: minScore ?? this.minScore, sources: null, generate });
     return {
       minScore: minScore ?? this.minScore,
-      hits: hits.map((h) => ({ id: h.chunk.id, title: h.title, heading: h.chunk.heading, text: h.chunk.text, cosine: round(h.cosine), bm25: round(h.bm25), rrf: Math.round(h.rrf * 10000) / 10000 })),
+      minCoverage: MIN_COVERAGE,
+      hits: hits.map((h) => ({ id: h.chunk.id, title: h.title, heading: h.chunk.heading, text: h.chunk.text, cosine: round(h.cosine), bm25: round(h.bm25), rrf: Math.round(h.rrf * 10000) / 10000, coverage: round(h.coverage), specific: h.specific })),
       reply,
       notes,
     };
@@ -174,7 +186,9 @@ export class KnowledgeService {
       return none(`색인을 만들지 못함: ${error instanceof Error ? error.message : String(error)}`);
     }
     let queryVector: Float32Array | null = null;
-    if (this.budget && !(await this.budget.takeEmbedding())) {
+    if (!this.embedder) {
+      // 임베딩을 쓰지 않는 구성 — 낱말로만 찾는다(상한도 세지 않는다)
+    } else if (this.budget && !(await this.budget.takeEmbedding())) {
       notes.push('질문 임베딩 하루 상한에 닿아 낱말로만 찾음');
     } else {
       try {
@@ -186,10 +200,24 @@ export class KnowledgeService {
 
     const hits = index.search(masked, queryVector, { sources, limit: 5 });
     if (!hits.length) return none('맞는 조각 없음');
-    notes.push('찾은 조각: ' + hits.slice(0, 3).map((h) => `${h.chunk.heading}(뜻 ${h.cosine.toFixed(2)} · 낱말 ${h.bm25.toFixed(1)})`).join(', '));
+    const percent = (n: number) => `${Math.round(n * 100)}%`;
+    notes.push('찾은 조각: ' + hits.slice(0, 3).map((h) => (queryVector
+      ? `${h.chunk.heading}(뜻 ${h.cosine.toFixed(2)} · 낱말 ${h.bm25.toFixed(1)})`
+      : `${h.chunk.heading}(낱말 겹침 ${percent(h.coverage)} · 낱말 ${h.bm25.toFixed(1)})`)).join(', '));
 
-    const best = Math.max(...hits.map((h) => h.cosine));
-    if (queryVector && best < minScore) return none(`근거가 약함 — 가장 가까운 조각 ${best.toFixed(2)} < 기준 ${minScore}`);
+    // 근거가 약하면 모델을 부르지 않는다. 벡터가 있으면 유사도로, 없으면 질문의 내용 낱말이 조각에 있는지로 본다
+    let best: number;
+    if (queryVector) {
+      best = Math.max(...hits.map((h) => h.cosine));
+      if (best < minScore) return none(`근거가 약함 — 가장 가까운 조각 ${best.toFixed(2)} < 기준 ${minScore}`);
+    } else {
+      best = hits[0].coverage;
+      if (!lexicallyGrounded(hits[0])) {
+        return none(hits[0].specific
+          ? `근거가 약함 — 질문의 낱말이 조각에 충분히 없음(겹침 ${percent(best)} < 기준 ${percent(MIN_COVERAGE)})`
+          : '근거가 약함 — 어느 문서에나 있는 낱말만 겹침');
+      }
+    }
 
     if (!generate) return { reply: this.replyOf(hits[0].chunk.text, [hits[0]], best), notes };
 
@@ -210,7 +238,7 @@ export class KnowledgeService {
 
   /** 지식의 색인 — 조각 hash 묶음이 같으면 같은 색인을 쓴다(릴리스 번호가 달라도) */
   private indexOf(k: SnapshotKnowledge): Promise<KnowledgeIndex> {
-    const key = createHash('sha256').update(this.embedder.key + '\n' + k.chunks.map((c) => c.hash).join('\n')).digest('hex');
+    const key = createHash('sha256').update(this.embeddingKey + '\n' + k.chunks.map((c) => c.hash).join('\n')).digest('hex');
     let index = this.indexes.get(key);
     if (index) {
       this.indexes.delete(key);
@@ -225,6 +253,7 @@ export class KnowledgeService {
   }
 
   private async build(k: SnapshotKnowledge): Promise<KnowledgeIndex> {
+    if (!this.embedder) return new KnowledgeIndex(k, k.chunks.map(() => null));
     await this.ensureVectors(k);
     const vectors = await this.store.vectors(this.embedder.key, k.chunks.map((c) => c.hash));
     return new KnowledgeIndex(k, k.chunks.map((c) => vectors.get(c.hash) ?? null));
@@ -232,6 +261,7 @@ export class KnowledgeService {
 
   /** 저장된 벡터가 없는 조각만 임베딩해 저장한다. 새로 임베딩한 수를 돌려준다 */
   private async ensureVectors(k: SnapshotKnowledge): Promise<number> {
+    if (!this.embedder) return 0;
     const hashes = [...new Set(k.chunks.map((c) => c.hash))];
     const have = await this.store.vectors(this.embedder.key, hashes);
     const missing = k.chunks.filter((c, i, all) => !have.has(c.hash) && all.findIndex((x) => x.hash === c.hash) === i);
