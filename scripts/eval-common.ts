@@ -1,6 +1,6 @@
 // 평가 스크립트가 함께 쓰는 것 — 평가 세트, 설계 서비스가 만든 스냅샷(예시 문서 3개), 환경 값으로 고른 임베딩 · 모델.
 import { readFileSync } from 'node:fs';
-import { HashEmbedder, VoyageEmbedder, type Embedder } from '../src/knowledge/embedder.ts';
+import { HashEmbedder, OllamaEmbedder, VoyageEmbedder, type Embedder } from '../src/knowledge/embedder.ts';
 import type { Snapshot } from '../src/snapshot.ts';
 
 export interface EvalItem { q: string; expect: string[] | null; tag: string }
@@ -9,8 +9,15 @@ export const evalSet = (): EvalItem[] => (JSON.parse(readFileSync(new URL('../te
 
 export const designSnapshot = (): Snapshot => JSON.parse(readFileSync(new URL('../test/fixtures/snapshot-from-design-service.json', import.meta.url), 'utf8')) as Snapshot;
 
-/** VOYAGE_API_KEY 가 있으면 Voyage, 없으면 해시 벡터 */
+/** EVAL_EMBEDDER=none — 검색 평가를 임베딩 없이 낱말(BM25)로만 돌린다(비교 기준) */
+export const keywordOnly = process.env.EVAL_EMBEDDER === 'none';
+
+/**
+ * EVAL_EMBEDDER=ollama 면 이 컴퓨터의 Ollama(OLLAMA_URL · OLLAMA_MODEL, 기본 bge-m3 — 바깥으로 보내지 않음),
+ * 그 밖에는 VOYAGE_API_KEY 가 있으면 Voyage, 없으면 해시 벡터
+ */
 export function embedderFromEnv(): Embedder {
+  if (process.env.EVAL_EMBEDDER === 'ollama') return new OllamaEmbedder({ model: process.env.OLLAMA_MODEL || 'bge-m3', baseUrl: process.env.OLLAMA_URL || undefined });
   const key = process.env.VOYAGE_API_KEY;
   return key
     ? new VoyageEmbedder({ apiKey: key, model: process.env.EMBEDDING_MODEL || 'voyage-4', dim: Number(process.env.EMBEDDING_DIM || 1024) })

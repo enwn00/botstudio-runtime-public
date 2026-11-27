@@ -92,6 +92,8 @@ docker compose exec runtime npm run lint
 
 ```bash
 docker compose exec runtime npm run eval:retrieval      # 검색 평가(임베딩만 — VOYAGE_API_KEY 가 있으면 Voyage, 없으면 가짜)
+docker compose exec -e EVAL_EMBEDDER=ollama -e OLLAMA_URL=http://host.docker.internal:11434 runtime npm run eval:retrieval  # 이 맥의 Ollama(bge-m3) — 바깥으로 보내지 않음
+docker compose exec -e EVAL_EMBEDDER=none runtime npm run eval:retrieval   # 임베딩 없이 낱말(BM25)로만 — 비교 기준
 docker compose exec runtime npm run eval:answer -- --yes # 답 평가(진짜 모델을 질문 수만큼 부른다 — 돈이 든다)
 ```
 
