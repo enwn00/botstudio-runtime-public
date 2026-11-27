@@ -176,6 +176,7 @@ for (const { name, open, age, ageVectors } of subjects) {
     assert.ok(recent[0].createdAt! > 0 && recent[0].updatedAt! >= recent[1].updatedAt!);
     assert.equal(recent[1].state.msgs[0].text, '안녕하세요');
     assert.equal((await store.recentSessions(botId, 1)).length, 1);
+    assert.deepEqual((await store.recentSessions(botId, 10, Date.now() - HOUR)).map((r) => r.id), [newer.id], '기준 시각 뒤에 바뀐 대화만');
     assert.ok((await store.session(newer.id))!.createdAt! > 0, '대화 하나를 읽을 때도 시각을 준다');
     await store.close();
   });

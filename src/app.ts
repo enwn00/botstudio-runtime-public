@@ -2,7 +2,7 @@
 // 계약은 botstudio-docker/docs/설계_MSA_전환.md 의 계약 1(공개 스냅샷) · 계약 2(대화 API)다.
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
-import { apply, classifyTexts, NotApplicable, start, startPreview, summarize, view, type Input } from './conversation.ts';
+import { apply, classifyTexts, NotApplicable, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
 import { setHashKey } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
@@ -42,6 +42,9 @@ const MAX_TEXT_LENGTH = 500;
 const MAX_CLASSIFY_TEXTS = 100;
 /** 대화 기록 목록을 한 번에 몇 개까지 주는지 */
 const MAX_SESSION_LIST = 100;
+/** 통계를 낼 때 보는 대화 수와 기간의 상한 */
+const STATS_SESSIONS = 1000;
+const MAX_STATS_DAYS = 90;
 /** 릴리스 · 미리보기 스냅샷의 최대 크기 — 지식 문서 조각이 실린다 */
 const RELEASE_BODY_LIMIT = 20 * 1024 * 1024;
 const INPUT_TYPES = 'text · choice · form · form_exit · send_code · check_code · pick';
@@ -209,6 +212,13 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const limit = Math.min(MAX_SESSION_LIST, Math.max(1, Number.parseInt(request.query.limit ?? '', 10) || 30));
       const records = await store.recentSessions(request.params.botId, limit);
       return { botId: request.params.botId, sessions: records.map(summarize) };
+    });
+
+    // 최근 며칠의 대화를 결과별로 세고, 못 알아들은 말을 모은다(대시보드 · 대화 기록 화면). 한 번에 최근 STATS_SESSIONS 개까지 본다
+    internal.get<{ Params: { botId: string }; Querystring: { days?: string } }>('/bots/:botId/sessions/stats', async (request) => {
+      const days = Math.min(MAX_STATS_DAYS, Math.max(1, Number.parseInt(request.query.days ?? '', 10) || 7));
+      const records = await store.recentSessions(request.params.botId, STATS_SESSIONS, Date.now() - days * 86_400_000);
+      return { botId: request.params.botId, ...statsOf(records, days, STATS_SESSIONS) };
     });
 
     internal.get<{ Params: { sessionId: string } }>('/sessions/:sessionId', async (request, reply) => {

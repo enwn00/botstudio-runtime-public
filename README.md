@@ -43,6 +43,7 @@
 | POST | `/internal/preview/knowledge` | 검색 시험(지식 화면) — 찾은 조각마다 뜻 · 낱말 · 섞은 점수와 만든 답 |
 | GET | `/internal/bots/{botId}/sessions?limit=30` | 대화 기록 목록 — 고객이 한 번이라도 입력한 대화를 최근에 바뀐 순으로(100개까지). 처음 한 말 · 지나간 흐름 · 결과(`waiting` · `done` · `handoff` · `doc` · `answered` · `missed` · `limited`) |
 | GET | `/internal/sessions/{sessionId}` | 대화 하나 — 요약, 메시지(어디서 나온 답인지 `via` 포함), 실행 기록. 변수는 내보내지 않는다 |
+| GET | `/internal/bots/{botId}/sessions/stats?days=7` | 최근 며칠(90일까지)의 대화를 결과별로 센 것과 **못 알아들은 말**(인텐트로도 문서로도 답하지 못한 고객의 말 — 개인정보를 가리고, 많이 나온 순으로 30개까지). 최근 1,000개까지 본다 |
 
 릴리스를 받을 때 처음 보는 지식 조각을 임베딩해 둡니다. 임베딩을 못 하면 `503` 과 이유로 거절합니다 — 설계 서비스가 그 이유를 관리자 화면에 보여 주고 다시 보냅니다.
 

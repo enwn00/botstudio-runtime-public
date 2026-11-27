@@ -6,6 +6,7 @@ import { checkCode, choose, exitForm, formNodeOf, maskBiz, maskPhone, newSession
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
 import type { Bot } from './engine/types.ts';
+import { maskForModel } from './knowledge/text.ts';
 
 export type Input =
   | { type: 'text'; text: string }
@@ -283,5 +284,50 @@ export function summarize(record: { id: string; release: number; state: Session;
     firstText: String(mine[0]?.text ?? '').slice(0, 60),
     path: pathOf(s),
     outcome: outcomeOf(s),
+  };
+}
+
+/** 최근 며칠의 대화를 모아 본 것 — 관리자 대시보드와 「못 알아들은 말」 목록이 쓴다 */
+export interface SessionStats {
+  days: number;
+  /** 집계한 대화 수(고객이 한 번이라도 입력한 것) */
+  total: number;
+  byOutcome: Record<SessionOutcome, number>;
+  /** 못 알아들은 말 — 인텐트로도 문서로도 답하지 못한 고객의 말. 많이 나온 순, 같으면 최근 순 */
+  missed: { text: string; count: number; lastAt: string }[];
+  /** 대화가 상한(limit)만큼 있어 그보다 오래된 것은 세지 못했다 */
+  truncated: boolean;
+}
+
+const OUTCOMES: SessionOutcome[] = ['done', 'doc', 'answered', 'waiting', 'missed', 'limited', 'handoff'];
+/** 실행 기록의 「나누기」 줄 — `「고객의 말」 → 근거 없음 …` 이면 인텐트로도 문서로도 답하지 못한 말이다 */
+const MISSED_LINE = /^「([\s\S]*)」 → 근거 없음/;
+const MAX_MISSED = 30;
+
+/**
+ * 대화들을 결과별로 세고, 못 알아들은 말을 모은다. records 는 최근 순, limit 는 그것을 읽을 때 준 상한이다.
+ * 못 알아들은 말은 고객이 친 문장이므로 휴대폰 번호 · 사업자등록번호 · 이메일을 가려서 낸다.
+ */
+export function statsOf(records: { state: Session; updatedAt?: number }[], days: number, limit: number): SessionStats {
+  const byOutcome = Object.fromEntries(OUTCOMES.map((o) => [o, 0])) as Record<SessionOutcome, number>;
+  const missed = new Map<string, { text: string; count: number; last: number }>();
+  for (const record of records) {
+    byOutcome[outcomeOf(record.state)]++;
+    for (const line of record.state.trace) {
+      const said = line.kind === '나누기' ? MISSED_LINE.exec(line.text)?.[1] : undefined;
+      const text = maskForModel(said ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!text) continue;
+      const found = missed.get(text) ?? { text, count: 0, last: 0 };
+      found.count++;
+      found.last = Math.max(found.last, record.updatedAt ?? 0);
+      missed.set(text, found);
+    }
+  }
+  return {
+    days,
+    total: records.length,
+    byOutcome,
+    missed: [...missed.values()].sort((a, b) => b.count - a.count || b.last - a.last).slice(0, MAX_MISSED).map((m) => ({ text: m.text, count: m.count, lastAt: iso(m.last) })),
+    truncated: records.length >= limit,
   };
 }

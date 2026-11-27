@@ -174,13 +174,13 @@ export class MysqlStore implements Store {
     return rows.length ? toSessionRecord(rows[0]) : null;
   }
 
-  async recentSessions(botId: string, limit: number): Promise<SessionRecord[]> {
+  async recentSessions(botId: string, limit: number, sinceMs = 0): Promise<SessionRecord[]> {
     // 채팅창을 열기만 하고 아무 말도 하지 않은 세션(메시지 0개)은 뺀다
     const [rows] = await this.pool.query<RowDataPacket[]>(
       `SELECT ${SESSION_COLUMNS} FROM ${this.t.sessions}
-       WHERE bot_id = ? AND JSON_LENGTH(state, '$.msgs') > 0
+       WHERE bot_id = ? AND JSON_LENGTH(state, '$.msgs') > 0 AND updated_at >= FROM_UNIXTIME(?)
        ORDER BY updated_at DESC, id LIMIT ?`,
-      [botId, Math.max(1, Math.floor(limit))],
+      [botId, Math.max(0, Math.floor(sinceMs / 1000)), Math.max(1, Math.floor(limit))],
     );
     return rows.map(toSessionRecord);
   }

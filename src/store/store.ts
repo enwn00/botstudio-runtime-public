@@ -42,8 +42,11 @@ export interface Store {
   session(id: string): Promise<SessionRecord | null>;
   /** record.rev 가 저장된 것과 같을 때만 저장하고 rev 를 올린다. 다르면 Conflict */
   saveSession(record: SessionRecord): Promise<void>;
-  /** 이 봇의 대화 가운데 고객이 한 번이라도 입력한 것을, 최근에 바뀐 순으로 limit 개까지(대화 기록 화면) */
-  recentSessions(botId: string, limit: number): Promise<SessionRecord[]>;
+  /**
+   * 이 봇의 대화 가운데 고객이 한 번이라도 입력한 것을, 최근에 바뀐 순으로 limit 개까지(대화 기록 화면).
+   * sinceMs 를 주면 그 뒤에 바뀐 것만(통계)
+   */
+  recentSessions(botId: string, limit: number, sinceMs?: number): Promise<SessionRecord[]>;
   /** 마지막으로 바뀐 지 idleMs 가 넘은 대화 세션을 지운다. 지운 수를 돌려준다 */
   removeIdleSessions(idleMs: number): Promise<number>;
   /**
