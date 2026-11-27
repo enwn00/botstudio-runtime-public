@@ -2,7 +2,7 @@
 // 계약은 botstudio-docker/docs/설계_MSA_전환.md 의 계약 1(공개 스냅샷) · 계약 2(대화 API)다.
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
-import { apply, classifyTexts, NotApplicable, start, startPreview, view, type Input } from './conversation.ts';
+import { apply, classifyTexts, NotApplicable, start, startPreview, summarize, view, type Input } from './conversation.ts';
 import { setHashKey } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
@@ -40,6 +40,8 @@ const UNUSED_VECTOR_MIN_AGE_MS = 3_600_000;
 
 const MAX_TEXT_LENGTH = 500;
 const MAX_CLASSIFY_TEXTS = 100;
+/** 대화 기록 목록을 한 번에 몇 개까지 주는지 */
+const MAX_SESSION_LIST = 100;
 /** 릴리스 · 미리보기 스냅샷의 최대 크기 — 지식 문서 조각이 실린다 */
 const RELEASE_BODY_LIMIT = 20 * 1024 * 1024;
 const INPUT_TYPES = 'text · choice · form · form_exit · send_code · check_code · pick';
@@ -200,6 +202,23 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
         if (key.startsWith(request.params.botId + ':')) bots.delete(key);
       }
       return { botId: request.params.botId, removed: true };
+    });
+
+    /* ── 대화 기록: 관리자 화면이 설계 서비스를 거쳐 부른다. 지난 대화의 목록과, 대화 하나의 메시지 · 실행 기록 ── */
+    internal.get<{ Params: { botId: string }; Querystring: { limit?: string } }>('/bots/:botId/sessions', async (request) => {
+      const limit = Math.min(MAX_SESSION_LIST, Math.max(1, Number.parseInt(request.query.limit ?? '', 10) || 30));
+      const records = await store.recentSessions(request.params.botId, limit);
+      return { botId: request.params.botId, sessions: records.map(summarize) };
+    });
+
+    internal.get<{ Params: { sessionId: string } }>('/sessions/:sessionId', async (request, reply) => {
+      const record = await store.session(request.params.sessionId);
+      if (!record) return fail(reply, 404, '대화를 찾을 수 없어요. 오래된 대화는 정리되어 지워졌을 수 있습니다.');
+      const snapshot = await store.release(record.botId, record.release);
+      if (!snapshot) return fail(reply, 404, '이 대화가 쓰던 릴리스를 더 이상 찾을 수 없어요.');
+      // 고객 화면과 같은 메시지에 「어디서 나온 답인지」(via)와 실행 기록을 더한다. 변수는 내보내지 않는다 — 대화에 드러난 것만 보여 준다
+      const shown = view(botOf(snapshot), record.state, { debug: true });
+      return { botId: record.botId, summary: summarize(record), messages: shown.messages, trace: shown.debug.trace };
     });
 
     internal.get<{ Params: { botId: string } }>('/bots/:botId/release', async (request) => {
