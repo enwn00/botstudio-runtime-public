@@ -17,7 +17,7 @@
 | GET | `/v1/bots/{botId}` | 채팅창을 그리는 데 필요한 것만: 이름, 릴리스, 스킨, 인트로 |
 | POST | `/v1/bots/{botId}/sessions` | 대화 시작. `sessionId` 와 지금까지의 메시지, 기다리는 것 |
 | POST | `/v1/sessions/{sessionId}/input` | 고객의 입력 한 번. 지금까지의 메시지 전체, 기다리는 것, 끝났는지 |
-| GET | `/health` | 상태. `knowledge` 에 진짜 · 가짜 모델 여부와 오늘의 사용량 · 상한(`usage`) |
+| GET | `/health` | 상태. `knowledge` 에 임베딩 · 답 방식(바깥 모델인지 키 없는 모드인지), 근거 기준, 오늘의 사용량 · 상한(`usage`) |
 
 입력(`type`): `text`(`text`) · `choice`(`label`) · `form`(`values`) · `form_exit` · `send_code`(`field`, `phone`) · `check_code`(`field`, `code`) · `pick`(`index`)
 
@@ -59,7 +59,7 @@ src/snapshot.ts      공개 스냅샷의 모양 검사, 엔진용 봇으로 바�
 src/store/           저장소 — store(모양) · memory(테스트) · mysql
 src/engine/          대화 엔진과 추론(아래 참고)
 src/knowledge/       지식 검색 — 낱말 조각 · 개인정보 가리기(text), BM25, 임베딩(Voyage · 해시), 하이브리드 색인(search), 서비스(service)
-src/llm/             언어 모델 — 근거로 답하기(claude · 가짜), 인텐트 보조(intent), 이어지는 질문 다시 쓰기(rewrite), 지시문(prompts)
+src/llm/             답 만들기 — 근거로 답하기(claude · 조각 옮기기), 인텐트 보조(intent), 이어지는 질문 다시 쓰기(rewrite), 지시문(prompts)
 src/preview.ts       미리보기 대화(관리자 테스트 탭)를 메모리에 잠깐 들고 있기
 scripts/             평가 — 검색(eval-retrieval, 모델 안 부름) · 답(eval-answer, 진짜 모델 · --yes 필요)
 test/                대화 대조 · HTTP 계약 · 저장소 · 설계 서비스가 만든 스냅샷으로 하는 계약 · 추론 · 환경 값 · 호출 제한 · 세션 정리
@@ -78,7 +78,13 @@ docker/              개발용 이미지 · entrypoint
 보기 → 되물음 답 → 상담사 → 인텐트(확신, 낱말 비교) → **지식**(가리기 → BM25 + 임베딩 → RRF → 기준 → 언어 모델이 근거 조각만으로 답하고 인용, 인용이 없으면 버림) → 인텐트(되묻기 구간) → **인텐트 보조**(언어 모델이 목록 안에서 고르면 되묻기) → 「못 알아들었을 때」 흐름.
 - 바로 앞이 문서 답이고 이번 말이 앞 말에 기대면(「그럼 판교점은요?」) 언어 모델이 검색어를 다시 씁니다.
 - 한 입력 안에서 같은 질문은 한 번만 찾고 답합니다(말 나누기와 「문서 검색」 노드가 함께 씀).
-- 키가 없으면 가짜(해시 벡터 · 가장 가까운 조각 옮기기)로 돌고, `/health` 의 `knowledge.fake` 가 `true` 입니다. 가짜는 뜻을 모르므로 바꿔 말한 질문을 잘 찾지 못합니다.
+- 키가 없으면 **키 없는 모드**로 돕니다(`/health` 의 `knowledge.fake` 가 `true`, `embedding` 이 `keyword`, `answer` 가 `extractive`).
+  - 임베딩 없이 낱말(BM25)로만 찾고, 질문의 내용 낱말(묻는 말 · 보조 용언을 빼고 조사 · 어미를 뗀 것)이 조각에 충분히 있을 때만 답합니다 — 드문 낱말이 하나는 맞고 겹침이 0.3 이상.
+  - 답은 조각 옮기기입니다. 가장 맞는 조각을 그대로 옮기고 근거로 답니다. 문장을 새로 짓지 않습니다.
+  - 문서 제목만 묻는 넓은 질문(「환불 규정 알려줘」)에는 그 문서의 소제목을 안내합니다.
+  - 뜻은 같고 낱말이 다른 질문(「차 가져가도 되나요」 → 주차)은 찾지 못합니다.
+- `EMBEDDING_PROVIDER=ollama` 면 이 컴퓨터의 Ollama(기본 모델 bge-m3)로 뜻까지 찾습니다. 문서와 고객의 말이 바깥으로 나가지 않습니다. 언어 모델이 없으면 뜻이 가까운 것만으로는 답하지 않습니다 — 낱말 근거가 있거나 유사도가 기준 + 0.15 이상일 때만 조각을 옮깁니다.
+- 수치는 `botstudio-docker/docs/평가_RAG_2026-11-19.md` 에 있습니다(키 없는 모드: 남겨 둔 질문 40개에서 맞는 근거로 답함 90% · 틀린 답 6.7% · 답하지 말 것을 거름 90%).
 
 도구 호출 결과(회원 찾기 등)는 아직 `src/engine/catalog.ts` 에 넣어 둔 값으로 동작합니다(실제 연동 전).
 
@@ -91,13 +97,14 @@ docker compose exec runtime npm run lint
 ```
 
 ```bash
-docker compose exec runtime npm run eval:retrieval      # 검색 평가(임베딩만 — VOYAGE_API_KEY 가 있으면 Voyage, 없으면 가짜)
+docker compose exec runtime npm run eval:keyless        # 키 없는 모드의 답 평가(모델 · 바깥 호출 없음). EVAL_SET=heldout 이면 남겨 둔 질문 40개로
+docker compose exec runtime npm run eval:retrieval      # 검색 평가(임베딩만 — VOYAGE_API_KEY 가 있으면 Voyage, 없으면 해시 벡터)
 docker compose exec -e EVAL_EMBEDDER=ollama -e OLLAMA_URL=http://host.docker.internal:11434 runtime npm run eval:retrieval  # 이 맥의 Ollama(bge-m3) — 바깥으로 보내지 않음
 docker compose exec -e EVAL_EMBEDDER=none runtime npm run eval:retrieval   # 임베딩 없이 낱말(BM25)로만 — 비교 기준
 docker compose exec runtime npm run eval:answer -- --yes # 답 평가(진짜 모델을 질문 수만큼 부른다 — 돈이 든다)
 ```
 
-실제 키(`ANTHROPIC_API_KEY` · `VOYAGE_API_KEY`)를 넣어 바깥 서비스를 부르는 일(평가 포함)은 **보류(사용자 지시로 비공개 유지)** 입니다. 고객의 말과 문서 조각이 바깥으로 나가기 때문입니다 — 지금은 키 없이 가짜 모드로만 확인합니다.
+실제 키(`ANTHROPIC_API_KEY` · `VOYAGE_API_KEY`)를 넣어 바깥 서비스를 부르는 일(평가 포함)은 **보류(사용자 지시로 비공개 유지)** 입니다. 고객의 말과 문서 조각이 바깥으로 나가기 때문입니다 — 지금은 키 없는 모드로만 확인합니다.
 
 MySQL 저장소 테스트는 같은 DB 안의 **`test_` 로 시작하는 테이블**(`test_bot_releases` · `test_sessions` · `test_knowledge_vectors` · `test_daily_usage` · `test_schema_migrations`)을 쓰고, 끝나면 그 테이블을 비웁니다. 실제 대화가 든 `bot_releases` · `sessions` 는 건드리지 않습니다. (DB 계정이 `botstudio_runtime` 에만 권한이 있어 시험용 DB 를 따로 만들지 않았습니다.)
 
@@ -112,15 +119,17 @@ MySQL 저장소 테스트는 같은 DB 안의 **`test_` 로 시작하는 테이�
 | `TRUST_PROXY_HOPS` | `0` | 앞에 둔 프록시 수. compose 는 챗봇 페이지(Next.js)를 거치므로 `1` |
 | `SESSION_IDLE_HOURS` | `0` | 이 시간 동안 입력이 없던 대화 세션을 지운다. `0` 이면 지우지 않는다(대화 기록 서비스가 아직 없어 지운 대화는 다시 볼 수 없다) |
 | `SESSION_SWEEP_MINUTES` | `10` | 오래된 세션을 몇 분마다 찾는지 |
-| `ANTHROPIC_API_KEY` | 빈 값 | 있으면 Claude 로 답을 만든다. 없으면 가짜 답 |
-| `LLM_PROVIDER` | 키가 있으면 `anthropic`, 없으면 `fake` | 답 만드는 쪽을 직접 고를 때 |
+| `ANTHROPIC_API_KEY` | 빈 값 | 있으면 Claude 로 답을 만든다. 없으면 조각 옮기기(찾은 조각을 그대로 옮김) |
+| `LLM_PROVIDER` | 키가 있으면 `anthropic`, 없으면 `extractive` | 답 만드는 쪽을 직접 고를 때(예전 이름 `fake` 도 `extractive` 로 읽는다) |
 | `LLM_MODEL` | `claude-opus-5-5` | 답 · 인텐트 보조 · 다시 쓰기에 쓰는 모델 |
 | `LLM_EFFORT` | `low` | `low` · `medium` · `high` · `xhigh` · `max`. Opus 5.5 는 생각을 끌 수 없어 이 값으로 깊이를 정한다 |
 | `LLM_TIMEOUT_MS` | `20000` | 모델을 기다리는 시간. 넘으면 「근거 없음」으로 간다 |
 | `LLM_INTENT_ASSIST` · `LLM_FOLLOWUP` | `on` | 인텐트 보조 · 이어지는 질문 다시 쓰기(진짜 모델일 때만) |
-| `VOYAGE_API_KEY` | 빈 값 | 있으면 Voyage 로 임베딩한다. 없으면 해시 벡터(가짜) |
-| `EMBEDDING_PROVIDER` · `EMBEDDING_MODEL` · `EMBEDDING_DIM` | 키에 따라 · `voyage-4` · `1024` | 임베딩. 모델 · 차원을 바꾸면 조각을 새로 임베딩한다 |
-| `KNOWLEDGE_MIN_SCORE` | 임베딩 모델의 기본값 | 근거가 약하다고 보는 기준(코사인 유사도, 0~1). 평가(`eval:retrieval`)로 맞춘다 |
+| `VOYAGE_API_KEY` | 빈 값 | 있으면 Voyage 로 임베딩한다. 없으면 임베딩 없이 낱말로만 찾는다 |
+| `EMBEDDING_PROVIDER` | 키가 있으면 `voyage`, 없으면 `keyword` | `voyage`(바깥 API) · `ollama`(이 컴퓨터의 Ollama) · `keyword`(임베딩 없음). 예전 이름 `fake` 는 `keyword` 로 읽는다 |
+| `OLLAMA_URL` | `http://127.0.0.1:11434` | `ollama` 일 때의 주소. compose 에서는 `http://host.docker.internal:11434` |
+| `EMBEDDING_MODEL` · `EMBEDDING_DIM` | 제공자의 기본(`voyage-4` · `bge-m3`) · `1024` | 모델을 바꾸면 조각을 새로 임베딩한다 |
+| `KNOWLEDGE_MIN_SCORE` | 임베딩 모델의 기본값(Voyage 0.45 · bge-m3 0.50) | 근거가 약하다고 보는 기준(코사인 유사도, 0~1). 평가(`eval:retrieval`)로 맞춘다. 낱말로만 찾을 때는 쓰지 않고 낱말 근거 기준(0.3)으로 본다 |
 | `LLM_DAILY_LIMIT` | `300` | 비용 상한 — 언어 모델(답 · 인텐트 보조 · 다시 쓰기)을 하루에 부를 수 있는 횟수. `0` 이면 제한 없음. 넘으면 모델을 부르지 않고 「잠시 쉬고 있어요」라고 안내한다(시나리오 · 간편 답변 · 상담사 연결은 그대로) |
 | `LLM_SESSION_LIMIT` | `20` | 대화 하나에서 언어 모델을 부를 수 있는 횟수. `0` 이면 제한 없음. 센 값은 대화 상태에 저장된다 |
 | `EMBEDDING_DAILY_LIMIT` | `3000` | 고객의 말을 하루에 임베딩할 수 있는 횟수. 넘으면 막지 않고 낱말 검색으로만 찾는다. `0` 이면 제한 없음 |
