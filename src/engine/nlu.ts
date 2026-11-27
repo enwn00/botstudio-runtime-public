@@ -1,6 +1,7 @@
 // 발화에서 엔터티를 뽑고, 예시 문장과 얼마나 닮았는지로 인텐트를 고른다(낱말 단위).
 // 언어 모델을 붙이기 전의 구현이다 — 같은 입력에 늘 같은 결과가 나오고, 어느 예시와 닮아서 골랐는지 보여 줄 수 있다.
-// botstudio-runtime(대화 실행 서비스)과 botstudio-admin(테스트 탭)에 같은 사본이 있다 — 고칠 때는 두 곳을 같이 고친다.
+// 엔터티 뽑기(「인텐트 고르기」 줄 앞까지)는 관리자 페이지(botstudio-admin/src/lib/nlu.ts)에도 같은 사본이 있다 — 화면에서 뽑은 값을 칠하는 데 쓴다.
+// 고칠 때는 두 곳을 같이 고친다(botstudio-docker/scripts/check-shared-code.sh 가 견준다). 인텐트 고르기는 여기에만 있다.
 import type { Entity, Intent, Nlu } from './types.ts';
 
 /** 기본 엔터티 — 봇마다 만들지 않아도 쓸 수 있다. id 는 서버(BotNlu::SYSTEM_ENTITIES)와 같다. */

@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.ts';
+import { HashEmbedder, type Embedder } from '../src/knowledge/embedder.ts';
+import { KnowledgeService } from '../src/knowledge/service.ts';
+import { FakeAnswerer, type Answerer } from '../src/llm/answerer.ts';
 import type { Input, View, ViewMessage } from '../src/conversation.ts';
 import type { Snapshot } from '../src/snapshot.ts';
 import { MemoryStore } from '../src/store/memory.ts';
@@ -10,8 +13,12 @@ export const SECRET = 'test-secret-0123456789';
 /** 설계 서비스의 처음 데이터(가상의 공유오피스 봇)로 만든 스냅샷. 「회의실 예약」도 공개된 것으로 넣었다. */
 export const fixture = (): Snapshot => JSON.parse(readFileSync(new URL('./fixtures/snapshot-b1.json', import.meta.url), 'utf8')) as Snapshot;
 
-export async function serve(snapshot: Snapshot | null = fixture(), store = new MemoryStore()) {
-  const app = buildApp({ store, internalSecret: SECRET });
+/** 테스트용 지식 — 해시 벡터와, 가장 가까운 조각을 그대로 옮기는 가짜 답(결과가 늘 같다) */
+export const testKnowledge = (store: MemoryStore, { embedder = new HashEmbedder(), answerer = new FakeAnswerer() }: { embedder?: Embedder; answerer?: Answerer } = {}) =>
+  new KnowledgeService({ store, embedder, answerer });
+
+export async function serve(snapshot: Snapshot | null = fixture(), store = new MemoryStore(), knowledge = testKnowledge(store)) {
+  const app = buildApp({ store, internalSecret: SECRET, knowledge });
   const put = (s: unknown, secret: string | null = SECRET, path?: string) => app.inject({
     method: 'PUT', url: path ?? `/internal/bots/${(s as Snapshot).botId}/releases/${(s as Snapshot).release}`,
     headers: secret === null ? {} : { 'x-internal-secret': secret }, payload: s as object,

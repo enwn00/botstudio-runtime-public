@@ -1,0 +1,191 @@
+// 지식 서비스 — 릴리스(또는 미리보기 초안)에 실린 문서 조각에서 찾고, 근거가 충분하면 언어 모델로 답을 만든다.
+//
+//   릴리스를 받을 때(prepare): 처음 보는 조각만 임베딩해 저장한다. 실패하면 던진다 — 설계 서비스가 다시 보낸다.
+//   물을 때(knowledgeFor → find):
+//     1. 고객의 말에서 개인정보를 가린다
+//     2. 낱말(BM25)과 뜻(임베딩)으로 찾아 RRF 로 섞는다 — 상위 5개
+//     3. 가장 가까운 조각의 유사도가 기준(minScore)보다 낮으면 모델을 부르지 않고 「근거 없음」
+//     4. 모델이 근거 조각만으로 답하고 인용을 단다. 인용이 없거나, 거절 · 실패하면 「근거 없음」
+//
+// 엔진은 이 결과만 본다(engine/context.ts 의 Knowledge). 모델 · 임베딩 제공자는 server.ts 에서 고른다.
+import { createHash } from 'node:crypto';
+import type { DocLookup, DocReply, Knowledge } from '../engine/context.ts';
+import type { Answerer } from '../llm/answerer.ts';
+import { knowledgeOf, type Snapshot, type SnapshotKnowledge } from '../snapshot.ts';
+import type { Store } from '../store/store.ts';
+import type { Embedder } from './embedder.ts';
+import { KnowledgeIndex, type Hit } from './search.ts';
+import { maskForModel } from './text.ts';
+
+export interface KnowledgeServiceOptions {
+  store: Store;
+  embedder: Embedder;
+  answerer: Answerer;
+  /** 근거가 약하다고 보는 기준(코사인). 없으면 임베딩 모델의 기본값 */
+  minScore?: number;
+  /** 메모리에 들고 있는 색인 수(봇 · 릴리스마다 하나) */
+  cacheSize?: number;
+}
+
+/** 조각을 임베딩할 때 넣는 글 — 제목 경로를 함께 넣어 「제2조」 같은 짧은 조각도 문맥을 갖게 한다 */
+const chunkText = (c: { heading: string; text: string }) => `${c.heading}\n${c.text}`;
+const round = (n: number) => Math.round(n * 100) / 100;
+
+export class KnowledgeService {
+  private readonly store: Store;
+  private readonly embedder: Embedder;
+  private readonly answerer: Answerer;
+  private readonly minScore: number;
+  private readonly cacheSize: number;
+  /** 조각 hash 묶음 → 색인(만드는 중이면 Promise) */
+  private readonly indexes = new Map<string, Promise<KnowledgeIndex>>();
+
+  constructor({ store, embedder, answerer, minScore, cacheSize = 50 }: KnowledgeServiceOptions) {
+    this.store = store;
+    this.embedder = embedder;
+    this.answerer = answerer;
+    this.minScore = minScore ?? embedder.defaultMinScore;
+    this.cacheSize = cacheSize;
+  }
+
+  /** /health 와 관리자 화면에 보여 줄 것 — 키는 넣지 않는다 */
+  describe() {
+    return { embedding: this.embedder.key, answer: this.answerer.name, fake: this.embedder.fake || this.answerer.fake, minScore: this.minScore };
+  }
+
+  /**
+   * 릴리스를 받을 때 부른다. 처음 보는 조각만 임베딩해 저장하고, 몇 개를 새로 했는지 돌려준다.
+   * 임베딩이 실패하면 EmbeddingError 를 던진다 — 받는 쪽(app.ts)이 503 으로 답하면 설계 서비스가 다시 보낸다.
+   */
+  async prepare(snapshot: Snapshot): Promise<{ chunks: number; embedded: number }> {
+    const k = knowledgeOf(snapshot);
+    const embedded = await this.ensureVectors(k);
+    return { chunks: k.chunks.length, embedded };
+  }
+
+  /**
+   * 이 스냅샷으로 문서를 찾는 지식(엔진에 넘긴다). 입력 하나를 처리하는 동안 같은 질문은 한 번만 찾고 답한다 —
+   * 말을 나눌 때(classify)와 「못 알아들었을 때」 흐름의 문서 검색 노드가 같은 말을 다시 찾기 때문이다.
+   * generate 가 false 면 모델을 부르지 않고 가장 가까운 조각을 그대로 돌려준다(관리자 화면의 나누기 확인용).
+   */
+  knowledgeFor(snapshot: Snapshot, { generate = true }: { generate?: boolean } = {}): Knowledge {
+    const k = knowledgeOf(snapshot);
+    const allDocs = k.docs.map((d) => d.id);
+    const memo = new Map<string, Promise<DocLookup>>();
+    return {
+      find: async (query, { minScore, sources = null } = {}) => {
+        // 지식에 없는 문서는 뺀다. 고른 문서가 하나도 없으면(지식이 들어가기 전의 그래프: 「환불규정.pdf」 같은 이름) 모든 문서에서 찾는다
+        const known = (sources ?? []).filter((d) => allDocs.includes(d));
+        const unknown = (sources ?? []).filter((d) => !allDocs.includes(d));
+        // 모든 문서를 고른 것은 고르지 않은 것과 같다 — 같은 질문을 두 번 찾지 않게 열쇠를 맞춘다
+        const scope = !known.length || allDocs.every((d) => known.includes(d)) ? null : [...known].sort();
+        const key = JSON.stringify([query, minScore ?? null, scope]);
+        let found = memo.get(key);
+        if (!found) {
+          found = this.find(k, query, { minScore: minScore ?? this.minScore, sources: scope, generate });
+          memo.set(key, found);
+        }
+        const result = await found;
+        if (!unknown.length) return result;
+        const note = `노드가 고른 문서 중 지식에 없는 것은 빼고 찾음: ${unknown.join(', ')}${known.length ? '' : ' — 남은 것이 없어 모든 문서에서 찾음'}`;
+        return { ...result, notes: [note, ...result.notes] };
+      },
+    };
+  }
+
+  /**
+   * 검색 시험(관리자 지식 화면) — 고객 대화와 같은 순서로 찾고 답하되, 찾은 조각과 점수를 모두 돌려준다.
+   */
+  async probe(snapshot: Snapshot, query: string, { minScore, generate = true }: { minScore?: number; generate?: boolean } = {}) {
+    const k = knowledgeOf(snapshot);
+    let hits: Hit[] = [];
+    if (k.chunks.length) {
+      const index = await this.indexOf(k);
+      const masked = maskForModel(query);
+      const [queryVector] = await this.embedder.embed([masked], 'query').catch(() => [null]);
+      hits = index.search(masked, queryVector, { limit: 5 });
+    }
+    const { reply, notes } = await this.find(k, query, { minScore: minScore ?? this.minScore, sources: null, generate });
+    return {
+      minScore: minScore ?? this.minScore,
+      hits: hits.map((h) => ({ id: h.chunk.id, title: h.title, heading: h.chunk.heading, text: h.chunk.text, cosine: round(h.cosine), bm25: round(h.bm25), rrf: Math.round(h.rrf * 10000) / 10000 })),
+      reply,
+      notes,
+    };
+  }
+
+  private async find(k: SnapshotKnowledge, query: string, { minScore, sources, generate }: { minScore: number; sources: string[] | null; generate: boolean }): Promise<DocLookup> {
+    const notes: string[] = [];
+    const none = (why: string): DocLookup => ({ reply: null, notes: [...notes, why] });
+    if (!k.chunks.length) return none('지식 문서가 없음');
+
+    const masked = maskForModel(query);
+    if (masked !== query) notes.push('개인정보를 가린 뒤 찾음');
+
+    let index: KnowledgeIndex;
+    try {
+      index = await this.indexOf(k);
+    } catch (error) {
+      return none(`색인을 만들지 못함: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    let queryVector: Float32Array | null = null;
+    try {
+      [queryVector] = await this.embedder.embed([masked], 'query');
+    } catch (error) {
+      notes.push(`질문 임베딩 실패 — 낱말로만 찾음(${error instanceof Error ? error.message : String(error)})`);
+    }
+
+    const hits = index.search(masked, queryVector, { sources, limit: 5 });
+    if (!hits.length) return none('맞는 조각 없음');
+    notes.push('찾은 조각: ' + hits.slice(0, 3).map((h) => `${h.chunk.heading}(뜻 ${h.cosine.toFixed(2)} · 낱말 ${h.bm25.toFixed(1)})`).join(', '));
+
+    const best = Math.max(...hits.map((h) => h.cosine));
+    if (queryVector && best < minScore) return none(`근거가 약함 — 가장 가까운 조각 ${best.toFixed(2)} < 기준 ${minScore}`);
+
+    if (!generate) return { reply: this.replyOf(hits[0].chunk.text, [hits[0]], best), notes };
+
+    const result = await this.answerer.answer({ question: masked, hits });
+    const spent = `${result.model} · ${result.ms}ms${result.kind === 'answered' && result.usage ? ` · 토큰 ${result.usage.input}+${result.usage.output}` : ''}`;
+    if (result.kind !== 'answered') return none(`답하지 않음 — ${result.reason} (${spent})`);
+    notes.push(`답을 만듦 (${spent}) · 인용 ${result.cited.length}개`);
+    return { reply: this.replyOf(result.text, result.cited.map((i) => hits[i]), best), notes };
+  }
+
+  private replyOf(answer: string, cited: Hit[], score: number): DocReply {
+    const sources = [...new Set(cited.map((h) => h.chunk.heading))];
+    return { answer, label: cited[0].title, source: sources[0], sources, score: round(score) };
+  }
+
+  /** 지식의 색인 — 조각 hash 묶음이 같으면 같은 색인을 쓴다(릴리스 번호가 달라도) */
+  private indexOf(k: SnapshotKnowledge): Promise<KnowledgeIndex> {
+    const key = createHash('sha256').update(this.embedder.key + '\n' + k.chunks.map((c) => c.hash).join('\n')).digest('hex');
+    let index = this.indexes.get(key);
+    if (index) {
+      this.indexes.delete(key);
+      this.indexes.set(key, index); // 최근에 쓴 것을 뒤로 — 오래 안 쓴 것부터 버린다
+      return index;
+    }
+    index = this.build(k);
+    index.catch(() => this.indexes.delete(key)); // 실패한 것은 다음에 다시 만든다
+    this.indexes.set(key, index);
+    while (this.indexes.size > this.cacheSize) this.indexes.delete(this.indexes.keys().next().value!);
+    return index;
+  }
+
+  private async build(k: SnapshotKnowledge): Promise<KnowledgeIndex> {
+    await this.ensureVectors(k);
+    const vectors = await this.store.vectors(this.embedder.key, k.chunks.map((c) => c.hash));
+    return new KnowledgeIndex(k, k.chunks.map((c) => vectors.get(c.hash) ?? null));
+  }
+
+  /** 저장된 벡터가 없는 조각만 임베딩해 저장한다. 새로 임베딩한 수를 돌려준다 */
+  private async ensureVectors(k: SnapshotKnowledge): Promise<number> {
+    const hashes = [...new Set(k.chunks.map((c) => c.hash))];
+    const have = await this.store.vectors(this.embedder.key, hashes);
+    const missing = k.chunks.filter((c, i, all) => !have.has(c.hash) && all.findIndex((x) => x.hash === c.hash) === i);
+    if (!missing.length) return 0;
+    const vectors = await this.embedder.embed(missing.map(chunkText), 'document');
+    await this.store.putVectors(this.embedder.key, missing.map((c, i) => ({ hash: c.hash, vector: vectors[i] })));
+    return missing.length;
+  }
+}

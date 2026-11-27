@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { snapshotErrors, toBot } from '../src/snapshot.ts';
+import { knowledgeOf, snapshotErrors, toBot } from '../src/snapshot.ts';
 import { fixture } from './helpers.ts';
 
 test('처음 데이터로 만든 스냅샷은 검사를 통과한다', () => {
@@ -33,4 +33,21 @@ test('스냅샷의 예시 문장은 엔진에서 모두 학습된 것으로 쓰�
   assert.equal(change.examples.length, 7);
   assert.equal(change.examples.every((e) => e.trained), true);
   assert.equal(bot.flows.find((f) => f.kind === '모듈')!.name, '본인 확인');
+});
+
+test('지식(문서 · 조각)은 모양을 본다 — 없는 문서를 가리키는 조각, 깨진 hash', () => {
+  const s = fixture();
+  const hash = 'a'.repeat(64);
+  s.knowledge = { docs: [{ id: 'refund', title: '환불 규정', ver: 1 }], chunks: [{ id: 'refund#1', doc: 'refund', heading: '환불 규정', text: '본문', hash }] };
+  assert.deepEqual(snapshotErrors(s), []);
+
+  s.knowledge.chunks.push({ id: 'gone#1', doc: 'gone', heading: 'x', text: 'y', hash }, { id: 'refund#2', doc: 'refund', heading: 'x', text: 'y', hash: 'nope' });
+  assert.deepEqual(snapshotErrors(s), ['조각 gone#1 의 문서 「gone」가 docs 에 없습니다.', 'knowledge.chunks[2] 의 모양이 맞지 않습니다(id · doc · heading · text · hash).']);
+});
+
+test('지식이 들어가기 전에 만든 릴리스(knowledge 없음)도 받는다', () => {
+  const s = fixture();
+  delete s.knowledge;
+  assert.deepEqual(snapshotErrors(s), []);
+  assert.deepEqual(knowledgeOf(s), { docs: [], chunks: [] });
 });

@@ -110,7 +110,7 @@ test('하던 대화는 시작할 때의 릴리스로 끝내고, 새 대화는 �
   await before.say('요금이 얼마예요');
   await after.say('요금이 얼마예요');
 
-  assert.deepEqual(published.json(), { botId: 'b1', release: 2, current: 2, serving: true });
+  assert.deepEqual(published.json(), { botId: 'b1', release: 2, current: 2, serving: true, knowledge: { chunks: 18, embedded: 0 } }, '같은 조각은 다시 임베딩하지 않는다');
   assert.equal(before.release, 1);
   assert.match(before.botTexts().at(-1)!, /^이용권은 1일권 2만 원/);
   assert.equal(after.release, 2);
@@ -126,7 +126,7 @@ test('늦게 도착한 옛 릴리스는 받아 두지만 지금 것을 바꾸지
   const t = await talk(app);
   await t.say('요금이 얼마예요');
 
-  assert.deepEqual(late.json(), { botId: 'b1', release: 2, current: 3, serving: false });
+  assert.deepEqual(late.json(), { botId: 'b1', release: 2, current: 3, serving: false, knowledge: { chunks: 18, embedded: 0 } });
   assert.deepEqual(current.json(), { botId: 'b1', current: 3 });
   assert.equal(t.botTexts().at(-1), NEW_PRICE);
 });

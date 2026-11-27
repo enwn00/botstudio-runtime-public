@@ -1,6 +1,10 @@
 // 시작점: 환경 값을 읽고, 저장소를 열고, HTTP 서버를 띄운다. 무엇을 쓸지는 여기서만 정하고 buildApp 에 넘긴다.
 import { buildApp } from './app.ts';
 import { readConfig } from './config.ts';
+import { HashEmbedder, VoyageEmbedder } from './knowledge/embedder.ts';
+import { KnowledgeService } from './knowledge/service.ts';
+import { FakeAnswerer } from './llm/answerer.ts';
+import { ClaudeAnswerer } from './llm/claude.ts';
 import { startSessionSweeper } from './session-sweeper.ts';
 import { MemoryStore } from './store/memory.ts';
 import { MysqlStore } from './store/mysql.ts';
@@ -23,7 +27,16 @@ async function openStore(): Promise<Store> {
 }
 
 const store = await openStore();
+// 키가 없으면 가짜 임베딩 · 가짜 답으로 돈다(/health 의 knowledge.fake 로 알 수 있다)
+const embedder = config.embedding.provider === 'voyage'
+  ? new VoyageEmbedder({ apiKey: config.embedding.apiKey, model: config.embedding.model, dim: config.embedding.dim })
+  : new HashEmbedder();
+const answerer = config.llm.provider === 'anthropic'
+  ? new ClaudeAnswerer({ apiKey: config.llm.apiKey, model: config.llm.model, effort: config.llm.effort, timeoutMs: config.llm.timeoutMs })
+  : new FakeAnswerer();
+const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: config.knowledgeMinScore });
 const app = buildApp({
+  knowledge,
   store,
   internalSecret: config.internalSecret,
   logger: true,
@@ -43,4 +56,5 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 await app.listen({ host: config.host, port: config.port });
+app.log.info(`지식 검색: 임베딩 ${embedder.key}${embedder.fake ? '(가짜 — VOYAGE_API_KEY 없음)' : ''} · 답 ${answerer.name}${answerer.fake ? '(가짜 — ANTHROPIC_API_KEY 없음)' : ''} · 기준 ${knowledge.describe().minScore}`);
 app.log.info(`호출 제한: ${config.rateLimitPerMinute > 0 ? `주소마다 1분에 ${config.rateLimitPerMinute}번` : '끔'} · 오래된 세션 정리: ${config.sessionIdleHours > 0 ? `${config.sessionIdleHours}시간 입력이 없으면 지움` : '끔'}`);

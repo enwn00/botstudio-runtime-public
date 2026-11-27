@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { buildApp } from '../src/app.ts';
 import { RateLimiter } from '../src/rate-limit.ts';
 import { MemoryStore } from '../src/store/memory.ts';
-import { fixture, SECRET } from './helpers.ts';
+import { fixture, SECRET, testKnowledge } from './helpers.ts';
 
 test('창 안에서는 정한 횟수까지만 받고, 창이 지나면 다시 받는다', () => {
   let now = 0;
@@ -37,7 +37,8 @@ test('횟수 · 창 길이가 틀리면 만들지 않는다', () => {
 });
 
 test('대화 API 를 한도보다 많이 부르면 429 와 사람이 읽을 문장, Retry-After 를 돌려준다', async () => {
-  const app = buildApp({ store: new MemoryStore(), internalSecret: SECRET, rateLimit: { max: 2, windowMs: 60_000 } });
+  const store = new MemoryStore();
+  const app = buildApp({ store, knowledge: testKnowledge(store), internalSecret: SECRET, rateLimit: { max: 2, windowMs: 60_000 } });
 
   const responses = [];
   for (let i = 0; i < 3; i++) responses.push(await app.inject({ method: 'GET', url: '/v1/bots' }));
@@ -49,7 +50,8 @@ test('대화 API 를 한도보다 많이 부르면 429 와 사람이 읽을 문�
 });
 
 test('호출 제한은 대화 API 에만 건다 — 내부 API 와 상태 확인은 세지 않는다', async () => {
-  const app = buildApp({ store: new MemoryStore(), internalSecret: SECRET, rateLimit: { max: 1, windowMs: 60_000 } });
+  const store = new MemoryStore();
+  const app = buildApp({ store, knowledge: testKnowledge(store), internalSecret: SECRET, rateLimit: { max: 1, windowMs: 60_000 } });
   const snapshot = fixture();
   const headers = { 'x-internal-secret': SECRET };
 
@@ -67,7 +69,8 @@ test('호출 제한은 대화 API 에만 건다 — 내부 API 와 상태 확인
 });
 
 test('프록시 뒤에 있다고 정하면 X-Forwarded-For 의 고객 주소마다 센다', async () => {
-  const app = buildApp({ store: new MemoryStore(), internalSecret: SECRET, rateLimit: { max: 1, windowMs: 60_000 }, trustProxyHops: 1 });
+  const store = new MemoryStore();
+  const app = buildApp({ store, knowledge: testKnowledge(store), internalSecret: SECRET, rateLimit: { max: 1, windowMs: 60_000 }, trustProxyHops: 1 });
   const from = (ip: string) => app.inject({ method: 'GET', url: '/v1/bots', headers: { 'x-forwarded-for': ip } });
 
   const statuses = [(await from('203.0.113.1')).statusCode, (await from('203.0.113.2')).statusCode, (await from('203.0.113.1')).statusCode];

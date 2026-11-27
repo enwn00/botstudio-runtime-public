@@ -1,4 +1,4 @@
-// API 도구 계약 · 문서 · 노드 종류 · 출구 규칙.
+// API 도구 계약 · 노드 종류 · 출구 규칙. 지식 문서는 봇마다 설계 서비스에 있다(지식 화면) — 여기에 두지 않는다.
 import { curBot } from './context.ts';
 import type { Cfg, Flow, GNode, NodeType } from './types.ts';
 import { clone, newId } from './util.ts';
@@ -56,27 +56,11 @@ export const PARTS: Part[] = [
 
 export const BASIC_PARTS = [
   { kind: '입력 항목', name: '휴대폰 인증', desc: '6자리 번호를 보내고 맞는지 확인합니다. 3번 틀리면 「인증 3회 실패」 출구로 갑니다.', dev: ['문자 발송 모듈 · 번호당 하루 5회', '번호는 해시만 저장'] },
-  { kind: '노드', name: '문서 검색', desc: '연결된 문서에서 근거를 찾아 답합니다. 기준보다 낮으면 답하지 않습니다.', dev: ['색인: 이용안내.pdf, 요금표.pdf, 환불규정.pdf', '유사도 기준 0.75 (노드마다 바꿀 수 있음)'] },
+  { kind: '노드', name: '문서 검색', desc: '지식 화면에서 공개한 문서에서 근거를 찾아 답합니다. 근거가 기준보다 약하거나 답에 인용이 없으면 답하지 않습니다.', dev: ['낱말(BM25) · 뜻(임베딩) 하이브리드 검색 → 언어 모델이 근거 조각만으로 답하고 인용을 붙임', '기준(코사인 유사도)은 비워 두면 봇의 기본값, 노드마다 바꿀 수 있음'] },
   { kind: '노드', name: '상담사 연결', desc: '대화 요약과 고른 값을 상담사 화면에 넘깁니다.', dev: ['모의 연결기(mock)', '상담 시간: 평일 9~18시'] },
 ];
 
 export const partById = (id: string | undefined) => PARTS.find((p) => p.id === id);
-
-export interface Doc { name: string; where: string; chunks: number; updated: string; keys: string[]; score: number; answer: string }
-
-export const DOCS: Doc[] = [
-  { name: '환불규정.pdf', where: '2조', chunks: 18, updated: '11/03', keys: ['수수료', '환불 규정', '위약', '취소 규정', '취소하면'], score: 0.82, answer: '예약 시작 24시간 전까지는 무료로 바꾸거나 취소할 수 있어요. 24시간이 안 남았으면 이용 요금의 50%가 부과돼요.' },
-  { name: '이용안내.pdf', where: '1장', chunks: 24, updated: '10/28', keys: ['주차', '와이파이', 'wifi', '운영 시간', '몇 시', '출입'], score: 0.79, answer: '모든 지점은 평일 8시부터 22시까지 운영하고, 주차는 2시간까지 무료예요. 와이파이 비밀번호는 각 층 안내판에 있어요.' },
-  { name: '요금표.pdf', where: '회의실 요금', chunks: 6, updated: '09/30', keys: ['요금', '가격', '얼마'], score: 0.77, answer: '회의실은 1시간에 2만 원부터예요. 정기 회원은 10% 할인돼요.' },
-];
-
-/** 시안 검색: 키워드가 들어 있고 유사도가 기준 이상인 첫 문서. 실제 서비스에서는 임베딩 검색으로 바꾼다. */
-export function searchDocs(text: string, threshold = 0.75, sources: string[] | null = null): Doc | null {
-  const t = String(text).toLowerCase();
-  const doc = DOCS.find((d) => (!sources || sources.includes(d.name)) && d.keys.some((k) => t.includes(k)));
-  if (!doc || doc.score < threshold) return null;
-  return doc;
-}
 
 export const TYPES: Record<NodeType, { label: string; icon: string; cat: 'talk' | 'flow' | 'link' | 'ai'; desc: string }> = {
   start: { label: '시작', icon: '시', cat: 'flow', desc: '흐름이 시작되는 곳. 인텐트나 이벤트로 들어옵니다' },
@@ -156,7 +140,7 @@ export function defaultCfg(type: NodeType): Cfg {
     case 'end': return { text: '' };
     case 'tool': return { part: '', inputs: {} };
     case 'handoff': return { message: '상담사에게 연결할게요.', pass: [] };
-    case 'doc': return { sources: DOCS.map((d) => d.name), threshold: 0.75 };
+    case 'doc': return { sources: [] };
     default: return {};
   }
 }
