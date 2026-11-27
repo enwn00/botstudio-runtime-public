@@ -119,6 +119,7 @@ MySQL 저장소 테스트는 같은 DB 안의 **`test_` 로 시작하는 테이�
 | `TRUST_PROXY_HOPS` | `0` | 앞에 둔 프록시 수. compose 는 챗봇 페이지(Next.js)를 거치므로 `1` |
 | `SESSION_IDLE_HOURS` | `0` | 이 시간 동안 입력이 없던 대화 세션을 지운다. `0` 이면 지우지 않는다(대화 기록 서비스가 아직 없어 지운 대화는 다시 볼 수 없다) |
 | `SESSION_SWEEP_MINUTES` | `10` | 오래된 세션을 몇 분마다 찾는지 |
+| `RELEASE_KEEP` | `5` | 봇마다 남길 릴리스 수. 새 릴리스를 받을 때 그보다 오래된 것과, 남은 릴리스 어디에도 없는 조각의 벡터(만든 지 1시간이 넘은 것)를 지운다. 하던 대화가 묶인 릴리스는 남긴다. `0` 이면 지우지 않는다 |
 | `ANTHROPIC_API_KEY` | 빈 값 | 있으면 Claude 로 답을 만든다. 없으면 조각 옮기기(찾은 조각을 그대로 옮김) |
 | `LLM_PROVIDER` | 키가 있으면 `anthropic`, 없으면 `extractive` | 답 만드는 쪽을 직접 고를 때(예전 이름 `fake` 도 `extractive` 로 읽는다) |
 | `LLM_MODEL` | `claude-opus-5-5` | 답 · 인텐트 보조 · 다시 쓰기에 쓰는 모델 |

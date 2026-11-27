@@ -47,6 +47,8 @@ const schemaSteps = (t: Tables): string[] => [
     used INT UNSIGNED NOT NULL DEFAULT 0,
     PRIMARY KEY (day, kind)
   )`,
+  // 옛 릴리스를 지울 때 「이 릴리스에 묶인 대화가 있는가」를 찾는다
+  `ALTER TABLE ${t.sessions} ADD INDEX sessions_bot_release (bot_id, release_no)`,
 ];
 
 interface Tables { releases: string; sessions: string; vectors: string; usage: string; migrations: string }
@@ -116,6 +118,41 @@ export class MysqlStore implements Store {
 
   async removeBot(botId: string): Promise<void> {
     await this.pool.execute(`DELETE FROM ${this.t.releases} WHERE bot_id = ?`, [botId]);
+  }
+
+  async removeOldReleases(botId: string, keep: number): Promise<number> {
+    // 남길 가장 작은 번호(번호가 큰 것부터 keep 번째). 릴리스가 keep 개 이하면 지울 것이 없다
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT release_no FROM ${this.t.releases} WHERE bot_id = ? ORDER BY release_no DESC LIMIT 1 OFFSET ?`,
+      [botId, Math.max(1, keep) - 1],
+    );
+    if (!rows.length) return 0;
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `DELETE r FROM ${this.t.releases} r
+       WHERE r.bot_id = ? AND r.release_no < ?
+         AND NOT EXISTS (SELECT 1 FROM ${this.t.sessions} s WHERE s.bot_id = r.bot_id AND s.release_no = r.release_no)`,
+      [botId, Number(rows[0].release_no)],
+    );
+    return result.affectedRows;
+  }
+
+  async removeUnusedVectors(minAgeMs: number): Promise<number> {
+    // 남은 릴리스의 조각 hash 를 모두 꺼내 견준다. 릴리스는 봇마다 몇 개만 남기므로 크지 않다
+    const [usedRows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT DISTINCT c.hash FROM ${this.t.releases} r, JSON_TABLE(r.snapshot, '$.knowledge.chunks[*]' COLUMNS (hash CHAR(64) PATH '$.hash')) c`,
+    );
+    const used = new Set(usedRows.map((row) => String(row.hash)));
+    const [candidates] = await this.pool.query<RowDataPacket[]>(
+      `SELECT DISTINCT hash FROM ${this.t.vectors} WHERE created_at <= NOW() - INTERVAL ? SECOND`,
+      [Math.max(0, Math.floor(minAgeMs / 1000))],
+    );
+    const unused = candidates.map((row) => String(row.hash)).filter((hash) => !used.has(hash));
+    let removed = 0;
+    for (let i = 0; i < unused.length; i += VECTOR_BATCH) {
+      const [result] = await this.pool.query<ResultSetHeader>(`DELETE FROM ${this.t.vectors} WHERE hash IN (?)`, [unused.slice(i, i + VECTOR_BATCH)]);
+      removed += result.affectedRows;
+    }
+    return removed;
   }
 
   async createSession(record: SessionRecord): Promise<void> {

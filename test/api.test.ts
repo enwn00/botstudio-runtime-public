@@ -110,7 +110,7 @@ test('하던 대화는 시작할 때의 릴리스로 끝내고, 새 대화는 �
   await before.say('요금이 얼마예요');
   await after.say('요금이 얼마예요');
 
-  assert.deepEqual(published.json(), { botId: 'b1', release: 2, current: 2, serving: true, knowledge: { chunks: 18, embedded: 0 } }, '같은 조각은 다시 임베딩하지 않는다');
+  assert.deepEqual(published.json(), { botId: 'b1', release: 2, current: 2, serving: true, knowledge: { chunks: 18, embedded: 0 }, removed: { releases: 0, vectors: 0 } }, '같은 조각은 다시 임베딩하지 않는다');
   assert.equal(before.release, 1);
   assert.match(before.botTexts().at(-1)!, /^회의실은 1시간에 소회의실\(4인\) 2만 원/);
   assert.equal(after.release, 2);
@@ -126,9 +126,35 @@ test('늦게 도착한 옛 릴리스는 받아 두지만 지금 것을 바꾸지
   const t = await talk(app);
   await t.say('요금이 얼마예요');
 
-  assert.deepEqual(late.json(), { botId: 'b1', release: 2, current: 3, serving: false, knowledge: { chunks: 18, embedded: 0 } });
+  assert.deepEqual(late.json(), { botId: 'b1', release: 2, current: 3, serving: false, knowledge: { chunks: 18, embedded: 0 }, removed: { releases: 0, vectors: 0 } });
   assert.deepEqual(current.json(), { botId: 'b1', current: 3 });
   assert.equal(t.botTexts().at(-1), NEW_PRICE);
+});
+
+test('새 릴리스를 받을 때 옛 릴리스를 지운다 — 최신 몇 개와 하던 대화의 릴리스는 남긴다', async () => {
+  const { app, put, store } = await serve(withPrice(1, '첫 요금'), undefined, undefined, { keepReleases: 2 });
+  const old = await talk(app); // 1번 릴리스로 하던 대화
+  await put(withPrice(2, '둘째 요금'));
+  await put(withPrice(3, '셋째 요금'));
+
+  const fourth = await put(withPrice(4, NEW_PRICE));
+
+  assert.deepEqual(fourth.json().removed, { releases: 1, vectors: 0 }, '2번만 지웠다');
+  assert.notEqual(await store.release('b1', 1), null, '하던 대화가 쓰는 1번은 남는다');
+  assert.equal(await store.release('b1', 2), null);
+  assert.notEqual(await store.release('b1', 3), null);
+  await old.say('요금이 얼마예요');
+  assert.equal(old.botTexts().at(-1), '첫 요금', '하던 대화는 끝까지 그 릴리스로 간다');
+  const fresh = await talk(app);
+  await fresh.say('요금이 얼마예요');
+  assert.equal(fresh.botTexts().at(-1), NEW_PRICE);
+});
+
+test('릴리스 정리를 끄면(기본) 받은 릴리스를 모두 둔다', async () => {
+  const { put, store } = await serve(withPrice(1, '첫 요금'));
+  for (const release of [2, 3, 4, 5, 6, 7]) await put(withPrice(release, `요금 ${release}`));
+
+  assert.notEqual(await store.release('b1', 1), null);
 });
 
 test('없는 대화에 입력을 보내면 404 로 답한다', async () => {

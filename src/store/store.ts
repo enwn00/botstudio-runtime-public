@@ -25,6 +25,16 @@ export interface Store {
   currentReleases(): Promise<Snapshot[]>;
   /** 봇을 내린다 — 릴리스를 모두 지운다. 하던 대화는 더 이어 가지 못한다 */
   removeBot(botId: string): Promise<void>;
+  /**
+   * 이 봇의 옛 릴리스를 지운다. 번호가 큰 것부터 keep 개와, 하던 대화(세션)가 묶여 있는 릴리스는 남긴다 —
+   * 지금 나가는 릴리스와 진행 중인 대화는 건드리지 않는다. 지운 수를 돌려준다
+   */
+  removeOldReleases(botId: string, keep: number): Promise<number>;
+  /**
+   * 남아 있는 어느 릴리스에도 없는 조각의 벡터를 지운다. 만든 지 minAgeMs 가 안 된 것은 두고(막 받은 릴리스가 저장되기 전일 수 있다),
+   * 지운 수를 돌려준다. 잘못 지워도 다음에 찾을 때 다시 임베딩한다
+   */
+  removeUnusedVectors(minAgeMs: number): Promise<number>;
   createSession(record: SessionRecord): Promise<void>;
   session(id: string): Promise<SessionRecord | null>;
   /** record.rev 가 저장된 것과 같을 때만 저장하고 rev 를 올린다. 다르면 Conflict */

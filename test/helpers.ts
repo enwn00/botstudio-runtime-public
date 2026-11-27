@@ -19,8 +19,8 @@ export const fixture = (): Snapshot => JSON.parse(readFileSync(new URL('./fixtur
 export const testKnowledge = (store: MemoryStore, { embedder = new HashEmbedder(), answerer = new FakeAnswerer(), intentPicker, rewriter }: { embedder?: Embedder; answerer?: Answerer; intentPicker?: IntentPicker; rewriter?: QueryRewriter } = {}) =>
   new KnowledgeService({ store, embedder, answerer, intentPicker, rewriter });
 
-export async function serve(snapshot: Snapshot | null = fixture(), store = new MemoryStore(), knowledge = testKnowledge(store)) {
-  const app = buildApp({ store, internalSecret: SECRET, knowledge });
+export async function serve(snapshot: Snapshot | null = fixture(), store = new MemoryStore(), knowledge = testKnowledge(store), options: { keepReleases?: number } = {}) {
+  const app = buildApp({ store, internalSecret: SECRET, knowledge, ...options });
   const put = (s: unknown, secret: string | null = SECRET, path?: string) => app.inject({
     method: 'PUT', url: path ?? `/internal/bots/${(s as Snapshot).botId}/releases/${(s as Snapshot).release}`,
     headers: secret === null ? {} : { 'x-internal-secret': secret }, payload: s as object,
