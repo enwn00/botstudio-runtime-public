@@ -262,7 +262,7 @@ export type Classified =
  * assist 가 참이면, 낱말 비교로도 문서로도 못 알아들은 말을 언어 모델에게 인텐트 목록 안에서 고르게 한다(지식이 그 기능을 줄 때).
  * 고른 것은 되묻기 구간으로 돌려준다 — 바로 시작하지 않는다.
  */
-export async function classify(text: string, bot: Bot, { assist = false }: { assist?: boolean } = {}): Promise<Classified> {
+export async function classify(text: string, bot: Bot, { assist = false, docQuery }: { assist?: boolean; docQuery?: string } = {}): Promise<Classified> {
   const t = String(text).trim();
   if (!t) return { kind: 'none', conf: 0, near: '', label: '빈 발화', ents: [] };
   const ents = extractEntities(t, bot.entities);
@@ -274,7 +274,8 @@ export async function classify(text: string, bot: Bot, { assist = false }: { ass
     label: `인텐트 · ${top.intent.name} (${conf.toFixed(2)}${b === 'ask' ? ' · 되묻기 구간' : ''})`,
   });
   if (top && band === 'ok') return asIntent('ok');
-  const { reply: doc, notes } = await curKnowledge().find(t);
+  // 이어지는 질문이면 다시 쓴 검색어로 찾는다(인텐트는 고객이 한 말 그대로 견준다)
+  const { reply: doc, notes } = await curKnowledge().find(docQuery ?? t);
   if (doc) return { kind: 'doc', doc, conf, label: '문서 · ' + doc.label, ents, notes };
   if (top && band === 'ask') return { ...asIntent('ask'), notes };
   const k = curKnowledge();

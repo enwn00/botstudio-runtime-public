@@ -26,6 +26,8 @@ export interface Knowledge {
    * 고른 인텐트로 바로 시작하지 않는다 — 엔진이 되묻는다.
    */
   pickIntent?(utterance: string, intents: { name: string; desc: string; examples: string[] }[]): Promise<{ intent: string | null; notes: string[] }>;
+  /** 앞 말에 기대는 말(「그럼 판교점은요?」)을 앞 대화를 보고 혼자 통하는 검색어로 다시 쓴다. 언어 모델이 없으면 없다 */
+  rewrite?(utterance: string, history: { who: 'me' | 'bot'; text: string }[]): Promise<{ query: string; notes: string[] }>;
 }
 
 interface Scope { bot: Bot; knowledge?: Knowledge }

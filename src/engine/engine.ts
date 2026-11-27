@@ -173,7 +173,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
     case 'doc': {
       // 기준(minScore)을 비워 두면 봇의 기본 기준을 쓴다. 예전 그래프의 threshold 는 낱말 흉내 검색의 고정 점수 기준이라 쓰지 않는다
       const minScore = typeof c.minScore === 'number' && c.minScore > 0 ? c.minScore : undefined;
-      const { reply: d, notes } = await curKnowledge().find(String(s.vars.sys_utterance || ''), { minScore, sources: c.sources });
+      const { reply: d, notes } = await curKnowledge().find(String(s.vars.sys_doc_query || s.vars.sys_utterance || ''), { minScore, sources: c.sources });
       notes.forEach((note) => tr(s, '검색', note));
       if (d) { s.vars.rag_answer = d.answer; say(s, 'bot', d.answer, { src: `${d.source} · 유사도 ${d.score}`, srcs: d.sources, via }); tr(s, '문서', `${d.label} (${d.score})`); return { port: '답함' }; }
       tr(s, '문서', '근거 없음'); return { port: '근거 없음' };
@@ -272,6 +272,26 @@ async function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: st
   say(s, 'bot', '다시 한번 말씀해 주세요.');
 }
 
+/** 앞 말에 기대는 말 — 「그럼」 「그건」 「거기」로 시작하거나 「…은요?」 「…는요?」로 끝난다 */
+const LEANS_ON_BEFORE = /^(그럼|그러면|그건|그거|그때|거기|그곳|그 |이건|저건|또|그리고)|[은는]요[?？]?$/;
+
+/**
+ * 이어지는 질문의 검색어. 바로 앞의 봇 말이 문서 답이었고, 이번 말이 짧거나 앞 말에 기댈 때만 언어 모델이 다시 쓴다.
+ * 그 밖에는(또는 언어 모델이 없으면) 고객이 한 말 그대로다.
+ */
+async function followUpQuery(s: Session, text: string): Promise<string> {
+  const k = curKnowledge();
+  if (!k.rewrite) return text;
+  const talk = s.msgs.filter((m) => (m.who === 'me' || m.who === 'bot') && m.text);
+  const before = talk.slice(0, -1); // 맨 끝은 방금 한 말
+  const lastBot = [...before].reverse().find((m) => m.who === 'bot');
+  if (!lastBot?.srcs?.length) return text;
+  if (text.length > 12 && !LEANS_ON_BEFORE.test(text)) return text;
+  const { query, notes } = await k.rewrite(text, before.slice(-4).map((m) => ({ who: m.who as 'me' | 'bot', text: m.text! })));
+  notes.forEach((note) => tr(s, '검색', note));
+  return query || text;
+}
+
 /**
  * 고객이 글을 쳤을 때.
  * 보기 고르기 → 되물음에 답하기 → 상담사 → 인텐트(확신) → 문서 → 인텐트(되묻기 구간이면 되묻는다) → 「못 알아들었을 때」 흐름(kind '폴백').
@@ -283,6 +303,7 @@ export async function userText(s: Session, raw: string) {
   const text = String(raw).trim(); if (!text) return;
   say(s, 'me', text);
   s.vars.sys_utterance = text;
+  delete s.vars.sys_doc_query; // 지난 입력에서 다시 쓴 검색어는 버린다
   const bot = curBot();
   let w = s.wait;
   if (w && w.type === 'confirm') {
@@ -298,12 +319,15 @@ export async function userText(s: Session, raw: string) {
   }
   // 시작 인사의 메뉴에서 기다리는 것은 「시나리오 중간」으로 보지 않는다 — 거기서 한 말은 새 문의다
   const midScenario = !!w && flowById(w.flow)?.kind !== '시작';
+  // 이어지는 질문이면 문서를 찾을 검색어를 다시 쓴다 — 이번 입력 동안 문서 검색 노드도 이 검색어를 쓴다
+  const docQuery = await followUpQuery(s, text);
+  if (docQuery !== text) s.vars.sys_doc_query = docQuery;
   // 시나리오 중간에는 언어 모델의 인텐트 보조를 쓰지 않는다(하던 일을 짐작으로 바꾸지 않는다)
-  let c = await classify(text, bot, { assist: !midScenario });
+  let c = await classify(text, bot, { assist: !midScenario, docQuery });
   if (c.kind === 'intent') {
     const noWay = !c.flow && !c.it.answer;
     if (noWay || (c.band === 'ask' && midScenario)) {
-      const { reply: d, notes } = await curKnowledge().find(text);
+      const { reply: d, notes } = await curKnowledge().find(docQuery);
       notes.forEach((note) => tr(s, '검색', note));
       c = d ? { kind: 'doc', doc: d, conf: c.conf, ents: c.ents, label: '문서 · ' + d.label }
         : { kind: 'none', conf: c.conf, near: c.intent, ents: c.ents, label: noWay ? `근거 없음 · #${c.intent} 에 연결된 시나리오 · 간편 답변이 없음` : '근거 없음' };
