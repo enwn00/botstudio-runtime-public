@@ -251,9 +251,9 @@ test('응답은 내용 종류를 짐작하지 말라고 알리고, 중간에 저
   const missing = await app.inject({ method: 'GET', url: '/v1/bots/none' });
   const health = await app.inject({ method: 'GET', url: '/health' });
 
-  for (const response of [bot, started, missing, health]) {
-    assert.equal(response.headers['x-content-type-options'], 'nosniff', response.raw.req?.url);
-    assert.equal(response.headers['cache-control'], 'no-store');
+  for (const [name, response] of Object.entries({ bot, started, missing, health })) {
+    assert.equal(response.headers['x-content-type-options'], 'nosniff', name);
+    assert.equal(response.headers['cache-control'], 'no-store', name);
   }
 });
 
