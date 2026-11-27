@@ -162,6 +162,24 @@ for (const { name, open, age, ageVectors } of subjects) {
     await store.close();
   });
 
+  test(`${name} 저장소: 최근 대화는 고객이 말한 것만, 최근에 바뀐 순으로, 시각과 함께 준다`, async () => {
+    const store = await open();
+    const botId = 't' + randomUUID().replaceAll('-', '').slice(0, 12);
+    const quiet = newRecord(botId), older = newRecord(botId), newer = newRecord(botId), other = newRecord('t' + randomUUID().replaceAll('-', '').slice(0, 12));
+    for (const record of [older, newer, other]) record.state.msgs.push({ who: 'me', text: '안녕하세요' });
+    for (const record of [quiet, older, newer, other]) await store.createSession(record);
+    await age(store, older.id, 5);
+
+    const recent = await store.recentSessions(botId, 10);
+
+    assert.deepEqual(recent.map((r) => r.id), [newer.id, older.id], '말하지 않은 대화와 다른 봇의 대화는 없다');
+    assert.ok(recent[0].createdAt! > 0 && recent[0].updatedAt! >= recent[1].updatedAt!);
+    assert.equal(recent[1].state.msgs[0].text, '안녕하세요');
+    assert.equal((await store.recentSessions(botId, 1)).length, 1);
+    assert.ok((await store.session(newer.id))!.createdAt! > 0, '대화 하나를 읽을 때도 시각을 준다');
+    await store.close();
+  });
+
   test(`${name} 저장소: 같은 대화를 둘이 동시에 바꾸면 늦은 쪽을 거절한다`, async () => {
     const store = await open();
     const record = newRecord();
