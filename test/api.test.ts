@@ -1,6 +1,9 @@
 // HTTP 계약 테스트 — 내부 API(스냅샷 받기)와 대화 API 의 상태 코드 · 문장 · 릴리스 규칙.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { KnowledgeService } from '../src/knowledge/service.ts';
+import { ExtractiveAnswerer } from '../src/llm/answerer.ts';
+import { MemoryStore } from '../src/store/memory.ts';
 import { fixture, passMemberForm, SECRET, serve, talk } from './helpers.ts';
 
 const NEW_PRICE = '요금표가 바뀌었어요. 새 요금은 홈페이지에서 확인해 주세요.';
@@ -208,6 +211,36 @@ test('대화 기록: 대화 하나의 메시지와 실행 기록을 주되, 변�
   assert.doesNotMatch(detail.body, /01012345678/, '휴대폰 번호 원문은 없다');
   assert.equal(missing.statusCode, 404);
   assert.equal(unauthorized.statusCode, 401, '내부 비밀 없이는 볼 수 없다');
+});
+
+test('대화 통계: 최근 대화를 결과별로 세고, 못 알아들은 말을 가려서 많이 나온 순으로 모은다', async () => {
+  // 키 없이 띄웠을 때와 같은 구성(낱말 검색 · 조각 옮기기)으로 본다
+  const store = new MemoryStore();
+  const { app } = await serve(fixture(), store, new KnowledgeService({ store, embedder: null, answerer: new ExtractiveAnswerer() }));
+  const internal = { 'x-internal-secret': SECRET };
+  await talk(app); // 아무 말도 하지 않은 대화는 세지 않는다
+  for (const text of ['오늘 점심 뭐 먹지?', '오늘  점심 뭐 먹지?', '010-1234-5678 로 문자 좀 보내 줘']) {
+    const t = await talk(app);
+    await t.say(text);
+  }
+  const mixed = await talk(app);
+  await mixed.say('근처 맛집 추천해 주세요'); // 못 알아듣고
+  await mixed.say('요금이 얼마예요'); // 그다음에는 간편 답변으로 끝남
+  const doc = await talk(app);
+  await doc.say('취소 수수료 있어요?');
+
+  const response = await app.inject({ method: 'GET', url: '/internal/bots/b1/sessions/stats?days=7', headers: internal });
+
+  assert.equal(response.statusCode, 200);
+  const stats = response.json();
+  assert.deepEqual({ days: stats.days, total: stats.total, truncated: stats.truncated }, { days: 7, total: 5, truncated: false });
+  assert.deepEqual(stats.byOutcome, { done: 0, doc: 1, answered: 1, waiting: 0, missed: 3, limited: 0, handoff: 0 });
+  assert.deepEqual(stats.missed.map((m: { text: string; count: number }) => [m.text, m.count]).slice(0, 1), [['오늘 점심 뭐 먹지?', 2]], '같은 말은 한 줄로 세고 많이 나온 것이 앞에 온다');
+  const texts = stats.missed.map((m: { text: string }) => m.text);
+  assert.ok(texts.includes('근처 맛집 추천해 주세요'), '나중에 다른 답을 받은 대화의 못 알아들은 말도 모은다');
+  assert.ok(texts.includes('[휴대폰 번호] 로 문자 좀 보내 줘'), texts.join(' / '));
+  assert.doesNotMatch(response.body, /1234-5678/, '고객이 친 번호는 가려서 낸다');
+  assert.ok(!texts.includes('취소 수수료 있어요?'), '문서로 답한 말은 못 알아들은 말이 아니다');
 });
 
 test('없는 대화에 입력을 보내면 404 로 답한다', async () => {

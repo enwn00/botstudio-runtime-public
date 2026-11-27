@@ -96,9 +96,9 @@ export class MemoryStore implements Store {
     return found ? this.withTimes(found) : null;
   }
 
-  async recentSessions(botId: string, limit: number): Promise<SessionRecord[]> {
+  async recentSessions(botId: string, limit: number, sinceMs = 0): Promise<SessionRecord[]> {
     return [...this.sessions.values()]
-      .filter((s) => s.botId === botId && s.state.msgs.length > 0)
+      .filter((s) => s.botId === botId && s.state.msgs.length > 0 && (this.touched.get(s.id) ?? 0) >= sinceMs)
       .sort((a, b) => (this.touched.get(b.id) ?? 0) - (this.touched.get(a.id) ?? 0))
       .slice(0, limit)
       .map((s) => this.withTimes(s));
