@@ -61,6 +61,13 @@ const toBlob = (v: Float32Array) => Buffer.from(v.buffer, v.byteOffset, v.byteLe
 /** 버퍼를 복사해 4바이트 경계에 맞춘다(DB 에서 온 버퍼는 경계가 맞지 않을 수 있다) */
 const fromBlob = (b: Buffer) => new Float32Array(Uint8Array.from(b).buffer);
 
+/** 세션을 읽을 때의 칸. 시각은 초 단위 숫자로 받는다 — DB · 서버의 시간대 설정에 따라 날짜가 어긋나지 않게 */
+const SESSION_COLUMNS = 'id, bot_id, release_no, rev, state, UNIX_TIMESTAMP(created_at) AS created_s, UNIX_TIMESTAMP(updated_at) AS updated_s';
+const toSessionRecord = (row: RowDataPacket): SessionRecord => ({
+  id: row.id, botId: row.bot_id, release: Number(row.release_no), rev: Number(row.rev), state: row.state as SessionRecord['state'],
+  createdAt: Number(row.created_s) * 1000, updatedAt: Number(row.updated_s) * 1000,
+});
+
 /** MySQL 저장소. 실행 서비스만 쓰는 DB 를 따로 둔다 — 설계 서비스의 DB 와 테이블을 나누지 않는다. */
 export class MysqlStore implements Store {
   private pool: Pool;
@@ -163,10 +170,19 @@ export class MysqlStore implements Store {
   }
 
   async session(id: string): Promise<SessionRecord | null> {
-    const [rows] = await this.pool.execute<RowDataPacket[]>(`SELECT id, bot_id, release_no, rev, state FROM ${this.t.sessions} WHERE id = ?`, [id]);
-    if (!rows.length) return null;
-    const row = rows[0];
-    return { id: row.id, botId: row.bot_id, release: Number(row.release_no), rev: Number(row.rev), state: row.state as SessionRecord['state'] };
+    const [rows] = await this.pool.execute<RowDataPacket[]>(`SELECT ${SESSION_COLUMNS} FROM ${this.t.sessions} WHERE id = ?`, [id]);
+    return rows.length ? toSessionRecord(rows[0]) : null;
+  }
+
+  async recentSessions(botId: string, limit: number): Promise<SessionRecord[]> {
+    // 채팅창을 열기만 하고 아무 말도 하지 않은 세션(메시지 0개)은 뺀다
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT ${SESSION_COLUMNS} FROM ${this.t.sessions}
+       WHERE bot_id = ? AND JSON_LENGTH(state, '$.msgs') > 0
+       ORDER BY updated_at DESC, id LIMIT ?`,
+      [botId, Math.max(1, Math.floor(limit))],
+    );
+    return rows.map(toSessionRecord);
   }
 
   async saveSession(record: SessionRecord): Promise<void> {

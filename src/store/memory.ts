@@ -13,6 +13,8 @@ export class MemoryStore implements Store {
   private usage = new Map<string, number>();
   /** 세션이 마지막으로 바뀐 시각(ms) */
   private touched = new Map<string, number>();
+  /** 세션을 만든 시각(ms) */
+  private created = new Map<string, number>();
   private now: () => number;
 
   /** now 는 지금 시각(ms)을 돌려준다 — 테스트가 시간을 흘려 보낼 때 바꿔 넣는다 */
@@ -82,17 +84,31 @@ export class MemoryStore implements Store {
   async createSession(record: SessionRecord): Promise<void> {
     this.sessions.set(record.id, structuredClone(record));
     this.touched.set(record.id, this.now());
+    this.created.set(record.id, this.now());
+  }
+
+  private withTimes(record: SessionRecord): SessionRecord {
+    return { ...structuredClone(record), createdAt: this.created.get(record.id), updatedAt: this.touched.get(record.id) };
   }
 
   async session(id: string): Promise<SessionRecord | null> {
     const found = this.sessions.get(id);
-    return found ? structuredClone(found) : null;
+    return found ? this.withTimes(found) : null;
+  }
+
+  async recentSessions(botId: string, limit: number): Promise<SessionRecord[]> {
+    return [...this.sessions.values()]
+      .filter((s) => s.botId === botId && s.state.msgs.length > 0)
+      .sort((a, b) => (this.touched.get(b.id) ?? 0) - (this.touched.get(a.id) ?? 0))
+      .slice(0, limit)
+      .map((s) => this.withTimes(s));
   }
 
   async saveSession(record: SessionRecord): Promise<void> {
     const saved = this.sessions.get(record.id);
     if (!saved || saved.rev !== record.rev) throw new Conflict('다른 요청이 먼저 이 대화를 바꿨습니다.');
-    this.sessions.set(record.id, structuredClone({ ...record, rev: record.rev + 1 }));
+    // 시각(createdAt · updatedAt)은 저장소가 따로 들고 있으므로 받은 것에서 떼고 넣는다
+    this.sessions.set(record.id, structuredClone({ id: record.id, botId: record.botId, release: record.release, rev: record.rev + 1, state: record.state }));
     this.touched.set(record.id, this.now());
   }
 
@@ -103,6 +119,7 @@ export class MemoryStore implements Store {
       if (at >= before) continue;
       this.sessions.delete(id);
       this.touched.delete(id);
+      this.created.delete(id);
       removed++;
     }
     return removed;
