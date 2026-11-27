@@ -15,11 +15,11 @@ export interface Config {
   sessionIdleHours: number;
   /** 오래된 세션을 몇 분마다 찾아 지우는지 */
   sessionSweepMinutes: number;
-  /** 답을 만드는 언어 모델. 키가 없으면 가짜(가장 가까운 조각을 그대로 옮김) */
-  llm: { provider: 'anthropic' | 'fake'; apiKey: string; model: string; effort: Effort; timeoutMs: number; intentAssist: boolean; followUp: boolean };
-  /** 임베딩. 키가 없으면 가짜(글자 조각 해시 벡터) */
-  embedding: { provider: 'voyage' | 'fake'; apiKey: string; model: string; dim: number };
-  /** 「근거가 약하다」의 기준(코사인 유사도). 없으면 임베딩 모델의 기본값 */
+  /** 답을 만드는 곳. 키가 없으면 조각 옮기기(extractive — 가장 앞선 근거 조각을 그대로 옮김) */
+  llm: { provider: 'anthropic' | 'extractive'; apiKey: string; model: string; effort: Effort; timeoutMs: number; intentAssist: boolean; followUp: boolean };
+  /** 임베딩. voyage 는 바깥 API(키 필요), keyword 는 임베딩 없이 낱말로만 찾는다(키가 없을 때의 기본) */
+  embedding: { provider: 'voyage' | 'keyword'; apiKey: string; model: string; dim: number };
+  /** 「근거가 약하다」의 기준(코사인 유사도). 없으면 임베딩 모델의 기본값. 낱말로만 찾을 때는 쓰지 않는다 */
   knowledgeMinScore?: number;
   /** 비용 상한 — 언어 모델(하루 · 대화당), 고객 말 임베딩(하루). 0 이면 제한 없음 */
   usage: { llmDaily: number; llmPerSession: number; embeddingDaily: number; timeZone: string };
@@ -30,9 +30,13 @@ export interface Config {
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-/** 이름 있는 고르기 값을 읽는다. 키가 있으면 진짜, 없으면 가짜가 기본이다 */
+/** 예전 이름 — 키 없이 돌던 방식을 「fake」라고 불렀다. 지금 이름으로 읽는다 */
+const LEGACY: Record<string, Record<string, string>> = { LLM_PROVIDER: { fake: 'extractive' }, EMBEDDING_PROVIDER: { fake: 'keyword' } };
+
+/** 이름 있는 고르기 값을 읽는다. 비어 있으면 기본값(키가 있으면 바깥 모델, 없으면 키 없는 방식) */
 function choice<T extends string>(env: NodeJS.ProcessEnv, key: string, allowed: T[], fallback: T): T {
-  const raw = (env[key] ?? '').trim();
+  const given = (env[key] ?? '').trim();
+  const raw = LEGACY[key]?.[given] ?? given;
   if (!raw) return fallback;
   if (!allowed.includes(raw as T)) throw new Error(`${key} 는 ${allowed.join(' · ')} 중 하나여야 합니다(지금 값: ${raw}).`);
   return raw as T;
@@ -77,6 +81,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (sessionSweepMinutes < 1) throw new Error('SESSION_SWEEP_MINUTES 는 1 이상이어야 합니다.');
   if (env.LLM_PROVIDER === 'anthropic' && !env.ANTHROPIC_API_KEY) throw new Error('LLM_PROVIDER=anthropic 이면 ANTHROPIC_API_KEY 를 넣어 주세요.');
   if (env.EMBEDDING_PROVIDER === 'voyage' && !env.VOYAGE_API_KEY) throw new Error('EMBEDDING_PROVIDER=voyage 이면 VOYAGE_API_KEY 를 넣어 주세요.');
+  const embeddingProvider = choice(env, 'EMBEDDING_PROVIDER', ['voyage', 'keyword'], env.VOYAGE_API_KEY ? 'voyage' : 'keyword');
   return {
     host: env.HOST ?? '0.0.0.0',
     port: wholeNumber(env, 'PORT', 3000),
@@ -95,7 +100,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sessionIdleHours: wholeNumber(env, 'SESSION_IDLE_HOURS', 0),
     sessionSweepMinutes,
     llm: {
-      provider: choice(env, 'LLM_PROVIDER', ['anthropic', 'fake'], env.ANTHROPIC_API_KEY ? 'anthropic' : 'fake'),
+      provider: choice(env, 'LLM_PROVIDER', ['anthropic', 'extractive'], env.ANTHROPIC_API_KEY ? 'anthropic' : 'extractive'),
       apiKey: env.ANTHROPIC_API_KEY ?? '',
       model: (env.LLM_MODEL ?? '').trim() || 'claude-opus-5-5',
       effort: choice(env, 'LLM_EFFORT', EFFORTS, 'low'),
@@ -106,7 +111,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       followUp: choice(env, 'LLM_FOLLOWUP', ['on', 'off'], 'on') === 'on',
     },
     embedding: {
-      provider: choice(env, 'EMBEDDING_PROVIDER', ['voyage', 'fake'], env.VOYAGE_API_KEY ? 'voyage' : 'fake'),
+      provider: embeddingProvider,
       apiKey: env.VOYAGE_API_KEY ?? '',
       model: (env.EMBEDDING_MODEL ?? '').trim() || 'voyage-4',
       dim: wholeNumber(env, 'EMBEDDING_DIM', 1024),
