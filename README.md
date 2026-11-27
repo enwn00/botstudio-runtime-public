@@ -104,6 +104,8 @@ docker compose exec -e EVAL_EMBEDDER=none runtime npm run eval:retrieval   # 임
 docker compose exec runtime npm run eval:answer -- --yes # 답 평가(진짜 모델을 질문 수만큼 부른다 — 돈이 든다)
 ```
 
+`npm test` 에는 키 없는 모드의 **품질 회귀 테스트**(`test/keyless-quality.test.ts`)가 들어 있습니다. 평가 세트(기본 45개)에서 맞는 근거로 답한 비율이 68% 아래로 떨어지거나, 틀린 답이 2개를 넘거나, 답하지 말아야 할 질문에 답하면 실패합니다 — 검색 · 근거 규칙을 고치다 품질을 떨어뜨리면 CI 가 잡습니다.
+
 실제 키(`ANTHROPIC_API_KEY` · `VOYAGE_API_KEY`)를 넣어 바깥 서비스를 부르는 일(평가 포함)은 **보류(사용자 지시로 비공개 유지)** 입니다. 고객의 말과 문서 조각이 바깥으로 나가기 때문입니다 — 지금은 키 없는 모드로만 확인합니다.
 
 MySQL 저장소 테스트는 같은 DB 안의 **`test_` 로 시작하는 테이블**(`test_bot_releases` · `test_sessions` · `test_knowledge_vectors` · `test_daily_usage` · `test_schema_migrations`)을 쓰고, 끝나면 그 테이블을 비웁니다. 실제 대화가 든 `bot_releases` · `sessions` 는 건드리지 않습니다. (DB 계정이 `botstudio_runtime` 에만 권한이 있어 시험용 DB 를 따로 만들지 않았습니다.)
