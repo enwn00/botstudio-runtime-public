@@ -8,6 +8,7 @@ import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
 import type { Session } from './engine/engine.ts';
+import { openapi } from './openapi.ts';
 import { PreviewSessions, type PreviewOptions } from './preview.ts';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
 import { snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
@@ -321,6 +322,9 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
         }
       });
     }
+
+    // 이 API 의 계약 문서 — 응답 모양을 이 문서의 스키마로 검사하는 테스트가 있어 코드와 따로 놀지 않는다(openapi.ts)
+    v1.get('/openapi.json', async () => openapi);
 
     // 대화할 수 있는 봇 — 지금 릴리스에 흐름이 하나라도 있는 봇
     v1.get('/bots', async () => (await store.currentReleases())
