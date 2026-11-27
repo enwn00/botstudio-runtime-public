@@ -214,3 +214,74 @@ export function classifyTexts(bot: Bot, texts: string[], knowledge: Knowledge): 
     }
   })), knowledge);
 }
+
+/* ── 대화 기록 — 관리자 화면이 지난 대화를 볼 때 쓴다 ── */
+
+/**
+ * 대화 하나가 어떻게 끝났는지.
+ * waiting 은 입력 폼 · 목록 · 보기에서 고객의 답을 기다리는 채로 멈춘 것(중간에 떠났을 수 있다),
+ * done 은 시나리오를 끝까지 마친 것, handoff 는 상담사 연결로 끝난 것,
+ * doc 은 문서로 답한 것, answered 는 간편 답변, missed 는 못 알아들었다고 한 것, limited 는 비용 상한 안내로 끝난 것이다.
+ */
+export type SessionOutcome = 'waiting' | 'done' | 'handoff' | 'doc' | 'answered' | 'missed' | 'limited';
+
+export interface SessionSummary {
+  id: string;
+  release: number;
+  /** ISO 시각. 저장소가 시각을 주지 않으면 빈 값 */
+  startedAt: string;
+  updatedAt: string;
+  channel: string;
+  /** 고객이 입력한 횟수(말 · 보기 · 폼 · 목록) */
+  turns: number;
+  /** 고객이 처음 한 말(60자까지) */
+  firstText: string;
+  /** 지나간 흐름의 이름(차례대로, 이어서 같은 것은 한 번만) */
+  path: string[];
+  outcome: SessionOutcome;
+}
+
+const iso = (ms?: number) => (ms ? new Date(ms).toISOString() : '');
+
+/** 실행 기록에서 지나간 흐름을 뽑는다 — 「시작」 · 「흐름」은 `「이름」`, 「이동」은 `「앞」 → 「뒤」`, 「모듈」은 `「이름」 부름 …` 꼴이다(engine.ts 가 남긴다) */
+function pathOf(s: Session): string[] {
+  const path: string[] = [];
+  const push = (name?: string) => { if (name && path.at(-1) !== name) path.push(name); };
+  for (const t of s.trace) {
+    if (t.kind === '시작' || t.kind === '흐름') push(/^「(.+)」/.exec(t.text)?.[1]);
+    else if (t.kind === '이동') push(/→ 「(.+)」$/.exec(t.text)?.[1]);
+    else if (t.kind === '모듈' && t.text.includes('부름')) push(/^「(.+?)」/.exec(t.text)?.[1]);
+    else if (t.kind === '문서' && t.text !== '근거 없음') push('문서로 답함');
+  }
+  return path.slice(0, 12);
+}
+
+function outcomeOf(s: Session): SessionOutcome {
+  if (s.wait) return 'waiting';
+  if (s.ended && s.endedIn === '상담사') return 'handoff';
+  if (s.ended && s.endedIn && s.endedIn !== '폴백') return 'done';
+  const last = [...s.msgs].reverse().find((m) => m.who === 'bot');
+  if (last?.srcs?.length || last?.src) return 'doc';
+  if (last?.via?.includes('언어 모델 상한')) return 'limited';
+  if (last?.via?.startsWith('간편 답변')) return 'answered';
+  // 예전에 시작한 대화에는 endedIn 이 없다 — 끝났으면 시나리오를 마친 것으로 본다(폴백이 끝난 경우는 위에서 갈렸다)
+  if (s.ended && !s.endedIn && pathOf(s).some((name) => name !== '문서로 답함')) return 'done';
+  return 'missed';
+}
+
+/** 대화 목록에 보일 한 줄 */
+export function summarize(record: { id: string; release: number; state: Session; createdAt?: number; updatedAt?: number }): SessionSummary {
+  const s = record.state;
+  const mine = s.msgs.filter((m) => m.who === 'me');
+  return {
+    id: record.id,
+    release: record.release,
+    startedAt: iso(record.createdAt),
+    updatedAt: iso(record.updatedAt),
+    channel: String(s.vars.sys_channel ?? ''),
+    turns: mine.length,
+    firstText: String(mine[0]?.text ?? '').slice(0, 60),
+    path: pathOf(s),
+    outcome: outcomeOf(s),
+  };
+}

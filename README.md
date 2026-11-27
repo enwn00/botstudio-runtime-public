@@ -16,7 +16,7 @@
 | GET | `/v1/bots` | 대화할 수 있는 봇(지금 릴리스에 흐름이 있는 봇) |
 | GET | `/v1/bots/{botId}` | 채팅창을 그리는 데 필요한 것만: 이름, 릴리스, 스킨, 인트로 |
 | POST | `/v1/bots/{botId}/sessions` | 대화 시작. `sessionId` 와 지금까지의 메시지, 기다리는 것 |
-| POST | `/v1/sessions/{sessionId}/input` | 고객의 입력 한 번. 지금까지의 메시지 전체, 기다리는 것, 끝났는지 |
+| POST | `/v1/sessions/{sessionId}/input` | 고객의 입력 한 번. 지금까지의 메시지 전체, 기다리는 것, 진행 중인 흐름이 없는지(`ended`), 시나리오를 끝까지 마쳤는지(`closed` — 문서 답처럼 한 번 답하고 만 것은 아니다) |
 | GET | `/health` | 상태. `knowledge` 에 임베딩 · 답 방식(바깥 모델인지 키 없는 모드인지), 근거 기준, 오늘의 사용량 · 상한(`usage`) |
 
 입력(`type`): `text`(`text`) · `choice`(`label`) · `form`(`values`) · `form_exit` · `send_code`(`field`, `phone`) · `check_code`(`field`, `code`) · `pick`(`index`)
@@ -41,6 +41,8 @@
 | POST | `/internal/preview/sessions` · `/internal/preview/sessions/{id}/input` | 미리보기 대화(관리자 테스트 탭) — 초안 스냅샷과 시험 상황으로 같은 엔진을 돌리고, 실행 기록 · 변수 · 지금 노드를 함께 돌려준다. DB 에 남기지 않는다 |
 | POST | `/internal/preview/classify` | 문장 여러 개를 어디로 보낼지(의도 테스트 · 평가 세트 · 빠른 메뉴 확인). 언어 모델은 부르지 않는다 |
 | POST | `/internal/preview/knowledge` | 검색 시험(지식 화면) — 찾은 조각마다 뜻 · 낱말 · 섞은 점수와 만든 답 |
+| GET | `/internal/bots/{botId}/sessions?limit=30` | 대화 기록 목록 — 고객이 한 번이라도 입력한 대화를 최근에 바뀐 순으로(100개까지). 처음 한 말 · 지나간 흐름 · 결과(`waiting` · `done` · `handoff` · `doc` · `answered` · `missed` · `limited`) |
+| GET | `/internal/sessions/{sessionId}` | 대화 하나 — 요약, 메시지(어디서 나온 답인지 `via` 포함), 실행 기록. 변수는 내보내지 않는다 |
 
 릴리스를 받을 때 처음 보는 지식 조각을 임베딩해 둡니다. 임베딩을 못 하면 `503` 과 이유로 거절합니다 — 설계 서비스가 그 이유를 관리자 화면에 보여 주고 다시 보냅니다.
 

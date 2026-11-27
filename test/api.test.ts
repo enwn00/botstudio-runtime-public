@@ -1,7 +1,7 @@
 // HTTP 계약 테스트 — 내부 API(스냅샷 받기)와 대화 API 의 상태 코드 · 문장 · 릴리스 규칙.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fixture, SECRET, serve, talk } from './helpers.ts';
+import { fixture, passMemberForm, SECRET, serve, talk } from './helpers.ts';
 
 const NEW_PRICE = '요금표가 바뀌었어요. 새 요금은 홈페이지에서 확인해 주세요.';
 const withPrice = (release: number, answer: string) => {
@@ -155,6 +155,59 @@ test('릴리스 정리를 끄면(기본) 받은 릴리스를 모두 둔다', asy
   for (const release of [2, 3, 4, 5, 6, 7]) await put(withPrice(release, `요금 ${release}`));
 
   assert.notEqual(await store.release('b1', 1), null);
+});
+
+test('대화 기록: 고객이 말한 대화만 최근 순으로 주고, 지나간 길과 결과를 요약한다', async () => {
+  const { app } = await serve();
+  const internal = { 'x-internal-secret': SECRET };
+  await talk(app); // 채팅창만 열고 아무 말도 하지 않은 대화
+  const price = await talk(app);
+  await price.say('요금이 얼마예요');
+  const missed = await talk(app);
+  await missed.say('오늘 점심 뭐 먹지?');
+  const doc = await talk(app);
+  await doc.say('취소 수수료 있어요?');
+  const stopped = await talk(app);
+  await stopped.say('예약 변경할게요'); // 회원 확인 폼에서 멈춤
+  const finished = await talk(app);
+  await finished.say('판교점 대회의실 예약할래요');
+  await passMemberForm(finished);
+
+  const list = await app.inject({ method: 'GET', url: '/internal/bots/b1/sessions?limit=10', headers: internal });
+
+  assert.equal(list.statusCode, 200);
+  const sessions = list.json().sessions as { id: string; turns: number; firstText: string; path: string[]; outcome: string; channel: string; startedAt: string }[];
+  const of = (id: string) => sessions.find((s) => s.id === id)!;
+  assert.equal(sessions.length, 5, '아무 말도 하지 않은 대화는 빠진다');
+  assert.ok(sessions.findIndex((s) => s.id === finished.id) < sessions.findIndex((s) => s.id === price.id), '최근에 바뀐 것이 앞에 온다');
+  assert.deepEqual({ outcome: of(price.id).outcome, firstText: of(price.id).firstText, turns: of(price.id).turns, channel: of(price.id).channel }, { outcome: 'answered', firstText: '요금이 얼마예요', turns: 1, channel: '웹 채팅' });
+  assert.equal(of(missed.id).outcome, 'missed');
+  assert.deepEqual({ outcome: of(doc.id).outcome, path: of(doc.id).path }, { outcome: 'doc', path: ['문서로 답함'] });
+  assert.deepEqual({ outcome: of(stopped.id).outcome, path: of(stopped.id).path }, { outcome: 'waiting', path: ['예약 변경'] });
+  assert.deepEqual({ outcome: of(finished.id).outcome, path: of(finished.id).path }, { outcome: 'done', path: ['회의실 예약', '본인 확인'] });
+  assert.match(of(price.id).startedAt, /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test('대화 기록: 대화 하나의 메시지와 실행 기록을 주되, 변수와 가리지 않은 번호는 주지 않는다', async () => {
+  const { app } = await serve();
+  const internal = { 'x-internal-secret': SECRET };
+  const t = await talk(app);
+  await t.say('판교점 대회의실 예약할래요');
+  await passMemberForm(t);
+
+  const detail = await app.inject({ method: 'GET', url: `/internal/sessions/${t.id}`, headers: internal });
+  const missing = await app.inject({ method: 'GET', url: '/internal/sessions/' + '0'.repeat(32), headers: internal });
+  const unauthorized = await app.inject({ method: 'GET', url: `/internal/sessions/${t.id}` });
+
+  assert.equal(detail.statusCode, 200);
+  const body = detail.json();
+  assert.deepEqual(Object.keys(body).sort(), ['botId', 'messages', 'summary', 'trace']);
+  assert.equal(body.summary.outcome, 'done');
+  assert.ok(body.messages.some((m: { type: string; text?: string }) => m.type === 'user' && m.text === '판교점 대회의실 예약할래요'));
+  assert.ok(body.trace.some((line: { kind: string }) => line.kind === '모듈'));
+  assert.doesNotMatch(detail.body, /01012345678/, '휴대폰 번호 원문은 없다');
+  assert.equal(missing.statusCode, 404);
+  assert.equal(unauthorized.statusCode, 401, '내부 비밀 없이는 볼 수 없다');
 });
 
 test('없는 대화에 입력을 보내면 404 로 답한다', async () => {
