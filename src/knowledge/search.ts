@@ -4,7 +4,7 @@
 import type { KnowledgeChunk, SnapshotKnowledge } from '../snapshot.ts';
 import { Bm25 } from './bm25.ts';
 import { cosine } from './embedder.ts';
-import { contentWords, wordIn } from './text.ts';
+import { contentWords, terms, wordIn } from './text.ts';
 
 export interface Hit {
   chunk: KnowledgeChunk;
@@ -76,6 +76,25 @@ export class KnowledgeIndex {
       .map((r) => ({ chunk: r.chunk, title: this.titles.get(r.chunk.doc) ?? r.chunk.doc, cosine: r.cosine, bm25: r.bm25, rrf: rrf.get(r.i)!, ...lexical[r.i] }))
       .sort((a, b) => b.rrf - a.rrf)
       .slice(0, limit);
+  }
+
+  /**
+   * 질문이 문서 제목만 가리키면(「환불 규정 알려줘」) 그 문서와 소제목들을 돌려준다 — 조각 하나로는 답할 수 없는 넓은 질문이다.
+   * 질문의 내용 낱말이 모두 한 문서의 제목에 있어야 한다. 맞는 문서가 없거나 둘 이상이면 null.
+   */
+  outline(query: string, sources: string[] | null = null): { doc: string; title: string; sections: string[] } | null {
+    const words = contentWords(query);
+    if (!words.length) return null;
+    const matched = this.knowledge.docs.filter((d) => {
+      if (sources?.length && !sources.includes(d.id)) return false;
+      const inTitle = new Set(terms(d.title));
+      return words.every((word) => wordIn(word, (term) => inTitle.has(term)));
+    });
+    if (matched.length !== 1) return null;
+    const [{ id, title }] = matched;
+    const prefix = `${title} › `;
+    const sections = [...new Set(this.knowledge.chunks.filter((c) => c.doc === id && c.heading.startsWith(prefix)).map((c) => c.heading.slice(prefix.length)))];
+    return sections.length ? { doc: id, title, sections } : null;
   }
 
   /**

@@ -212,6 +212,17 @@ export class KnowledgeService {
       ? `${h.chunk.heading}(뜻 ${h.cosine.toFixed(2)} · 낱말 ${h.bm25.toFixed(1)})`
       : `${h.chunk.heading}(낱말 겹침 ${percent(h.coverage)} · 낱말 ${h.bm25.toFixed(1)})`)).join(', '));
 
+    // 문서 제목만 가리키는 넓은 질문(「환불 규정 알려줘」) — 조각 하나를 옮겨서는 답이 되지 않는다.
+    // 언어 모델이 없으면 그 문서에 어떤 내용이 있는지(소제목)를 안내한다. 모델이 있으면 찾은 조각들로 모델이 답한다
+    if (!this.answerer.verifies) {
+      const outline = index.outline(masked, sources);
+      if (outline) {
+        notes.push(`문서 제목만 가리키는 질문 — 「${outline.title}」의 소제목 ${outline.sections.length}개를 안내함`);
+        const answer = `「${outline.title}」에는 이런 내용이 있어요: ${outline.sections.join(' · ')}.\n이 가운데 궁금한 것을 물어봐 주세요.`;
+        return { reply: { answer, label: outline.title, source: outline.title, sources: [outline.title], score: 1 }, notes };
+      }
+    }
+
     // 근거가 약하면 모델을 부르지 않는다. 벡터가 있으면 유사도로, 없으면 질문의 내용 낱말이 조각에 있는지로 본다
     let best: number;
     if (queryVector) {

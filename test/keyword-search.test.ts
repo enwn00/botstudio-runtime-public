@@ -86,6 +86,20 @@ test('키 없는 모드: 문서 밖 질문 · 지시 주입에는 답하지 않�
   assert.match(injected.notes.at(-1)!, /근거가 약함 — 질문의 낱말이 조각에 충분히 없음\(겹침 \d+% < 기준 30%\)/);
 });
 
+test('키 없는 모드: 문서 제목만 가리키는 넓은 질문에는 그 문서의 소제목을 안내한다', async () => {
+  const k = keyless().knowledgeFor(snapshot);
+
+  const { reply, notes } = await k.find('환불 규정 알려줘');
+
+  assert.ok(reply);
+  assert.equal(reply.source, '환불 규정');
+  assert.match(reply.answer, /^「환불 규정」에는 이런 내용이 있어요: 제1조 적용 범위 · 제2조 예약 변경 · 취소 수수료 · /);
+  assert.match(notes.at(-1)!, /문서 제목만 가리키는 질문/);
+  assert.equal((await k.find('요금표 보여 주세요')).reply?.source, '요금표');
+  assert.equal((await k.find('환불 규정에서 취소 수수료 알려줘')).reply?.source, '환불 규정 › 제2조 예약 변경 · 취소 수수료', '제목 밖의 낱말이 있으면 조각으로 답한다');
+  assert.equal((await k.find('알려줘')).reply, null, '내용 낱말이 없으면 안내하지 않는다');
+});
+
 test('키 없는 모드: 릴리스를 받을 때 임베딩을 하지 않고, 임베딩 상한도 쓰지 않는다', async () => {
   const store = new MemoryStore();
   const budget = new UsageBudget(store, { llmDaily: 10, llmPerSession: 10, embeddingDaily: 10, timeZone: 'Asia/Seoul' });
