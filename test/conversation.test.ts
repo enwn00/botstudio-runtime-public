@@ -2,6 +2,7 @@
 // 엔진을 고치거나 다른 곳으로 옮겼을 때 고객이 보는 말이 달라지지 않았는지 여기서 잡는다.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mockReservations } from '../src/engine/catalog.ts';
 import { fixture, passMemberForm, serve, talk } from './helpers.ts';
 
 test('인트로를 쓰는 봇은 빈 대화로 시작한다', async () => {
@@ -319,4 +320,28 @@ test('시나리오를 만든 사람에게 하는 안내는 고객에게 내보�
   const raw = t.raw();
 
   for (const hidden of ['대화 끝', '넘긴 값', '"via"', '"trace"', '"nodes"', 'member_no']) assert.equal(raw.includes(hidden), false, `응답에 「${hidden}」이 있으면 안 된다`);
+});
+
+test('예약 조회 흉내 값의 날짜는 조회하는 날에서 사흘 · 열흘 뒤이고, 요일이 날짜와 맞는다', () => {
+  // 2026-11-27 은 금요일이다(한국 시간 낮 12시)
+  const [first, second] = mockReservations(new Date('2026-11-27T03:00:00Z'));
+
+  assert.equal(first.when, '11/30(월) 14:00~16:00');
+  assert.equal(second.when, '12/7(월) 10:00~11:00');
+  // 한국 시간으로는 이미 다음 날인 때(UTC 16시 = 한국 01시)
+  assert.equal(mockReservations(new Date('2026-11-27T16:00:00Z'))[0].when, '12/1(화) 14:00~16:00');
+});
+
+test('예약 변경에서 고르는 예약 목록은 지난 날짜가 아니다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('예약 바꾸고 싶어요');
+
+  const listed = await passMemberForm(t);
+
+  const list = listed.messages.at(-1)!;
+  assert.equal(list.type, 'list');
+  const today = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric' }).format(new Date()).replace('. ', '/').replace('.', '');
+  assert.ok(list.type === 'list' && list.items.every((item) => !item.when.startsWith(`${today}(`)), '오늘보다 뒤의 날짜여야 한다');
+  assert.ok(list.type === 'list' && list.items.length === 2);
 });
