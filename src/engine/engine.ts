@@ -43,6 +43,8 @@ export interface Session {
   ended: boolean;
   version: 'draft' | 'live';
   toolResults: Record<string, string>;
+  /** 이 대화에서 언어 모델을 부른 횟수 — 대화당 비용 상한(knowledge/budget.ts)에 쓴다. 예전에 시작한 대화에는 없다 */
+  usage?: { llm: number };
 }
 
 export function newSession(id: Session['id'], version: Session['version'], toolResults: Record<string, string>): Session {
@@ -173,8 +175,9 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
     case 'doc': {
       // 기준(minScore)을 비워 두면 봇의 기본 기준을 쓴다. 예전 그래프의 threshold 는 낱말 흉내 검색의 고정 점수 기준이라 쓰지 않는다
       const minScore = typeof c.minScore === 'number' && c.minScore > 0 ? c.minScore : undefined;
-      const { reply: d, notes } = await curKnowledge().find(String(s.vars.sys_doc_query || s.vars.sys_utterance || ''), { minScore, sources: c.sources });
+      const { reply: d, notes, limited } = await curKnowledge().find(String(s.vars.sys_doc_query || s.vars.sys_utterance || ''), { minScore, sources: c.sources });
       notes.forEach((note) => tr(s, '검색', note));
+      if (limited) say(s, 'bot', LIMIT_NOTICE[limited], { via: `${via} · 언어 모델 상한` });
       if (d) { s.vars.rag_answer = d.answer; say(s, 'bot', d.answer, { src: `${d.source} · 유사도 ${d.score}`, srcs: d.sources, via }); tr(s, '문서', `${d.label} (${d.score})`); return { port: '답함' }; }
       tr(s, '문서', '근거 없음'); return { port: '근거 없음' };
     }
@@ -272,6 +275,15 @@ async function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: st
   say(s, 'bot', '다시 한번 말씀해 주세요.');
 }
 
+/**
+ * 언어 모델 비용 상한에 닿았을 때 고객에게 하는 말. 시나리오 · 간편 답변 · 상담사 연결은 그대로 쓸 수 있다고 알린다.
+ * (상한은 실행 서비스의 knowledge/budget.ts — 하루 총 · 대화당)
+ */
+export const LIMIT_NOTICE: Record<'daily' | 'session', string> = {
+  daily: '지금은 이용이 많아 문서를 찾아 답하는 기능을 잠시 쉬고 있어요. 예약 변경 같은 메뉴는 그대로 쓸 수 있고, 「상담사」라고 하시면 연결해 드려요.',
+  session: '이 대화에서 문서를 찾아 답할 수 있는 횟수를 다 썼어요. [처음으로]를 눌러 새로 시작하시거나 「상담사」라고 해 주세요.',
+};
+
 /** 앞 말에 기대는 말 — 「그럼」 「그건」 「거기」로 시작하거나 「…은요?」 「…는요?」로 끝난다 */
 const LEANS_ON_BEFORE = /^(그럼|그러면|그건|그거|그때|거기|그곳|그 |이건|저건|또|그리고)|[은는]요[?？]?$/;
 
@@ -327,10 +339,10 @@ export async function userText(s: Session, raw: string) {
   if (c.kind === 'intent') {
     const noWay = !c.flow && !c.it.answer;
     if (noWay || (c.band === 'ask' && midScenario)) {
-      const { reply: d, notes } = await curKnowledge().find(docQuery);
+      const { reply: d, notes, limited } = await curKnowledge().find(docQuery);
       notes.forEach((note) => tr(s, '검색', note));
       c = d ? { kind: 'doc', doc: d, conf: c.conf, ents: c.ents, label: '문서 · ' + d.label }
-        : { kind: 'none', conf: c.conf, near: c.intent, ents: c.ents, label: noWay ? `근거 없음 · #${c.intent} 에 연결된 시나리오 · 간편 답변이 없음` : '근거 없음' };
+        : { kind: 'none', conf: c.conf, near: c.intent, ents: c.ents, limited, label: limited ? '근거 있음 · 언어 모델 상한' : noWay ? `근거 없음 · #${c.intent} 에 연결된 시나리오 · 간편 답변이 없음` : '근거 없음' };
     }
   }
   (c.notes || []).forEach((note) => tr(s, '검색', note));
@@ -363,9 +375,12 @@ export async function userText(s: Session, raw: string) {
     else if (w.type === 'choice') {
       if (edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그 외')) { s.wait = null; await follow(s, w.flow, w.node, '그 외'); return; }
       say(s, 'bot', '보기에서 골라 주세요.', { via: '나누기' });
-    } else say(s, 'bot', '문서에서 근거를 찾지 못해서 답하지 않을게요. 하던 단계를 이어 가시거나 「상담사」라고 입력해 주세요.', { via: '근거 없음 · 답하지 않음' });
+    } else if (c.limited) say(s, 'bot', LIMIT_NOTICE[c.limited], { via: '언어 모델 상한 · 하던 단계는 그대로' });
+    else say(s, 'bot', '문서에서 근거를 찾지 못해서 답하지 않을게요. 하던 단계를 이어 가시거나 「상담사」라고 입력해 주세요.', { via: '근거 없음 · 답하지 않음' });
     resumePending(s); return;
   }
+  // 문서로 답할 수 있었는데 비용 상한에 닿았다 — 「못 알아들었어요」 대신 그 사정을 알린다
+  if (c.kind === 'none' && c.limited) { say(s, 'bot', LIMIT_NOTICE[c.limited], { via: '언어 모델 상한' }); return; }
   const fb = flowOfKind(bot, '폴백');
   if (fb) { s.stack = []; await run(s, fb.id, startOfFlow(s, fb)); return; }
   say(s, 'bot', '잘 이해하지 못했어요.');

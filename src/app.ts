@@ -7,6 +7,7 @@ import { setHashKey } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
+import type { Session } from './engine/engine.ts';
 import { PreviewSessions, type PreviewOptions } from './preview.ts';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
 import { snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
@@ -96,8 +97,11 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
 }
 
 export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge }: AppOptions): FastifyInstance {
-  /** 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다) */
-  const knowledgeOf = (snapshot: Snapshot) => knowledge.knowledgeFor(snapshot);
+  /**
+   * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
+   * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
+   */
+  const knowledgeOf = (snapshot: Snapshot, state?: Session) => knowledge.knowledgeFor(snapshot, state ? { session: (state.usage ??= { llm: 0 }) } : {});
   // 프록시를 몇 단계 믿을지: 가까운 쪽부터 trustProxyHops 개의 주소는 프록시로 보고, 그 바로 앞 주소를 고객 주소로 쓴다
   const trustProxy = (_address: string, hop: number) => hop < trustProxyHops;
   const app = Fastify({ logger, bodyLimit: 2 * 1024 * 1024, trustProxy });
@@ -134,8 +138,8 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
   });
   app.setNotFoundHandler((_request, reply) => fail(reply, 404, '없는 주소입니다.'));
 
-  // 지식 검색이 진짜 모델을 쓰는지(키는 보여 주지 않는다)
-  app.get('/health', async () => ({ ok: true, service: 'botstudio-runtime', node: process.version, knowledge: knowledge.describe() }));
+  // 지식 검색이 진짜 모델을 쓰는지(키는 보여 주지 않는다)와 오늘의 언어 모델 · 임베딩 사용량 · 상한
+  app.get('/health', async () => ({ ok: true, service: 'botstudio-runtime', node: process.version, knowledge: { ...knowledge.describe(), usage: await knowledge.usage() } }));
 
   /* ── 내부 API: 설계 서비스가 공개 스냅샷을 넘긴다 ── */
   app.register(async (internal) => {
@@ -195,7 +199,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const from = typeof body.from === 'string' && body.from ? body.from : null;
       if (from && !bot.flows.some((f) => f.id === from)) return fail(reply, 422, `시작할 흐름 「${from}」이 스냅샷에 없습니다.`);
       const snapshot = body.snapshot as Snapshot;
-      const record = previews.create(bot, await startPreview(bot, from, toolResults, knowledgeOf(snapshot)), knowledgeOf(snapshot));
+      const record = previews.create(bot, await startPreview(bot, from, toolResults, knowledgeOf(snapshot)), snapshot);
       return reply.code(201).send({ sessionId: record.id, ...view(bot, record.state, { debug: true }) });
     });
 
@@ -212,7 +216,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       try {
         // 시험 상황은 테스트 중에도 바꿀 수 있다 — 보낸 것이 있으면 이번 입력부터 쓴다
         if (body.toolResults !== undefined) record.state.toolResults = toolResults;
-        await apply(record.bot, record.state, input, record.knowledge);
+        await apply(record.bot, record.state, input, knowledgeOf(record.snapshot, record.state));
       } catch (error) {
         if (error instanceof NotApplicable) return fail(reply, 409, error.message);
         throw error;
@@ -289,7 +293,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       if (!snapshot) return fail(reply, 409, '이 대화가 쓰던 버전을 더 이상 찾을 수 없어요. 새로 시작해 주세요.');
       const bot = botOf(snapshot);
       try {
-        await apply(bot, record.state, input, knowledgeOf(snapshot));
+        await apply(bot, record.state, input, knowledgeOf(snapshot, record.state));
         await store.saveSession(record);
       } catch (error) {
         if (error instanceof NotApplicable || error instanceof Conflict) return fail(reply, 409, error.message);

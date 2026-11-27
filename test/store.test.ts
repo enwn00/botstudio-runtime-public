@@ -51,6 +51,7 @@ if (process.env.RUNTIME_DB_HOST) {
     await pool.query(`DELETE FROM ${TEST_PREFIX}sessions`);
     await pool.query(`DELETE FROM ${TEST_PREFIX}bot_releases`);
     await pool.query(`DELETE FROM ${TEST_PREFIX}knowledge_vectors`);
+    await pool.query(`DELETE FROM ${TEST_PREFIX}daily_usage`);
     await pool.end();
   });
 
@@ -162,6 +163,22 @@ for (const subject of subjects) {
     assert.deepEqual([...found.keys()], [hash]);
     assert.deepEqual([...found.get(hash)!], [0.6000000238418579, -0.800000011920929, 0.125], '처음 넣은 것이 남는다');
     assert.equal(otherModel.size, 0);
+    await store.close();
+  });
+}
+
+for (const subject of subjects) {
+  test(`${subject.name} 저장소: 하루 사용량은 상한까지만 늘고, 날짜 · 종류마다 따로 센다`, async () => {
+    const store = await subject.open();
+    const day = `2026-01-${String(10 + Math.floor(Math.random() * 18)).padStart(2, '0')}`;
+    const kind = 'llm' + randomUUID().slice(0, 4);
+
+    const takes = await Promise.all([1, 2, 3].map(() => store.takeDaily(day, kind, 2)));
+    const unlimited = await store.takeDaily(day, kind + 'x', 0);
+
+    assert.deepEqual(takes.map((t) => t.ok).sort(), [false, true, true], '동시에 와도 상한(2)을 넘지 않는다');
+    assert.equal((await store.daily(day))[kind], 2);
+    assert.deepEqual(unlimited, { ok: true, used: 1 }, '상한 0 은 제한 없이 센다');
     await store.close();
   });
 }

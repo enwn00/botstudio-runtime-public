@@ -15,6 +15,7 @@ import type { IntentPicker } from '../llm/intent.ts';
 import type { QueryRewriter } from '../llm/rewrite.ts';
 import { knowledgeOf, type Snapshot, type SnapshotKnowledge } from '../snapshot.ts';
 import type { Store } from '../store/store.ts';
+import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
 import { KnowledgeIndex, type Hit } from './search.ts';
 import { maskForModel } from './text.ts';
@@ -31,6 +32,8 @@ export interface KnowledgeServiceOptions {
   intentPicker?: IntentPicker;
   /** 이어지는 질문의 검색어 다시 쓰기(없으면 쓰지 않는다) */
   rewriter?: QueryRewriter;
+  /** 비용 상한(없으면 제한하지 않는다) */
+  budget?: UsageBudget;
 }
 
 /** 조각을 임베딩할 때 넣는 글 — 제목 경로를 함께 넣어 「제2조」 같은 짧은 조각도 문맥을 갖게 한다 */
@@ -45,12 +48,14 @@ export class KnowledgeService {
   private readonly cacheSize: number;
   private readonly intentPicker?: IntentPicker;
   private readonly rewriter?: QueryRewriter;
+  private readonly budget?: UsageBudget;
   /** 조각 hash 묶음 → 색인(만드는 중이면 Promise) */
   private readonly indexes = new Map<string, Promise<KnowledgeIndex>>();
 
-  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter }: KnowledgeServiceOptions) {
+  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, budget }: KnowledgeServiceOptions) {
     this.intentPicker = intentPicker;
     this.rewriter = rewriter;
+    this.budget = budget;
     this.store = store;
     this.embedder = embedder;
     this.answerer = answerer;
@@ -61,6 +66,16 @@ export class KnowledgeService {
   /** /health 와 관리자 화면에 보여 줄 것 — 키는 넣지 않는다 */
   describe() {
     return { embedding: this.embedder.key, answer: this.answerer.name, fake: this.embedder.fake || this.answerer.fake, minScore: this.minScore, intentAssist: this.intentPicker?.name ?? null, followUp: this.rewriter?.name ?? null };
+  }
+
+  /** 오늘의 사용량과 상한(상한을 두지 않았으면 null) */
+  usage() {
+    return this.budget ? this.budget.report() : Promise.resolve(null);
+  }
+
+  /** 언어 모델 한 번 — 상한 안이면 null, 넘었으면 어느 상한인지 */
+  private takeLlm(session?: SessionUsage) {
+    return this.budget ? this.budget.takeLlm(session) : Promise.resolve(null);
   }
 
   /**
@@ -78,7 +93,7 @@ export class KnowledgeService {
    * 말을 나눌 때(classify)와 「못 알아들었을 때」 흐름의 문서 검색 노드가 같은 말을 다시 찾기 때문이다.
    * generate 가 false 면 모델을 부르지 않고 가장 가까운 조각을 그대로 돌려준다(관리자 화면의 나누기 확인용).
    */
-  knowledgeFor(snapshot: Snapshot, { generate = true }: { generate?: boolean } = {}): Knowledge {
+  knowledgeFor(snapshot: Snapshot, { generate = true, session }: { generate?: boolean; session?: SessionUsage } = {}): Knowledge {
     const k = knowledgeOf(snapshot);
     const allDocs = k.docs.map((d) => d.id);
     const memo = new Map<string, Promise<DocLookup>>();
@@ -87,6 +102,8 @@ export class KnowledgeService {
     return {
       ...(rewriter ? {
         rewrite: async (utterance: string, history: { who: 'me' | 'bot'; text: string }[]) => {
+          const refused = await this.takeLlm(session);
+          if (refused) return { query: utterance, notes: [`이어지는 질문: 언어 모델 ${refused === 'daily' ? '하루' : '대화당'} 상한에 닿아 다시 쓰지 않음`] };
           const r = await rewriter.rewrite({ utterance: maskForModel(utterance), history: history.map((t) => ({ who: t.who, text: maskForModel(t.text) })) });
           return { query: r.query, notes: [`이어지는 질문: ${r.reason} (${r.model} · ${r.ms}ms)`] };
         },
@@ -94,6 +111,8 @@ export class KnowledgeService {
       ...(picker ? {
         pickIntent: async (utterance: string, intents: { name: string; desc: string; examples: string[] }[]) => {
           if (!intents.length) return { intent: null, notes: [] };
+          const refused = await this.takeLlm(session);
+          if (refused) return { intent: null, notes: [`인텐트 보조: 언어 모델 ${refused === 'daily' ? '하루' : '대화당'} 상한에 닿아 건너뜀`] };
           const masked = maskForModel(utterance);
           const r = await picker.pick({ utterance: masked, intents });
           return { intent: r.intent, notes: [`인텐트 보조: ${r.reason} (${r.model} · ${r.ms}ms)`] };
@@ -108,7 +127,7 @@ export class KnowledgeService {
         const key = JSON.stringify([query, minScore ?? null, scope]);
         let found = memo.get(key);
         if (!found) {
-          found = this.find(k, query, { minScore: minScore ?? this.minScore, sources: scope, generate });
+          found = this.find(k, query, { minScore: minScore ?? this.minScore, sources: scope, generate, session });
           memo.set(key, found);
         }
         const result = await found;
@@ -140,7 +159,7 @@ export class KnowledgeService {
     };
   }
 
-  private async find(k: SnapshotKnowledge, query: string, { minScore, sources, generate }: { minScore: number; sources: string[] | null; generate: boolean }): Promise<DocLookup> {
+  private async find(k: SnapshotKnowledge, query: string, { minScore, sources, generate, session }: { minScore: number; sources: string[] | null; generate: boolean; session?: SessionUsage }): Promise<DocLookup> {
     const notes: string[] = [];
     const none = (why: string): DocLookup => ({ reply: null, notes: [...notes, why] });
     if (!k.chunks.length) return none('지식 문서가 없음');
@@ -155,10 +174,14 @@ export class KnowledgeService {
       return none(`색인을 만들지 못함: ${error instanceof Error ? error.message : String(error)}`);
     }
     let queryVector: Float32Array | null = null;
-    try {
-      [queryVector] = await this.embedder.embed([masked], 'query');
-    } catch (error) {
-      notes.push(`질문 임베딩 실패 — 낱말로만 찾음(${error instanceof Error ? error.message : String(error)})`);
+    if (this.budget && !(await this.budget.takeEmbedding())) {
+      notes.push('질문 임베딩 하루 상한에 닿아 낱말로만 찾음');
+    } else {
+      try {
+        [queryVector] = await this.embedder.embed([masked], 'query');
+      } catch (error) {
+        notes.push(`질문 임베딩 실패 — 낱말로만 찾음(${error instanceof Error ? error.message : String(error)})`);
+      }
     }
 
     const hits = index.search(masked, queryVector, { sources, limit: 5 });
@@ -170,6 +193,9 @@ export class KnowledgeService {
 
     if (!generate) return { reply: this.replyOf(hits[0].chunk.text, [hits[0]], best), notes };
 
+    // 근거가 충분할 때만 상한을 쓴다 — 답할 근거가 없는 말에는 모델을 부르지도 세지도 않는다
+    const refused = await this.takeLlm(session);
+    if (refused) return { reply: null, notes: [...notes, `언어 모델 ${refused === 'daily' ? '하루' : '대화당'} 상한에 닿아 답을 만들지 않음`], limited: refused };
     const result = await this.answerer.answer({ question: masked, hits });
     const spent = `${result.model} · ${result.ms}ms${result.kind === 'answered' && result.usage ? ` · 토큰 ${result.usage.input}+${result.usage.output}` : ''}`;
     if (result.kind !== 'answered') return none(`답하지 않음 — ${result.reason} (${spent})`);

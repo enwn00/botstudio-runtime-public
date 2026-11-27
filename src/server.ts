@@ -2,6 +2,7 @@
 import { buildApp } from './app.ts';
 import { readConfig } from './config.ts';
 import { HashEmbedder, VoyageEmbedder } from './knowledge/embedder.ts';
+import { UsageBudget } from './knowledge/budget.ts';
 import { KnowledgeService } from './knowledge/service.ts';
 import { FakeAnswerer } from './llm/answerer.ts';
 import { ClaudeAnswerer } from './llm/claude.ts';
@@ -42,7 +43,9 @@ const intentPicker = config.llm.provider === 'anthropic' && config.llm.intentAss
 const rewriter = config.llm.provider === 'anthropic' && config.llm.followUp
   ? new ClaudeQueryRewriter({ apiKey: config.llm.apiKey, model: config.llm.model, timeoutMs: config.llm.timeoutMs })
   : undefined;
-const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: config.knowledgeMinScore, intentPicker, rewriter });
+// 비용 상한 — 하루 집계는 저장소에 남아 재시작해도 이어진다
+const budget = new UsageBudget(store, config.usage);
+const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: config.knowledgeMinScore, intentPicker, rewriter, budget });
 const app = buildApp({
   knowledge,
   store,
@@ -65,4 +68,6 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 await app.listen({ host: config.host, port: config.port });
 app.log.info(`지식 검색: 임베딩 ${embedder.key}${embedder.fake ? '(가짜 — VOYAGE_API_KEY 없음)' : ''} · 답 ${answerer.name}${answerer.fake ? '(가짜 — ANTHROPIC_API_KEY 없음)' : ''} · 기준 ${knowledge.describe().minScore} · 인텐트 보조 ${intentPicker ? intentPicker.name : '끔'} · 이어지는 질문 ${rewriter ? rewriter.name : '끔'}`);
+const limit = (n: number) => (n > 0 ? `${n}번` : '제한 없음');
+app.log.info(`비용 상한(${config.usage.timeZone} 하루): 언어 모델 하루 ${limit(config.usage.llmDaily)} · 대화당 ${limit(config.usage.llmPerSession)} · 고객 말 임베딩 하루 ${limit(config.usage.embeddingDaily)}`);
 app.log.info(`호출 제한: ${config.rateLimitPerMinute > 0 ? `주소마다 1분에 ${config.rateLimitPerMinute}번` : '끔'} · 오래된 세션 정리: ${config.sessionIdleHours > 0 ? `${config.sessionIdleHours}시간 입력이 없으면 지움` : '끔'}`);

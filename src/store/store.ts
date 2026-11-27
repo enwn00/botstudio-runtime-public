@@ -38,5 +38,12 @@ export interface Store {
   vectors(model: string, hashes: string[]): Promise<Map<string, Float32Array>>;
   /** 벡터를 넣는다. 이미 있으면 그대로 둔다(같은 내용 · 같은 모델이면 같은 벡터다) */
   putVectors(model: string, entries: { hash: string; vector: Float32Array }[]): Promise<void>;
+  /**
+   * 하루 사용량을 1 늘린다 — 날짜(YYYY-MM-DD) · 종류(언어 모델 · 임베딩)마다. limit 에 이미 닿았으면 늘리지 않고 ok=false.
+   * 동시에 여러 요청이 와도 limit 을 넘지 않는다. limit 이 0 이면 제한 없이 센다. 재시작해도 남는다(MySQL).
+   */
+  takeDaily(day: string, kind: string, limit: number): Promise<{ ok: boolean; used: number }>;
+  /** 그날의 종류별 사용량 */
+  daily(day: string): Promise<Record<string, number>>;
   close(): Promise<void>;
 }
