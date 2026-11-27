@@ -26,6 +26,8 @@ export interface AppOptions {
   preview?: PreviewOptions;
   /** 지식 검색과 답 생성 — 릴리스에 실린 문서 조각에서 찾고 언어 모델이 답한다(knowledge/service.ts) */
   knowledge: KnowledgeService;
+  /** 챗봇 화면 위에 띄울 안내(공개 데모용). 비어 있으면 내보내지 않는다 */
+  demoNotice?: string;
 }
 
 const MAX_TEXT_LENGTH = 500;
@@ -96,7 +98,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '' }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -272,7 +274,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     v1.get<{ Params: { botId: string } }>('/bots/:botId', async (request, reply) => {
       const snapshot = await store.currentRelease(request.params.botId);
       if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
-      return { id: snapshot.botId, name: snapshot.name, release: snapshot.release, skin: snapshot.skin, intro: snapshot.intro };
+      return { id: snapshot.botId, name: snapshot.name, release: snapshot.release, skin: snapshot.skin, intro: snapshot.intro, ...(demoNotice ? { notice: demoNotice } : {}) };
     });
 
     v1.post<{ Params: { botId: string } }>('/bots/:botId/sessions', async (request, reply) => {
