@@ -129,3 +129,64 @@ export class VoyageEmbedder implements Embedder {
     return [...data].sort((a, b) => a.index - b.index).map((d) => normalize(Float32Array.from(d.embedding)));
   }
 }
+
+export interface OllamaOptions {
+  model?: string;
+  baseUrl?: string;
+  timeoutMs?: number;
+  fetch?: typeof fetch;
+}
+
+/**
+ * Ollama 로 이 컴퓨터에서 돌리는 임베딩(https://docs.ollama.com/api/embed). 문서 · 고객 말이 바깥으로 나가지 않는다.
+ * 기본 모델 bge-m3 은 다국어(한국어 포함) 모델이고 조각 · 질문을 같은 방식으로 바꾼다(kind 를 보지 않는다).
+ * 기본 기준 0.50 은 예시 문서 3개 · 질문 45개 평가에서 고른 값이다(`EVAL_EMBEDDER=ollama npm run eval:retrieval`, 2026-11-27).
+ */
+export class OllamaEmbedder implements Embedder {
+  readonly fake = false;
+  readonly defaultMinScore: number;
+  readonly key: string;
+  private readonly model: string;
+  private readonly baseUrl: string;
+  private readonly timeoutMs: number;
+  private readonly fetchFn: typeof fetch;
+
+  static readonly BATCH = 32;
+
+  constructor({ model = 'bge-m3', baseUrl = 'http://127.0.0.1:11434', timeoutMs = 30_000, fetch: fetchFn = fetch }: OllamaOptions = {}, minScore = 0.50) {
+    this.model = model;
+    this.baseUrl = baseUrl.replace(/\/$/, '');
+    this.timeoutMs = timeoutMs;
+    this.fetchFn = fetchFn;
+    this.key = `ollama:${model}`;
+    this.defaultMinScore = minScore;
+  }
+
+  async embed(texts: string[]): Promise<Float32Array[]> {
+    const out: Float32Array[] = [];
+    for (let i = 0; i < texts.length; i += OllamaEmbedder.BATCH) out.push(...await this.batch(texts.slice(i, i + OllamaEmbedder.BATCH)));
+    return out;
+  }
+
+  private async batch(input: string[]): Promise<Float32Array[]> {
+    let response: Response;
+    try {
+      response = await this.fetchFn(`${this.baseUrl}/api/embed`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: this.model, input }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (error) {
+      throw new EmbeddingError(`로컬 임베딩(Ollama, ${this.baseUrl})에 닿지 못했습니다 — ollama serve 가 떠 있는지 확인해 주세요: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new EmbeddingError(`로컬 임베딩(Ollama)이 ${response.status} 로 답했습니다${response.status === 404 ? ` — ollama pull ${this.model} 을 했는지 확인해 주세요` : ''}. ${detail.slice(0, 200)}`);
+    }
+    const body = await response.json() as { embeddings?: number[][] };
+    const data = body.embeddings ?? [];
+    if (data.length !== input.length) throw new EmbeddingError(`임베딩 수가 맞지 않습니다(보낸 것 ${input.length}, 받은 것 ${data.length}).`);
+    return data.map((v) => normalize(Float32Array.from(v)));
+  }
+}

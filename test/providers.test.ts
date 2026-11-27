@@ -2,7 +2,7 @@
 // Claude: https://platform.claude.com/docs/en/build-with-claude/search-results · Voyage: https://docs.voyageai.com/reference/embeddings-api
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EmbeddingError, VoyageEmbedder } from '../src/knowledge/embedder.ts';
+import { EmbeddingError, OllamaEmbedder, VoyageEmbedder } from '../src/knowledge/embedder.ts';
 import type { Hit } from '../src/knowledge/search.ts';
 import { ClaudeAnswerer } from '../src/llm/claude.ts';
 
@@ -91,4 +91,23 @@ test('Voyage: 키가 틀리면 EmbeddingError 로 이유를 알린다', async ()
   const voyage = new VoyageEmbedder({ apiKey: 'wrong', fetch: fakeFetch(() => json({ detail: 'Provided API key is invalid.' }, 401)).fn });
 
   await assert.rejects(voyage.embed(['q'], 'query'), (e: unknown) => e instanceof EmbeddingError && /401 로 답했습니다 — VOYAGE_API_KEY/.test(e.message));
+});
+
+test('Ollama: 이 컴퓨터의 /api/embed 로 보내고 받은 순서대로 길이 1 벡터로 바꾼다', async () => {
+  const { fn, sent } = fakeFetch(() => json({ model: 'bge-m3', embeddings: [[3, 4], [0, 2]] }));
+  const ollama = new OllamaEmbedder({ fetch: fn });
+
+  const [a, b] = await ollama.embed(['조각 하나', '조각 둘']);
+
+  assert.equal(sent[0].url, 'http://127.0.0.1:11434/api/embed');
+  assert.deepEqual(sent[0].body, { model: 'bge-m3', input: ['조각 하나', '조각 둘'] });
+  assert.deepEqual([...a].map((x) => +x.toFixed(2)), [0.6, 0.8]);
+  assert.deepEqual([...b], [0, 1]);
+  assert.equal(ollama.key, 'ollama:bge-m3');
+});
+
+test('Ollama: 모델을 받지 않았으면 EmbeddingError 로 ollama pull 을 알린다', async () => {
+  const ollama = new OllamaEmbedder({ fetch: fakeFetch(() => json({ error: 'model "bge-m3" not found' }, 404)).fn });
+
+  await assert.rejects(ollama.embed(['q']), (e: unknown) => e instanceof EmbeddingError && /ollama pull bge-m3/.test(e.message));
 });
