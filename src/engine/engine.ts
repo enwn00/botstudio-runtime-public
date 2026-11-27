@@ -296,9 +296,10 @@ export async function userText(s: Session, raw: string) {
     const opt = (n.cfg.options || []).find((o: { label: string }) => o.label === text || text.includes(o.label));
     if (opt) { await choose(s, opt.label, true); return; }
   }
-  let c = await classify(text, bot);
   // 시작 인사의 메뉴에서 기다리는 것은 「시나리오 중간」으로 보지 않는다 — 거기서 한 말은 새 문의다
   const midScenario = !!w && flowById(w.flow)?.kind !== '시작';
+  // 시나리오 중간에는 언어 모델의 인텐트 보조를 쓰지 않는다(하던 일을 짐작으로 바꾸지 않는다)
+  let c = await classify(text, bot, { assist: !midScenario });
   if (c.kind === 'intent') {
     const noWay = !c.flow && !c.it.answer;
     if (noWay || (c.band === 'ask' && midScenario)) {

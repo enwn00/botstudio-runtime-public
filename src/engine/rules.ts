@@ -258,7 +258,11 @@ export type Classified =
   | { kind: 'doc'; doc: DocReply; conf: number; label: string; ents: Found[]; notes?: string[] }
   | { kind: 'none'; conf: number; near: string; label: string; ents: Found[]; notes?: string[] };
 
-export async function classify(text: string, bot: Bot): Promise<Classified> {
+/**
+ * assist 가 참이면, 낱말 비교로도 문서로도 못 알아들은 말을 언어 모델에게 인텐트 목록 안에서 고르게 한다(지식이 그 기능을 줄 때).
+ * 고른 것은 되묻기 구간으로 돌려준다 — 바로 시작하지 않는다.
+ */
+export async function classify(text: string, bot: Bot, { assist = false }: { assist?: boolean } = {}): Promise<Classified> {
   const t = String(text).trim();
   if (!t) return { kind: 'none', conf: 0, near: '', label: '빈 발화', ents: [] };
   const ents = extractEntities(t, bot.entities);
@@ -273,6 +277,18 @@ export async function classify(text: string, bot: Bot): Promise<Classified> {
   const { reply: doc, notes } = await curKnowledge().find(t);
   if (doc) return { kind: 'doc', doc, conf, label: '문서 · ' + doc.label, ents, notes };
   if (top && band === 'ask') return { ...asIntent('ask'), notes };
+  const k = curKnowledge();
+  if (assist && k.pickIntent) {
+    // 갈 곳(켜진 시나리오 · 간편 답변)이 있는 인텐트만 고를 수 있다
+    const reachable = bot.intents.filter((it) => it.answer || bot.flows.some((f) => f.kind === '일반' && f.active && startIntent(f) === it.name));
+    const picked = await k.pickIntent(t, reachable.map((it) => ({ name: it.name, desc: it.desc, examples: it.examples.filter((e) => e.trained).map((e) => e.text) })));
+    const it = picked.intent ? reachable.find((x) => x.name === picked.intent) : undefined;
+    if (it) {
+      const flow = bot.flows.find((f) => f.kind === '일반' && f.active && startIntent(f) === it.name);
+      return { kind: 'intent', intent: it.name, it, flow, conf, band: 'ask', example: '', ents, label: `인텐트 · ${it.name} (언어 모델 보조 · 되묻기)`, notes: [...notes, ...picked.notes] };
+    }
+    notes.push(...picked.notes);
+  }
   return { kind: 'none', conf, near: top && conf > 0 ? top.intent.name : '', label: '근거 없음', ents, notes };
 }
 

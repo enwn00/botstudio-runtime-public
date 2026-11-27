@@ -21,6 +21,11 @@ export interface DocLookup { reply: DocReply | null; notes: string[] }
  */
 export interface Knowledge {
   find(query: string, options?: { minScore?: number; sources?: string[] | null }): Promise<DocLookup>;
+  /**
+   * 낱말 비교로 못 알아들은 말을 언어 모델이 인텐트 목록 안에서 고른다(없으면 null). 언어 모델이 없거나 나누기 확인일 때는 없다.
+   * 고른 인텐트로 바로 시작하지 않는다 — 엔진이 되묻는다.
+   */
+  pickIntent?(utterance: string, intents: { name: string; desc: string; examples: string[] }[]): Promise<{ intent: string | null; notes: string[] }>;
 }
 
 interface Scope { bot: Bot; knowledge?: Knowledge }
