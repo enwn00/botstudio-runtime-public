@@ -5,7 +5,11 @@ import type { Snapshot } from '../src/snapshot.ts';
 
 export interface EvalItem { q: string; expect: string[] | null; tag: string }
 
-export const evalSet = (): EvalItem[] => (JSON.parse(readFileSync(new URL('../test/fixtures/knowledge-eval.json', import.meta.url), 'utf8')) as { items: EvalItem[] }).items;
+/** EVAL_SET=heldout — 손대지 않고 남겨 둔 질문 40개. 규칙을 다 고친 뒤 확인할 때만 돌린다(이 질문에 맞춰 고치지 않는다) */
+export const heldOut = process.env.EVAL_SET === 'heldout';
+const SET_FILE = heldOut ? 'knowledge-eval-heldout.json' : 'knowledge-eval.json';
+
+export const evalSet = (): EvalItem[] => (JSON.parse(readFileSync(new URL(`../test/fixtures/${SET_FILE}`, import.meta.url), 'utf8')) as { items: EvalItem[] }).items;
 
 export const designSnapshot = (): Snapshot => JSON.parse(readFileSync(new URL('../test/fixtures/snapshot-from-design-service.json', import.meta.url), 'utf8')) as Snapshot;
 
