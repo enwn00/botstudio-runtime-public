@@ -173,6 +173,7 @@ test('키 없는 모드로 대화하면 문서 답에 근거가 붙고, 문서 �
   assert.deepEqual(answered.sources, ['이용 안내 › 와이파이']);
   assert.equal(missed.sources, undefined);
   assert.doesNotMatch(missed.text, /안내판|환불/);
+  assert.equal(t.view().closed, false, '문서 답 · 못 알아들음은 한 번 답하고 만 것이다');
 });
 
 test('환경 값: 키가 없으면 낱말 검색 · 조각 옮기기, 예전 이름 fake 도 같은 뜻으로 읽는다', () => {
