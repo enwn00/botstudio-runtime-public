@@ -15,6 +15,8 @@ export interface Config {
   sessionIdleHours: number;
   /** 오래된 세션을 몇 분마다 찾아 지우는지 */
   sessionSweepMinutes: number;
+  /** 봇마다 남길 릴리스 수. 새 릴리스를 받을 때 그보다 오래된 것을 지운다(하던 대화가 묶인 것은 남긴다). 0 이면 지우지 않는다 */
+  releaseKeep: number;
   /** 답을 만드는 곳. 키가 없으면 조각 옮기기(extractive — 가장 앞선 근거 조각을 그대로 옮김) */
   llm: { provider: 'anthropic' | 'extractive'; apiKey: string; model: string; effort: Effort; timeoutMs: number; intentAssist: boolean; followUp: boolean };
   /**
@@ -102,6 +104,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // 대화 기록이 아직 없으므로(R5) 세션을 지우면 그 대화는 다시 볼 수 없다 — 그래서 기본은 끔
     sessionIdleHours: wholeNumber(env, 'SESSION_IDLE_HOURS', 0),
     sessionSweepMinutes,
+    releaseKeep: wholeNumber(env, 'RELEASE_KEEP', 5),
     llm: {
       provider: choice(env, 'LLM_PROVIDER', ['anthropic', 'extractive'], env.ANTHROPIC_API_KEY ? 'anthropic' : 'extractive'),
       apiKey: env.ANTHROPIC_API_KEY ?? '',

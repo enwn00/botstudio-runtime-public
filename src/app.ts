@@ -28,7 +28,15 @@ export interface AppOptions {
   knowledge: KnowledgeService;
   /** 챗봇 화면 위에 띄울 안내(공개 데모용). 비어 있으면 내보내지 않는다 */
   demoNotice?: string;
+  /**
+   * 봇마다 남길 릴리스 수. 새 릴리스를 받을 때 그보다 오래된 것을 지운다(하던 대화가 묶인 릴리스는 남긴다).
+   * 0 이면 지우지 않는다
+   */
+  keepReleases?: number;
 }
+
+/** 안 쓰는 벡터는 만든 지 이만큼 지난 것만 지운다 — 막 임베딩했지만 릴리스가 아직 저장되지 않은 조각을 지우지 않게 */
+const UNUSED_VECTOR_MIN_AGE_MS = 3_600_000;
 
 const MAX_TEXT_LENGTH = 500;
 const MAX_CLASSIFY_TEXTS = 100;
@@ -98,7 +106,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '' }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0 }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -167,8 +175,20 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       }
       bots.delete(`${snapshot.botId}:${snapshot.release}`);
       const current = await store.putRelease(snapshot);
+      // 릴리스는 받을 때마다 한 벌씩 늘어난다. 오래된 것과, 그것에만 있던 조각의 벡터를 지운다.
+      // 정리가 실패해도 받은 릴리스는 그대로다 — 다음에 받을 때 다시 정리한다
+      let removed = { releases: 0, vectors: 0 };
+      if (keepReleases > 0) {
+        try {
+          const releases = await store.removeOldReleases(snapshot.botId, keepReleases);
+          removed = { releases, vectors: releases > 0 ? await store.removeUnusedVectors(UNUSED_VECTOR_MIN_AGE_MS) : 0 };
+          if (releases > 0) request.log.info(`옛 릴리스 ${releases}개 · 안 쓰는 벡터 ${removed.vectors}개를 지웠습니다(봇 ${snapshot.botId}, 최신 ${keepReleases}개와 하던 대화의 릴리스는 남김).`);
+        } catch (error) {
+          request.log.error(`옛 릴리스를 정리하지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
       // 늦게 도착한 옛 릴리스도 받아 두지만(그 버전으로 하던 대화가 있을 수 있다), 「지금 것」은 번호가 가장 큰 것이다
-      return { botId: snapshot.botId, release: snapshot.release, current, serving: current === snapshot.release, knowledge: prepared };
+      return { botId: snapshot.botId, release: snapshot.release, current, serving: current === snapshot.release, knowledge: prepared, removed };
     });
 
     // 실행 서비스가 가진 봇과 지금 릴리스 — 설계 서비스가 지운 봇이 남아 있는지 견줄 때 본다

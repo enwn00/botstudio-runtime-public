@@ -20,6 +20,8 @@ interface Subject {
   open: () => Promise<Store>;
   /** 세션이 마지막으로 바뀐 때를 hours 시간 전으로 돌린다 */
   age: (store: Store, id: string, hours: number) => Promise<void>;
+  /** 지금까지 넣은 벡터를 hours 시간 전에 넣은 것으로 돌린다 */
+  ageVectors: (hours: number) => Promise<void>;
 }
 
 /** 메모리 저장소는 시계를 바꿔 끼워 시간을 흘려 보낸다 */
@@ -33,6 +35,8 @@ const memory: Subject = {
     await store.saveSession(record); // 과거 시각으로 다시 저장한다
     memoryClock += hours * HOUR;
   },
+  // 시계를 앞으로 돌리면 이미 넣은 벡터가 그만큼 오래된 것이 된다
+  ageVectors: async (hours) => { memoryClock += hours * HOUR; },
 };
 
 const subjects: Subject[] = [memory];
@@ -44,6 +48,9 @@ if (process.env.RUNTIME_DB_HOST) {
     open: () => MysqlStore.open(mysqlConfig(), TEST_PREFIX),
     age: async (_store, id, hours) => {
       await pool.execute(`UPDATE ${TEST_PREFIX}sessions SET updated_at = NOW() - INTERVAL ? HOUR WHERE id = ?`, [hours, id]);
+    },
+    ageVectors: async (hours) => {
+      await pool.execute(`UPDATE ${TEST_PREFIX}knowledge_vectors SET created_at = created_at - INTERVAL ? HOUR`, [hours]);
     },
   });
   // 테스트가 만든 것을 지운다(시험용 테이블이라 다른 데이터는 없다)
@@ -64,6 +71,8 @@ if (process.env.RUNTIME_DB_HOST) {
     assert.equal(Number(rows[0].steps), SCHEMA_VERSION);
     assert.equal(Number(rows[0].version), SCHEMA_VERSION);
     assert.equal(indexes.length, 1);
+    const [pinned] = await pool.query<mysql.RowDataPacket[]>(`SHOW INDEX FROM ${TEST_PREFIX}sessions WHERE Key_name = 'sessions_bot_release'`);
+    assert.equal(pinned.length, 2, '옛 릴리스 정리가 쓰는 (bot_id, release_no) 색인');
     await first.close();
     await second.close();
   });
@@ -73,7 +82,7 @@ if (process.env.RUNTIME_DB_HOST) {
   });
 }
 
-for (const { name, open, age } of subjects) {
+for (const { name, open, age, ageVectors } of subjects) {
   // 테스트끼리 섞이지 않게 봇 ID 를 매번 새로 만든다
   const snapshotOf = (release: number) => ({ ...fixture(), botId: 't' + randomUUID().replaceAll('-', '').slice(0, 12), release });
   const newRecord = (botId = 'b1') => ({ id: randomUUID().replaceAll('-', ''), botId, release: 1, rev: 0, state: newSession('phone', 'live', {}) });
@@ -105,6 +114,50 @@ for (const { name, open, age } of subjects) {
     await store.putRelease({ ...snapshot, name: '다시 보낸 것' });
 
     assert.equal((await store.currentRelease(snapshot.botId))!.name, '다시 보낸 것');
+    await store.removeBot(snapshot.botId);
+    await store.close();
+  });
+
+  test(`${name} 저장소: 옛 릴리스를 지울 때 최신 몇 개와 하던 대화의 릴리스는 남긴다`, async () => {
+    const store = await open();
+    const first = snapshotOf(1);
+    for (const release of [1, 2, 3, 4, 5, 6]) await store.putRelease({ ...first, release });
+    const other = snapshotOf(1);
+    await store.putRelease(other);
+    const ongoing = { ...newRecord(first.botId), release: 2 }; // 2번 릴리스로 하던 대화
+    await store.createSession(ongoing);
+
+    const removed = await store.removeOldReleases(first.botId, 3);
+
+    assert.equal(removed, 2, '1 · 3번을 지웠다');
+    const left = [];
+    for (const release of [1, 2, 3, 4, 5, 6]) if (await store.release(first.botId, release)) left.push(release);
+    assert.deepEqual(left, [2, 4, 5, 6], '최신 셋(4 · 5 · 6)과 하던 대화의 2번');
+    assert.equal((await store.currentRelease(first.botId))!.release, 6);
+    assert.notEqual(await store.release(other.botId, 1), null, '다른 봇의 릴리스는 건드리지 않는다');
+    assert.equal(await store.removeOldReleases(first.botId, 3), 0, '다시 불러도 더 지우지 않는다');
+    assert.equal(await store.removeOldReleases('없는봇', 3), 0);
+    await store.removeBot(first.botId);
+    await store.removeBot(other.botId);
+    await store.close();
+  });
+
+  test(`${name} 저장소: 남은 릴리스 어디에도 없는 조각의 벡터만, 만든 지 오래된 것만 지운다`, async () => {
+    const store = await open();
+    const snapshot = snapshotOf(1);
+    const usedHash = snapshot.knowledge!.chunks[0].hash;
+    const goneHash = randomUUID().replaceAll('-', '').repeat(2), freshHash = randomUUID().replaceAll('-', '').repeat(2);
+    const vector = new Float32Array([0.6, 0.8]);
+    await store.putRelease(snapshot);
+    await store.putVectors('m@2', [{ hash: usedHash, vector }, { hash: goneHash, vector }]);
+    await ageVectors(2);
+    await store.putVectors('m@2', [{ hash: freshHash, vector }]); // 막 임베딩했고 릴리스는 아직 저장 전
+
+    const removed = await store.removeUnusedVectors(HOUR);
+
+    assert.ok(removed >= 1);
+    const left = await store.vectors('m@2', [usedHash, goneHash, freshHash]);
+    assert.deepEqual([...left.keys()].sort(), [usedHash, freshHash].sort(), '쓰는 조각과 방금 넣은 것은 남는다');
     await store.removeBot(snapshot.botId);
     await store.close();
   });

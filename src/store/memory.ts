@@ -7,6 +7,8 @@ export class MemoryStore implements Store {
   private sessions = new Map<string, SessionRecord>();
   /** `${model} ${hash}` → 벡터 */
   private vectorMap = new Map<string, Float32Array>();
+  /** `${model} ${hash}` → 벡터를 넣은 시각(ms) */
+  private vectorAt = new Map<string, number>();
   /** `${day} ${kind}` → 그날 사용량 */
   private usage = new Map<string, number>();
   /** 세션이 마지막으로 바뀐 시각(ms) */
@@ -44,6 +46,37 @@ export class MemoryStore implements Store {
 
   async removeBot(botId: string): Promise<void> {
     this.releases.delete(botId);
+  }
+
+  async removeOldReleases(botId: string, keep: number): Promise<number> {
+    const byNumber = this.releases.get(botId);
+    if (!byNumber) return 0;
+    const newest = new Set([...byNumber.keys()].sort((a, b) => b - a).slice(0, Math.max(1, keep)));
+    const pinned = new Set([...this.sessions.values()].filter((s) => s.botId === botId).map((s) => s.release));
+    let removed = 0;
+    for (const number of [...byNumber.keys()]) {
+      if (newest.has(number) || pinned.has(number)) continue;
+      byNumber.delete(number);
+      removed++;
+    }
+    return removed;
+  }
+
+  async removeUnusedVectors(minAgeMs: number): Promise<number> {
+    const used = new Set<string>();
+    for (const byNumber of this.releases.values()) {
+      for (const snapshot of byNumber.values()) (snapshot.knowledge?.chunks ?? []).forEach((c) => used.add(c.hash));
+    }
+    const before = this.now() - minAgeMs;
+    let removed = 0;
+    for (const key of [...this.vectorMap.keys()]) {
+      const hash = key.slice(key.indexOf(' ') + 1);
+      if (used.has(hash) || (this.vectorAt.get(key) ?? 0) > before) continue;
+      this.vectorMap.delete(key);
+      this.vectorAt.delete(key);
+      removed++;
+    }
+    return removed;
   }
 
   async createSession(record: SessionRecord): Promise<void> {
@@ -84,7 +117,12 @@ export class MemoryStore implements Store {
   }
 
   async putVectors(model: string, entries: { hash: string; vector: Float32Array }[]): Promise<void> {
-    entries.forEach(({ hash, vector }) => { if (!this.vectorMap.has(`${model} ${hash}`)) this.vectorMap.set(`${model} ${hash}`, vector.slice()); });
+    entries.forEach(({ hash, vector }) => {
+      const key = `${model} ${hash}`;
+      if (this.vectorMap.has(key)) return;
+      this.vectorMap.set(key, vector.slice());
+      this.vectorAt.set(key, this.now());
+    });
   }
 
   async takeDaily(day: string, kind: string, limit: number): Promise<{ ok: boolean; used: number }> {

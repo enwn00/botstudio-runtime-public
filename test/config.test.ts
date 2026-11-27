@@ -15,6 +15,7 @@ test('비어 있는 값은 기본값으로 채운다 — 호출 제한은 켜고
   assert.equal(config.trustProxyHops, 0);
   assert.equal(config.sessionIdleHours, 0);
   assert.equal(config.sessionSweepMinutes, 10);
+  assert.equal(config.releaseKeep, 5, '옛 릴리스는 봇마다 다섯 개만 남긴다');
 });
 
 test('넣은 값을 숫자로 읽는다', () => {
@@ -26,6 +27,7 @@ test('넣은 값을 숫자로 읽는다', () => {
   assert.equal(config.trustProxyHops, 1);
   assert.equal(config.sessionIdleHours, 72);
   assert.equal(config.sessionSweepMinutes, 5);
+  assert.equal(readConfig({ ...SECRET, RELEASE_KEEP: '0' }).releaseKeep, 0, '0 이면 지우지 않는다');
 });
 
 test('숫자가 아니거나 음수인 값은 어느 값이 틀렸는지 말하고 멈춘다', () => {
