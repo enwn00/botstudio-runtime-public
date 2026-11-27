@@ -1,7 +1,7 @@
 // 시작점: 환경 값을 읽고, 저장소를 열고, HTTP 서버를 띄운다. 무엇을 쓸지는 여기서만 정하고 buildApp 에 넘긴다.
 import { buildApp } from './app.ts';
 import { readConfig } from './config.ts';
-import { VoyageEmbedder, type Embedder } from './knowledge/embedder.ts';
+import { OllamaEmbedder, VoyageEmbedder, type Embedder } from './knowledge/embedder.ts';
 import { UsageBudget } from './knowledge/budget.ts';
 import { KnowledgeService } from './knowledge/service.ts';
 import { ExtractiveAnswerer } from './llm/answerer.ts';
@@ -31,8 +31,10 @@ async function openStore(): Promise<Store> {
 
 const store = await openStore();
 // 키가 없으면 임베딩 없이 낱말로 찾고, 찾은 조각을 그대로 옮겨 답한다(/health 의 knowledge.fake 로 알 수 있다).
+// EMBEDDING_PROVIDER=ollama 면 이 컴퓨터의 Ollama 로 뜻까지 찾는다 — 문서와 고객의 말이 바깥으로 나가지 않는다.
 const embedders: Record<typeof config.embedding.provider, () => Embedder | null> = {
   voyage: () => new VoyageEmbedder({ apiKey: config.embedding.apiKey, model: config.embedding.model, dim: config.embedding.dim }),
+  ollama: () => new OllamaEmbedder({ model: config.embedding.model, baseUrl: config.embedding.ollamaUrl }),
   keyword: () => null,
 };
 const embedder = embedders[config.embedding.provider]();

@@ -17,8 +17,11 @@ export interface Config {
   sessionSweepMinutes: number;
   /** 답을 만드는 곳. 키가 없으면 조각 옮기기(extractive — 가장 앞선 근거 조각을 그대로 옮김) */
   llm: { provider: 'anthropic' | 'extractive'; apiKey: string; model: string; effort: Effort; timeoutMs: number; intentAssist: boolean; followUp: boolean };
-  /** 임베딩. voyage 는 바깥 API(키 필요), keyword 는 임베딩 없이 낱말로만 찾는다(키가 없을 때의 기본) */
-  embedding: { provider: 'voyage' | 'keyword'; apiKey: string; model: string; dim: number };
+  /**
+   * 임베딩. voyage 는 바깥 API(키 필요), ollama 는 이 컴퓨터의 Ollama(바깥으로 나가지 않음),
+   * keyword 는 임베딩 없이 낱말로만 찾는다(키가 없을 때의 기본)
+   */
+  embedding: { provider: 'voyage' | 'ollama' | 'keyword'; apiKey: string; model: string; dim: number; ollamaUrl: string };
   /** 「근거가 약하다」의 기준(코사인 유사도). 없으면 임베딩 모델의 기본값. 낱말로만 찾을 때는 쓰지 않는다 */
   knowledgeMinScore?: number;
   /** 비용 상한 — 언어 모델(하루 · 대화당), 고객 말 임베딩(하루). 0 이면 제한 없음 */
@@ -81,7 +84,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (sessionSweepMinutes < 1) throw new Error('SESSION_SWEEP_MINUTES 는 1 이상이어야 합니다.');
   if (env.LLM_PROVIDER === 'anthropic' && !env.ANTHROPIC_API_KEY) throw new Error('LLM_PROVIDER=anthropic 이면 ANTHROPIC_API_KEY 를 넣어 주세요.');
   if (env.EMBEDDING_PROVIDER === 'voyage' && !env.VOYAGE_API_KEY) throw new Error('EMBEDDING_PROVIDER=voyage 이면 VOYAGE_API_KEY 를 넣어 주세요.');
-  const embeddingProvider = choice(env, 'EMBEDDING_PROVIDER', ['voyage', 'keyword'], env.VOYAGE_API_KEY ? 'voyage' : 'keyword');
+  const embeddingProvider = choice(env, 'EMBEDDING_PROVIDER', ['voyage', 'ollama', 'keyword'], env.VOYAGE_API_KEY ? 'voyage' : 'keyword');
   return {
     host: env.HOST ?? '0.0.0.0',
     port: wholeNumber(env, 'PORT', 3000),
@@ -113,8 +116,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     embedding: {
       provider: embeddingProvider,
       apiKey: env.VOYAGE_API_KEY ?? '',
-      model: (env.EMBEDDING_MODEL ?? '').trim() || 'voyage-4',
+      model: (env.EMBEDDING_MODEL ?? '').trim() || (embeddingProvider === 'ollama' ? 'bge-m3' : 'voyage-4'),
       dim: wholeNumber(env, 'EMBEDDING_DIM', 1024),
+      ollamaUrl: (env.OLLAMA_URL ?? '').trim() || 'http://127.0.0.1:11434',
     },
     knowledgeMinScore: minScore(env),
     usage: {

@@ -172,5 +172,13 @@ test('환경 값: 키가 없으면 낱말 검색 · 조각 옮기기, 예전 이
   assert.equal(legacy.embedding.provider, 'keyword');
   assert.equal(legacy.llm.provider, 'extractive');
 
-  assert.throws(() => readConfig({ ...base, EMBEDDING_PROVIDER: 'hash' }), /EMBEDDING_PROVIDER 는 voyage · keyword 중 하나여야 합니다/);
+  assert.throws(() => readConfig({ ...base, EMBEDDING_PROVIDER: 'hash' }), /EMBEDDING_PROVIDER 는 voyage · ollama · keyword 중 하나여야 합니다/);
+});
+
+test('환경 값: EMBEDDING_PROVIDER=ollama 면 이 컴퓨터의 Ollama 주소와 모델(기본 bge-m3)을 쓴다', () => {
+  const local = readConfig({ INTERNAL_SECRET: SECRET, EMBEDDING_PROVIDER: 'ollama' });
+  assert.deepEqual({ provider: local.embedding.provider, model: local.embedding.model, url: local.embedding.ollamaUrl }, { provider: 'ollama', model: 'bge-m3', url: 'http://127.0.0.1:11434' });
+
+  const custom = readConfig({ INTERNAL_SECRET: SECRET, EMBEDDING_PROVIDER: 'ollama', EMBEDDING_MODEL: 'nomic-embed-text', OLLAMA_URL: 'http://host.docker.internal:11434' });
+  assert.deepEqual({ model: custom.embedding.model, url: custom.embedding.ollamaUrl }, { model: 'nomic-embed-text', url: 'http://host.docker.internal:11434' });
 });
