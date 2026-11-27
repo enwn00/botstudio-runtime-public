@@ -5,6 +5,8 @@ import { Conflict, type SessionRecord, type Store } from './store.ts';
 export class MemoryStore implements Store {
   private releases = new Map<string, Map<number, Snapshot>>();
   private sessions = new Map<string, SessionRecord>();
+  /** `${model} ${hash}` → 벡터 */
+  private vectorMap = new Map<string, Float32Array>();
   /** 세션이 마지막으로 바뀐 시각(ms) */
   private touched = new Map<string, number>();
   private now: () => number;
@@ -72,4 +74,14 @@ export class MemoryStore implements Store {
   }
 
   async close(): Promise<void> {}
+
+  async vectors(model: string, hashes: string[]): Promise<Map<string, Float32Array>> {
+    const out = new Map<string, Float32Array>();
+    hashes.forEach((hash) => { const v = this.vectorMap.get(`${model} ${hash}`); if (v) out.set(hash, v.slice()); });
+    return out;
+  }
+
+  async putVectors(model: string, entries: { hash: string; vector: Float32Array }[]): Promise<void> {
+    entries.forEach(({ hash, vector }) => { if (!this.vectorMap.has(`${model} ${hash}`)) this.vectorMap.set(`${model} ${hash}`, vector.slice()); });
+  }
 }

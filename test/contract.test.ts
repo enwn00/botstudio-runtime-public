@@ -27,13 +27,26 @@ test('설계 서비스가 만든 스냅샷을 받아 그 릴리스로 대화한�
   assert.equal(form.type === 'form' && form.title, '회원 확인');
 });
 
-test('스냅샷에 없는 것(학습 전 예시 · 공개 전 시나리오)은 알아듣지 못한다', async () => {
+test('스냅샷에 없는 것(학습 전 예시 · 공개 전 시나리오)으로는 시나리오를 시작하지 않는다', async () => {
   const { app } = await serve(fromDesignService());
   const untrained = await talk(app), unpublished = await talk(app);
 
-  await untrained.say('예약 날짜 옮기고 싶어요');
-  await unpublished.say('판교점 대회의실 예약할래요');
+  const a = await untrained.say('예약 날짜 옮기고 싶어요');
+  const b = await unpublished.say('판교점 대회의실 예약할래요');
 
-  assert.equal(untrained.botTexts().at(-1), '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.');
-  assert.equal(unpublished.botTexts().at(-1), '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.');
+  // 시나리오(입력 폼)도 되물음도 없다 — 인텐트로 알아듣지 못한 말은 지식 문서로 넘어가, 근거가 있으면 문서로 답한다
+  for (const v of [a, b]) {
+    assert.equal(v.wait, null);
+    assert.ok(!v.messages.some((m) => m.type === 'form'));
+  }
+});
+
+test('설계 서비스가 실은 지식 문서로 답하고 근거를 붙인다', async () => {
+  const { app } = await serve(fromDesignService());
+  const t = await talk(app);
+
+  const answered = await t.say('취소 수수료 있어요?');
+
+  const last = answered.messages.at(-1)!;
+  assert.equal(last.type === 'bot' && last.source, '환불 규정 › 제2조 예약 변경 · 취소 수수료');
 });

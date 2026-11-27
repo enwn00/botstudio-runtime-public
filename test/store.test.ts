@@ -50,6 +50,7 @@ if (process.env.RUNTIME_DB_HOST) {
   after(async () => {
     await pool.query(`DELETE FROM ${TEST_PREFIX}sessions`);
     await pool.query(`DELETE FROM ${TEST_PREFIX}bot_releases`);
+    await pool.query(`DELETE FROM ${TEST_PREFIX}knowledge_vectors`);
     await pool.end();
   });
 
@@ -146,3 +147,21 @@ for (const { name, open, age } of subjects) {
 test('없는 대화는 null 이다', async () => {
   assert.equal(await new MemoryStore().session('nope'), null);
 });
+
+for (const subject of subjects) {
+  test(`${subject.name} 저장소: 임베딩 벡터를 hash · 모델로 넣고 꺼낸다 — 다른 모델의 벡터는 섞이지 않는다`, async () => {
+    const store = await subject.open();
+    const hash = randomUUID().replaceAll('-', '').padEnd(64, '0');
+    const vector = Float32Array.from([0.6, -0.8, 0.125]);
+
+    await store.putVectors('test-model@3', [{ hash, vector }]);
+    await store.putVectors('test-model@3', [{ hash, vector: Float32Array.from([1, 0, 0]) }]);
+    const found = await store.vectors('test-model@3', [hash, 'f'.repeat(64)]);
+    const otherModel = await store.vectors('other@3', [hash]);
+
+    assert.deepEqual([...found.keys()], [hash]);
+    assert.deepEqual([...found.get(hash)!], [0.6000000238418579, -0.800000011920929, 0.125], '처음 넣은 것이 남는다');
+    assert.equal(otherModel.size, 0);
+    await store.close();
+  });
+}

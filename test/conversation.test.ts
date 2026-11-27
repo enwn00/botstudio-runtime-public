@@ -104,7 +104,9 @@ test('갈 곳(시나리오 · 간편 답변)이 없는 인텐트는 되묻지 �
   const answered = await t.say('회의실 좀');
 
   assert.equal(answered.wait, null, '도울 수 없는 것을 「도와드릴까요?」 하고 묻지 않는다');
-  assert.equal(t.botTexts().at(-1), '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.');
+  // 문서(지식)로 넘어간다 — 요금표에 회의실 이야기가 있어 문서로 답한다(근거가 없으면 「못 알아들었을 때」 흐름)
+  const last = answered.messages.at(-1)!;
+  assert.equal(last.type === 'bot' && last.source, '요금표 › 회의실 요금');
 });
 
 test('시나리오가 없는 인텐트는 간편 답변으로 바로 답한다', async () => {
@@ -124,7 +126,9 @@ test('맞는 인텐트가 없으면 문서에서 찾아 근거와 함께 답한�
 
   const answer = t.view().messages.at(-1)!;
   assert.equal(answer.type, 'bot');
-  assert.equal(answer.type === 'bot' && answer.source, '환불규정.pdf 2조');
+  assert.equal(answer.type === 'bot' && answer.source, '환불 규정 › 제2조 예약 변경 · 취소 수수료');
+  assert.deepEqual(answer.type === 'bot' && answer.sources, ['환불 규정 › 제2조 예약 변경 · 취소 수수료'], '인용한 근거를 모두 내려 준다');
+  assert.match(answer.type === 'bot' ? answer.text : '', /24시간 전까지는 수수료 없이/);
 });
 
 test('인텐트에도 문서에도 없으면 모른다고 안내한다', async () => {
@@ -240,7 +244,7 @@ test('시나리오 중간에 다른 것을 물으면 문서로 답하고 하던 
   const answered = await t.say('주차 되나요?');
 
   const [docAnswer, resume, form] = answered.messages.slice(-3);
-  assert.equal(docAnswer.type === 'bot' && docAnswer.source, '이용안내.pdf 1장');
+  assert.equal(docAnswer.type === 'bot' && docAnswer.source, '이용 안내 › 주차');
   assert.equal(resume.type === 'bot' && resume.text, '이어서 입력해 주세요.');
   assert.equal(form.type, 'form');
   assert.deepEqual(answered.wait, { type: 'form', index: form.index });

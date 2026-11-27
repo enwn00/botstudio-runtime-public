@@ -1,10 +1,10 @@
 // 변수 · 조건 · 검사 · 발화 나누기. 서버(GraphValidator)는 이 중 저장 · 공개를 막는 일부만 다시 본다.
 // 서버가 공개를 막는 것은 여기서도 오류(err)로 보여 준다 — 화면이 「공개는 된다」고 했는데 서버가 거절하는 일이 없게 한다.
-import { ENDABLE, LIST_COLUMNS, partById, portTone, portsOf, searchDocs, type Doc } from './catalog.ts';
+import { ENDABLE, LIST_COLUMNS, partById, portTone, portsOf } from './catalog.ts';
 import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
 import { eulreul, euro, iga } from './josa.ts';
 import { bandOf, entityName, extractEntities, scoreIntents, type Found } from './nlu.ts';
-import { curBot } from './context.ts';
+import { curBot, curKnowledge, type DocReply } from './context.ts';
 import type { Bot, Flow, GNode, Intent, Problem, VarInfo } from './types.ts';
 
 export const SYS_VARS: Omit<VarInfo, 'from'>[] = [
@@ -248,14 +248,17 @@ export function moduleReach(id: string, flows: Flow[], seen = new Set<string>())
 /** 이 모듈을 부르는 흐름들 */
 export const moduleUsers = (bot: Bot, id: string) => bot.flows.filter((f) => moduleCalls(f).includes(id));
 
-/* ── 발화 나누기: 상담사 → 인텐트(확신) → 문서 → 인텐트(되묻기 구간) → 근거 없음 ── */
-export type Classified =
-  | { kind: 'handoff'; label: string; ents: Found[] }
-  | { kind: 'intent'; intent: string; it: Intent; flow: Flow | undefined; conf: number; band: 'ok' | 'ask'; example: string; label: string; ents: Found[] }
-  | { kind: 'doc'; doc: Doc; conf: number; label: string; ents: Found[] }
-  | { kind: 'none'; conf: number; near: string; label: string; ents: Found[] };
+export { eulreul, portTone, LIST_COLUMNS };
 
-export function classify(text: string, bot: Bot): Classified {
+/* ── 발화 나누기(여기부터는 대화 실행 서비스에만 있다): 상담사 → 인텐트(확신) → 문서 → 인텐트(되묻기 구간) → 근거 없음 ── */
+/** notes 는 문서를 찾으며 남긴 실행 기록 줄(찾은 조각과 점수, 답하지 않은 이유) */
+export type Classified =
+  | { kind: 'handoff'; label: string; ents: Found[]; notes?: string[] }
+  | { kind: 'intent'; intent: string; it: Intent; flow: Flow | undefined; conf: number; band: 'ok' | 'ask'; example: string; label: string; ents: Found[]; notes?: string[] }
+  | { kind: 'doc'; doc: DocReply; conf: number; label: string; ents: Found[]; notes?: string[] }
+  | { kind: 'none'; conf: number; near: string; label: string; ents: Found[]; notes?: string[] };
+
+export async function classify(text: string, bot: Bot): Promise<Classified> {
   const t = String(text).trim();
   if (!t) return { kind: 'none', conf: 0, near: '', label: '빈 발화', ents: [] };
   const ents = extractEntities(t, bot.entities);
@@ -267,18 +270,17 @@ export function classify(text: string, bot: Bot): Classified {
     label: `인텐트 · ${top.intent.name} (${conf.toFixed(2)}${b === 'ask' ? ' · 되묻기 구간' : ''})`,
   });
   if (top && band === 'ok') return asIntent('ok');
-  const doc = searchDocs(t);
-  if (doc) return { kind: 'doc', doc, conf, label: '문서 · ' + doc.name, ents };
-  if (top && band === 'ask') return asIntent('ask');
-  return { kind: 'none', conf, near: top && conf > 0 ? top.intent.name : '', label: '근거 없음', ents };
+  const { reply: doc, notes } = await curKnowledge().find(t);
+  if (doc) return { kind: 'doc', doc, conf, label: '문서 · ' + doc.label, ents, notes };
+  if (top && band === 'ask') return { ...asIntent('ask'), notes };
+  return { kind: 'none', conf, near: top && conf > 0 ? top.intent.name : '', label: '근거 없음', ents, notes };
 }
 
-export function evalExpectOk(bot: Bot, q: string, expect: string): boolean {
-  const r = classify(q, bot);
+export async function evalExpectOk(bot: Bot, q: string, expect: string): Promise<boolean> {
+  const r = await classify(q, bot);
   if (expect === '문서') return r.kind === 'doc';
   if (expect === '상담사') return r.kind === 'handoff';
   if (expect === '근거 없음') return r.kind === 'none';
   return r.kind === 'intent' && r.intent === expect;
 }
 
-export { eulreul, portTone, LIST_COLUMNS };

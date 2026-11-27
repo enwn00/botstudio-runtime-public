@@ -31,5 +31,12 @@ export interface Store {
   saveSession(record: SessionRecord): Promise<void>;
   /** 마지막으로 바뀐 지 idleMs 가 넘은 대화 세션을 지운다. 지운 수를 돌려준다 */
   removeIdleSessions(idleMs: number): Promise<number>;
+  /**
+   * 지식 조각의 임베딩 벡터 — 조각 내용(hash)과 임베딩 모델(model, 차원 포함)마다 하나. 없는 것은 결과에 빠진다.
+   * 내용이 같으면 릴리스가 바뀌어도 다시 임베딩하지 않는다. 옛 릴리스로 하던 대화도 이 벡터로 찾는다.
+   */
+  vectors(model: string, hashes: string[]): Promise<Map<string, Float32Array>>;
+  /** 벡터를 넣는다. 이미 있으면 그대로 둔다(같은 내용 · 같은 모델이면 같은 벡터다) */
+  putVectors(model: string, entries: { hash: string; vector: Float32Array }[]): Promise<void>;
   close(): Promise<void>;
 }

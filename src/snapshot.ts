@@ -3,6 +3,11 @@
 import { normalizeGraph } from './engine/graph.ts';
 import type { Bot, Entity, FlowKind, Graph, Slot } from './engine/types.ts';
 
+/** 지식 문서의 조각 하나 — 설계 서비스(KnowledgeChunker)가 제목 단위로 나눈 것. hash 가 같으면 내용이 같다 */
+export interface KnowledgeChunk { id: string; doc: string; heading: string; text: string; hash: string }
+/** 릴리스에 실린 지식 — 공개된 문서(미리보기는 초안)와 그 조각 */
+export interface SnapshotKnowledge { docs: { id: string; title: string; ver: number }[]; chunks: KnowledgeChunk[] }
+
 export interface IntroMenu { icon?: string; label: string; say: string }
 export interface Intro { use: boolean; greeting: string; highlight: string; sub: string; menus: IntroMenu[] }
 
@@ -20,20 +25,28 @@ export interface Snapshot {
   /** 학습된 예시 문장만 들어 있다 */
   intents: { name: string; examples: string[]; slots: Slot[]; answer: string }[];
   entities: Entity[];
-  /** 켜져 있고 공개된 흐름(모듈 포함)의 운영 그래프 */
-  flows: { id: string; name: string; kind: FlowKind; ver: number; graph: Graph }[];
+  /** 켜져 있고 공개된 흐름(모듈 포함)의 운영 그래프. 미리보기 스냅샷에는 초안 그래프와 켜짐 여부(active)가 들어 있다 */
+  flows: { id: string; name: string; kind: FlowKind; ver: number; graph: Graph; active?: boolean }[];
+  /** 지식 문서. 지식이 들어가기 전에 만든 릴리스에는 없다(그때는 문서가 없는 것으로 본다) */
+  knowledge?: SnapshotKnowledge;
 }
+
+/** 지식이 없는 릴리스(지식이 들어가기 전에 만든 것)도 같은 모양으로 읽는다 */
+export const knowledgeOf = (s: Snapshot): SnapshotKnowledge => s.knowledge ?? { docs: [], chunks: [] };
 
 export const FLOW_KINDS: FlowKind[] = ['일반', '모듈', '시작', '폴백', '상담사', '이벤트'];
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === 'string';
 
-/** 받은 것이 스냅샷 모양인지 본다. 문제가 있으면 사람이 읽을 문장을 돌려준다(비어 있으면 통과). */
-export function snapshotErrors(input: unknown): string[] {
+/**
+ * 받은 것이 스냅샷 모양인지 본다. 문제가 있으면 사람이 읽을 문장을 돌려준다(비어 있으면 통과).
+ * 미리보기(preview)는 관리자 테스트 탭이 보내는 초안이다 — 릴리스 번호가 없고, 시작 노드가 없는 흐름도 받는다(엔진이 「시작 노드가 없어요」라고 알린다).
+ */
+export function snapshotErrors(input: unknown, { preview = false }: { preview?: boolean } = {}): string[] {
   if (!isObject(input)) return ['스냅샷은 JSON 객체여야 합니다.'];
   const errors: string[] = [];
   if (!isText(input.botId) || !/^[A-Za-z0-9_]{1,40}$/.test(input.botId)) errors.push('botId 는 영문 · 숫자 · 밑줄 1~40자여야 합니다.');
-  if (!Number.isInteger(input.release) || (input.release as number) < 1) errors.push('release 는 1 이상의 정수여야 합니다.');
+  if (!preview && (!Number.isInteger(input.release) || (input.release as number) < 1)) errors.push('release 는 1 이상의 정수여야 합니다.');
   if (!isText(input.name) || !input.name.trim()) errors.push('name(봇 이름)이 비어 있습니다.');
   if (!isObject(input.skin)) errors.push('skin 이 없습니다.');
   if (!isObject(input.intro) || typeof input.intro.use !== 'boolean' || !Array.isArray(input.intro.menus)) errors.push('intro 의 모양이 맞지 않습니다(use · menus).');
@@ -53,9 +66,31 @@ export function snapshotErrors(input: unknown): string[] {
       ids.add(f.id);
       const g = f.graph;
       if (!isObject(g) || !Array.isArray(g.nodes) || !Array.isArray(g.edges)) errors.push(`흐름 「${f.name}」에 그래프(nodes · edges)가 없습니다.`);
-      else if (g.nodes.filter((n) => isObject(n) && n.type === 'start').length !== 1) errors.push(`흐름 「${f.name}」의 시작 노드가 하나가 아닙니다.`);
+      else if (!preview && g.nodes.filter((n) => isObject(n) && n.type === 'start').length !== 1) errors.push(`흐름 「${f.name}」의 시작 노드가 하나가 아닙니다.`);
     });
   }
+  if (input.knowledge !== undefined) errors.push(...knowledgeErrors(input.knowledge));
+  return errors;
+}
+
+const HASH = /^[0-9a-f]{64}$/;
+
+function knowledgeErrors(k: unknown): string[] {
+  if (!isObject(k) || !Array.isArray(k.docs) || !Array.isArray(k.chunks)) return ['knowledge 에는 docs · chunks 배열이 있어야 합니다.'];
+  const errors: string[] = [];
+  const docIds = new Set<string>();
+  k.docs.forEach((d, i) => {
+    if (!isObject(d) || !isText(d.id) || !isText(d.title) || !Number.isInteger(d.ver)) { errors.push(`knowledge.docs[${i}] 의 모양이 맞지 않습니다(id · title · ver).`); return; }
+    if (docIds.has(d.id)) errors.push(`지식 문서 id 가 겹칩니다: ${d.id}`);
+    docIds.add(d.id);
+  });
+  const chunkIds = new Set<string>();
+  k.chunks.forEach((c, i) => {
+    if (!isObject(c) || !isText(c.id) || !isText(c.doc) || !isText(c.heading) || !isText(c.text) || !isText(c.hash) || !HASH.test(c.hash)) { errors.push(`knowledge.chunks[${i}] 의 모양이 맞지 않습니다(id · doc · heading · text · hash).`); return; }
+    if (!docIds.has(c.doc)) errors.push(`조각 ${c.id} 의 문서 「${c.doc}」가 docs 에 없습니다.`);
+    if (chunkIds.has(c.id)) errors.push(`조각 id 가 겹칩니다: ${c.id}`);
+    chunkIds.add(c.id);
+  });
   return errors;
 }
 
@@ -67,7 +102,7 @@ export function toBot(s: Snapshot): Bot {
     entities: s.entities, nlu: s.nlu, contexts: [], history: [], evals: [], evalRun: null,
     flows: s.flows.map((f) => {
       const graph = normalizeGraph(structuredClone(f.graph));
-      return { id: f.id, name: f.name, kind: f.kind, active: true, graph, saved: graph, savedName: f.name, live: { ver: f.ver, graph, at: '' }, updated: '', dirty: false };
+      return { id: f.id, name: f.name, kind: f.kind, active: f.active ?? true, graph, saved: graph, savedName: f.name, live: { ver: f.ver, graph, at: '' }, updated: '', dirty: false };
     }),
   };
 }

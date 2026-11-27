@@ -1,5 +1,5 @@
 // 그래프 도우미 · 노드 크기 · 자동 정렬 · AI/템플릿용 그래프 만들기 · 버전 표시.
-import { DOCS, defaultCfg, portsOf } from './catalog.ts';
+import { defaultCfg, portsOf } from './catalog.ts';
 import type { Cfg, Flow, FlowKind, GEdge, GNode, Graph, NodeType } from './types.ts';
 import { clone, newId } from './util.ts';
 
@@ -150,7 +150,7 @@ export function buildRefundHandoff(): Graph {
 export function buildFallback(): Graph {
   const b = GB();
   const s = b.n('start', '이해 못 한 발화', { event: '인텐트로 분류되지 않은 발화' }, 40, 60);
-  const d = b.n('doc', '문서에서 찾기', { sources: DOCS.map((x) => x.name), threshold: 0.75 }, 300, 40);
+  const d = b.n('doc', '문서에서 찾기', { sources: [] }, 300, 40);
   const m = b.n('message', '모름 안내', { text: '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.' }, 580, 160);
   const e = b.n('end', '끝', { text: '' }, 860, 180);
   b.e(s, '다음', d); b.e(d, '근거 없음', m); b.e(m, '다음', e);

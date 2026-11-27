@@ -2,9 +2,12 @@
 // 계약은 botstudio-docker/docs/설계_MSA_전환.md 의 계약 1(공개 스냅샷) · 계약 2(대화 API)다.
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
-import { apply, NotApplicable, start, view, type Input } from './conversation.ts';
+import { apply, classifyTexts, NotApplicable, start, startPreview, view, type Input } from './conversation.ts';
 import { setHashKey } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
+import { EmbeddingError } from './knowledge/embedder.ts';
+import type { KnowledgeService } from './knowledge/service.ts';
+import { PreviewSessions, type PreviewOptions } from './preview.ts';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
 import { snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
 import { Conflict, type Store } from './store/store.ts';
@@ -18,9 +21,16 @@ export interface AppOptions {
   rateLimit?: RateLimitOptions;
   /** 앞에 둔 프록시의 수. 1 이상이면 X-Forwarded-For 에서 고객 주소를 읽는다 */
   trustProxyHops?: number;
+  /** 미리보기 대화(관리자 테스트 탭)를 얼마나 · 몇 개까지 들고 있을지 */
+  preview?: PreviewOptions;
+  /** 지식 검색과 답 생성 — 릴리스에 실린 문서 조각에서 찾고 언어 모델이 답한다(knowledge/service.ts) */
+  knowledge: KnowledgeService;
 }
 
 const MAX_TEXT_LENGTH = 500;
+const MAX_CLASSIFY_TEXTS = 100;
+/** 릴리스 · 미리보기 스냅샷의 최대 크기 — 지식 문서 조각이 실린다 */
+const RELEASE_BODY_LIMIT = 20 * 1024 * 1024;
 const INPUT_TYPES = 'text · choice · form · form_exit · send_code · check_code · pick';
 
 const fail = (reply: FastifyReply, status: number, message: string, errors?: string[]) => reply.code(status).send({ message, ...(errors ? { errors } : {}) });
@@ -78,7 +88,16 @@ export function parseInput(body: unknown): Input | string[] {
   }
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0 }: AppOptions): FastifyInstance {
+/** 시험 상황 — 도구 id(와 'handoff')마다 돌려줄 결과 이름. 모양이 틀리면 null */
+function toolResultsOf(value: unknown): Record<string, string> | null {
+  if (value === undefined) return {};
+  const isTextMap = typeof value === 'object' && value !== null && !Array.isArray(value) && Object.values(value).every((v) => typeof v === 'string');
+  return isTextMap ? { ...(value as Record<string, string>) } : null;
+}
+
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge }: AppOptions): FastifyInstance {
+  /** 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다) */
+  const knowledgeOf = (snapshot: Snapshot) => knowledge.knowledgeFor(snapshot);
   // 프록시를 몇 단계 믿을지: 가까운 쪽부터 trustProxyHops 개의 주소는 프록시로 보고, 그 바로 앞 주소를 고객 주소로 쓴다
   const trustProxy = (_address: string, hop: number) => hop < trustProxyHops;
   const app = Fastify({ logger, bodyLimit: 2 * 1024 * 1024, trustProxy });
@@ -115,7 +134,8 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
   });
   app.setNotFoundHandler((_request, reply) => fail(reply, 404, '없는 주소입니다.'));
 
-  app.get('/health', async () => ({ ok: true, service: 'botstudio-runtime', node: process.version }));
+  // 지식 검색이 진짜 모델을 쓰는지(키는 보여 주지 않는다)
+  app.get('/health', async () => ({ ok: true, service: 'botstudio-runtime', node: process.version, knowledge: knowledge.describe() }));
 
   /* ── 내부 API: 설계 서비스가 공개 스냅샷을 넘긴다 ── */
   app.register(async (internal) => {
@@ -123,17 +143,26 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       if (!sameSecret(request.headers['x-internal-secret'], internalSecret)) return fail(reply, 401, '내부 호출에는 올바른 X-Internal-Secret 이 필요합니다.');
     });
 
-    internal.put<{ Params: { botId: string; release: string } }>('/bots/:botId/releases/:release', async (request, reply) => {
+    // 릴리스에는 지식 문서의 조각까지 실리므로 대화 API 보다 크게 받는다
+    internal.put<{ Params: { botId: string; release: string } }>('/bots/:botId/releases/:release', { bodyLimit: RELEASE_BODY_LIMIT }, async (request, reply) => {
       const errors = snapshotErrors(request.body);
       if (errors.length) return fail(reply, 422, '스냅샷의 모양이 맞지 않습니다.', errors);
       const snapshot = request.body as Snapshot;
       if (snapshot.botId !== request.params.botId || String(snapshot.release) !== request.params.release) {
         return fail(reply, 422, '주소의 봇 · 릴리스와 본문의 botId · release 가 다릅니다.');
       }
+      // 처음 보는 지식 조각을 임베딩해 둔다. 못 하면 받지 않는다 — 설계 서비스가 이유를 보여 주고 다시 보낸다
+      let prepared: { chunks: number; embedded: number };
+      try {
+        prepared = await knowledge.prepare(snapshot);
+      } catch (error) {
+        if (error instanceof EmbeddingError) return fail(reply, 503, `지식 문서를 임베딩하지 못해 릴리스를 받지 않았습니다. ${error.message}`);
+        throw error;
+      }
       bots.delete(`${snapshot.botId}:${snapshot.release}`);
       const current = await store.putRelease(snapshot);
       // 늦게 도착한 옛 릴리스도 받아 두지만(그 버전으로 하던 대화가 있을 수 있다), 「지금 것」은 번호가 가장 큰 것이다
-      return { botId: snapshot.botId, release: snapshot.release, current, serving: current === snapshot.release };
+      return { botId: snapshot.botId, release: snapshot.release, current, serving: current === snapshot.release, knowledge: prepared };
     });
 
     // 실행 서비스가 가진 봇과 지금 릴리스 — 설계 서비스가 지운 봇이 남아 있는지 견줄 때 본다
@@ -150,6 +179,71 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     internal.get<{ Params: { botId: string } }>('/bots/:botId/release', async (request) => {
       const snapshot = await store.currentRelease(request.params.botId);
       return { botId: request.params.botId, current: snapshot ? snapshot.release : null };
+    });
+
+    /* ── 미리보기: 관리자 테스트 탭이 설계 서비스를 거쳐 부른다. 공개 전 초안을 같은 엔진으로 돌리고 실행 기록을 함께 돌려준다 ── */
+    const previews = new PreviewSessions(preview);
+    const bodyOf = (body: unknown) => (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+
+    internal.post('/preview/sessions', { bodyLimit: RELEASE_BODY_LIMIT }, async (request, reply) => {
+      const body = bodyOf(request.body);
+      const errors = snapshotErrors(body.snapshot, { preview: true });
+      if (errors.length) return fail(reply, 422, '미리보기 스냅샷의 모양이 맞지 않습니다.', errors);
+      const toolResults = toolResultsOf(body.toolResults);
+      if (!toolResults) return fail(reply, 422, 'toolResults 는 도구 이름과 결과 이름의 묶음이어야 합니다.');
+      const bot = toBot(body.snapshot as Snapshot);
+      const from = typeof body.from === 'string' && body.from ? body.from : null;
+      if (from && !bot.flows.some((f) => f.id === from)) return fail(reply, 422, `시작할 흐름 「${from}」이 스냅샷에 없습니다.`);
+      const snapshot = body.snapshot as Snapshot;
+      const record = previews.create(bot, await startPreview(bot, from, toolResults, knowledgeOf(snapshot)), knowledgeOf(snapshot));
+      return reply.code(201).send({ sessionId: record.id, ...view(bot, record.state, { debug: true }) });
+    });
+
+    internal.post<{ Params: { sessionId: string } }>('/preview/sessions/:sessionId/input', async (request, reply) => {
+      const body = bodyOf(request.body);
+      const input = parseInput(body.input);
+      if (Array.isArray(input)) return fail(reply, 422, '입력의 모양이 맞지 않습니다.', input);
+      const toolResults = toolResultsOf(body.toolResults);
+      if (!toolResults) return fail(reply, 422, 'toolResults 는 도구 이름과 결과 이름의 묶음이어야 합니다.');
+      const record = previews.get(request.params.sessionId);
+      if (!record) return fail(reply, 404, '미리보기 대화가 끝났거나 오래되어 지워졌어요. 처음부터 다시 시작해 주세요.');
+      if (record.busy) return fail(reply, 409, '앞의 입력을 아직 처리하고 있어요.');
+      record.busy = true;
+      try {
+        // 시험 상황은 테스트 중에도 바꿀 수 있다 — 보낸 것이 있으면 이번 입력부터 쓴다
+        if (body.toolResults !== undefined) record.state.toolResults = toolResults;
+        await apply(record.bot, record.state, input, record.knowledge);
+      } catch (error) {
+        if (error instanceof NotApplicable) return fail(reply, 409, error.message);
+        throw error;
+      } finally {
+        record.busy = false;
+      }
+      return view(record.bot, record.state, { debug: true });
+    });
+
+    // 검색 시험 — 관리자 지식 화면. 찾은 조각(뜻 · 낱말 · 섞은 점수)과 만든 답을 함께 돌려준다
+    internal.post('/preview/knowledge', { bodyLimit: RELEASE_BODY_LIMIT }, async (request, reply) => {
+      const body = bodyOf(request.body);
+      const errors = snapshotErrors(body.snapshot, { preview: true });
+      if (errors.length) return fail(reply, 422, '미리보기 스냅샷의 모양이 맞지 않습니다.', errors);
+      const query = typeof body.query === 'string' ? body.query.trim() : '';
+      if (!query || query.length > MAX_TEXT_LENGTH) return fail(reply, 422, `query 에 1~${MAX_TEXT_LENGTH}자의 질문을 넣어 주세요.`);
+      const minScore = typeof body.minScore === 'number' && body.minScore > 0 && body.minScore < 1 ? body.minScore : undefined;
+      return { ...await knowledge.probe(body.snapshot as Snapshot, query, { minScore }), service: knowledge.describe() };
+    });
+
+    internal.post('/preview/classify', { bodyLimit: RELEASE_BODY_LIMIT }, async (request, reply) => {
+      const body = bodyOf(request.body);
+      const errors = snapshotErrors(body.snapshot, { preview: true });
+      if (errors.length) return fail(reply, 422, '미리보기 스냅샷의 모양이 맞지 않습니다.', errors);
+      const texts = body.texts;
+      if (!Array.isArray(texts) || !texts.every((t) => typeof t === 'string')) return fail(reply, 422, 'texts 는 문장 배열이어야 합니다.');
+      if (texts.length > MAX_CLASSIFY_TEXTS) return fail(reply, 422, `한 번에 ${MAX_CLASSIFY_TEXTS}문장까지 볼 수 있습니다.`);
+      if (texts.some((t) => t.length > MAX_TEXT_LENGTH)) return fail(reply, 422, `문장은 ${MAX_TEXT_LENGTH}자까지 볼 수 있습니다.`);
+      const snapshot = body.snapshot as Snapshot;
+      // 나누기 확인은 문장이 많을 수 있어 모델을 부르지 않는다 — 문서로 가는지만 보고, 답 대신 가장 가까운 조각을 돌려준다
+      return { results: await classifyTexts(toBot(snapshot), texts, knowledge.knowledgeFor(snapshot, { generate: false })) };
     });
   }, { prefix: '/internal' });
 
@@ -181,7 +275,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const snapshot = await store.currentRelease(request.params.botId);
       if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
       const bot = botOf(snapshot);
-      const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: start(bot, snapshot.intro.use) };
+      const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: await start(bot, snapshot.intro.use, knowledgeOf(snapshot)) };
       await store.createSession(record);
       return reply.code(201).send({ sessionId: record.id, release: record.release, ...view(bot, record.state) });
     });
@@ -195,7 +289,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       if (!snapshot) return fail(reply, 409, '이 대화가 쓰던 버전을 더 이상 찾을 수 없어요. 새로 시작해 주세요.');
       const bot = botOf(snapshot);
       try {
-        apply(bot, record.state, input);
+        await apply(bot, record.state, input, knowledgeOf(snapshot));
         await store.saveSession(record);
       } catch (error) {
         if (error instanceof NotApplicable || error instanceof Conflict) return fail(reply, 409, error.message);

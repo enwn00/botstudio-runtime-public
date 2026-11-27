@@ -1170,11 +1170,10 @@
             "id": "n4u",
             "cfg": {
               "sources": [
-                "환불규정.pdf",
-                "이용안내.pdf",
-                "요금표.pdf"
-              ],
-              "threshold": 0.75
+                "refund_policy",
+                "usage_guide",
+                "price_table"
+              ]
             },
             "type": "doc",
             "title": "문서에서 찾기"
@@ -1257,5 +1256,152 @@
         ]
       }
     }
-  ]
+  ],
+  "knowledge": {
+    "docs": [
+      {
+        "id": "refund_policy",
+        "title": "환불 규정",
+        "ver": 1
+      },
+      {
+        "id": "usage_guide",
+        "title": "이용 안내",
+        "ver": 1
+      },
+      {
+        "id": "price_table",
+        "title": "요금표",
+        "ver": 1
+      }
+    ],
+    "chunks": [
+      {
+        "id": "refund_policy#1",
+        "doc": "refund_policy",
+        "heading": "환불 규정",
+        "text": "이 규정은 가상의 공유오피스 회의실 · 라운지 예약에 적용됩니다. 예시 데이터이며 실제 회사의 규정이 아닙니다.",
+        "hash": "394ffb980e3a96d7421cebb611ae5e96d910ba53eda8e20cb7332049ccfcea45"
+      },
+      {
+        "id": "refund_policy#2",
+        "doc": "refund_policy",
+        "heading": "환불 규정 › 제1조 적용 범위",
+        "text": "회의실 예약, 라운지 일일권, 정기 회원권 결제에 적용합니다. 제휴 할인으로 결제한 건은 제휴처 규정이 먼저입니다.",
+        "hash": "f5f7be3b2b27da600cad945cd95729de0f0e393d88c88064a69607ad6b8bb4c5"
+      },
+      {
+        "id": "refund_policy#3",
+        "doc": "refund_policy",
+        "heading": "환불 규정 › 제2조 예약 변경 · 취소 수수료",
+        "text": "예약 시작 24시간 전까지는 수수료 없이 날짜와 시간을 바꾸거나 취소할 수 있고, 결제한 금액 전부를 돌려드립니다.\n예약 시작 24시간 이내에 바꾸거나 취소하면 이용 요금의 50%를 수수료로 받고 나머지를 돌려드립니다.\n예약 시작 시각이 지난 뒤에는 바꾸거나 취소할 수 없고, 돌려드리지 않습니다(노쇼).",
+        "hash": "b5d82d9d58f765ac4624965173691a4cb461f46339d4c7f90cceecb5cf263771"
+      },
+      {
+        "id": "refund_policy#4",
+        "doc": "refund_policy",
+        "heading": "환불 규정 › 제3조 환불 방법과 기간",
+        "text": "결제한 수단으로 돌려드립니다. 카드는 취소 후 3~5영업일, 계좌이체는 2영업일 안에 들어갑니다.\n포인트로 결제한 부분은 포인트로 바로 돌려드립니다.",
+        "hash": "c658cfac686798c14fcc6ce4ec4ef293c3a7e1d03f7a01c20fe7f4babb2ba861"
+      },
+      {
+        "id": "refund_policy#5",
+        "doc": "refund_policy",
+        "heading": "환불 규정 › 제4조 정기 회원권 해지",
+        "text": "정기 회원권은 다음 결제일 3일 전까지 앱에서 해지하면 다음 달부터 결제되지 않습니다.\n이미 결제한 달의 남은 기간은 일할 계산해 돌려드리지 않고, 그 달 말일까지 이용할 수 있습니다.",
+        "hash": "77e4ad92c7671daed6e4c9caa40f9d118b9e35aede27e3fd06a16ece73b6e5c6"
+      },
+      {
+        "id": "refund_policy#6",
+        "doc": "refund_policy",
+        "heading": "환불 규정 › 제5조 예외 — 전액 환불",
+        "text": "태풍 · 지진 같은 천재지변, 정전 · 냉난방 고장처럼 시설 문제로 이용하지 못한 경우에는 시점과 상관없이 전액 돌려드립니다.\n이 경우 고객센터에 예약번호와 함께 알려 주시면 확인 후 처리합니다.",
+        "hash": "387652128dffda3b5284e46b4fcf6d7f3155c06144bd7cf4723651030d62e837"
+      },
+      {
+        "id": "usage_guide#1",
+        "doc": "usage_guide",
+        "heading": "이용 안내",
+        "text": "가상의 공유오피스 이용 안내입니다. 예시 데이터이며 실제 지점 정보가 아닙니다.",
+        "hash": "87cf176262f132fa90aac95bdfc2a7bcb5b24c6117a2f09abfb51aa9e2645e13"
+      },
+      {
+        "id": "usage_guide#2",
+        "doc": "usage_guide",
+        "heading": "이용 안내 › 운영 시간",
+        "text": "모든 지점은 평일 오전 8시부터 오후 10시까지, 토요일은 오전 10시부터 오후 6시까지 운영합니다.\n일요일과 공휴일은 쉽니다. 정기 회원은 회원 카드로 24시간 출입할 수 있습니다.",
+        "hash": "b69d69ed7c8c392fe48554aa36c929d544f0463f3527521e60582066dbccf9e4"
+      },
+      {
+        "id": "usage_guide#3",
+        "doc": "usage_guide",
+        "heading": "이용 안내 › 주차",
+        "text": "건물 지하 주차장을 쓸 수 있고, 회의실을 예약한 고객은 2시간까지 무료입니다.\n2시간이 넘으면 30분마다 1,000원이 붙습니다. 판교점은 건물 사정으로 1시간까지만 무료입니다.\n안내 데스크에서 차량 번호를 등록하면 무료 시간이 적용됩니다.",
+        "hash": "b75853b15264de1330f6c1a7b89875c62e834c2bebe19ff674c95589711bb5b6"
+      },
+      {
+        "id": "usage_guide#4",
+        "doc": "usage_guide",
+        "heading": "이용 안내 › 와이파이",
+        "text": "각 층 안내판에 네트워크 이름과 비밀번호가 있습니다. 손님용 네트워크는 회의실 예약 시간 동안만 쓸 수 있습니다.",
+        "hash": "275b4f9ad1ae73cca86186c97e034b36cc8891352a8297be4c97ee4ff2c0b57a"
+      },
+      {
+        "id": "usage_guide#5",
+        "doc": "usage_guide",
+        "heading": "이용 안내 › 출입",
+        "text": "처음 오시면 1층 안내 데스크에서 예약 확인 후 출입 카드를 받습니다. 앱의 QR 코드로도 출입할 수 있습니다.",
+        "hash": "e9becd883d51b68f0581f99843b11713e1aeb04ed23a1b71d64d31c371d2735b"
+      },
+      {
+        "id": "usage_guide#6",
+        "doc": "usage_guide",
+        "heading": "이용 안내 › 회의실 비품",
+        "text": "모든 회의실에 모니터, 화이트보드, 화상회의 카메라가 있습니다. 노트북 연결용 HDMI · USB-C 케이블은 안내 데스크에서 빌려 드립니다.",
+        "hash": "a91a8f7333cecbaf628edd6d7bcce90cbe696663c86209c924f0e366957f9f8f"
+      },
+      {
+        "id": "usage_guide#7",
+        "doc": "usage_guide",
+        "heading": "이용 안내 › 분실물",
+        "text": "분실물은 안내 데스크에서 2주 동안 보관합니다. 고객센터로 이용한 날짜와 지점을 알려 주세요.",
+        "hash": "f023ce4ebc805ec287e1dfd2af888af0e2e342887b93501b9cf5f169aba9d755"
+      },
+      {
+        "id": "price_table#1",
+        "doc": "price_table",
+        "heading": "요금표",
+        "text": "가상의 공유오피스 요금입니다. 예시 데이터입니다. 모든 금액은 부가세 포함입니다.",
+        "hash": "eb8ddbd1a49afa69f1a0e50431a6ba5c8500c6eabc2815a39ecaeb25aea0146d"
+      },
+      {
+        "id": "price_table#2",
+        "doc": "price_table",
+        "heading": "요금표 › 회의실 요금",
+        "text": "소회의실(4인)은 1시간에 20,000원, 중회의실(8인)은 35,000원, 대회의실(16인)은 60,000원입니다.\n30분 단위로 예약할 수 있고, 최소 1시간부터 예약합니다.",
+        "hash": "4e0832c2c0fe7594595bdc23834b4f1fea14998d0cf8c76ccb567716bc6aad1a"
+      },
+      {
+        "id": "price_table#3",
+        "doc": "price_table",
+        "heading": "요금표 › 정기 회원 할인",
+        "text": "정기 회원은 회의실 요금을 10% 할인받고, 매달 회의실 4시간을 무료로 씁니다(다음 달로 넘어가지 않음).",
+        "hash": "734878b2888565a910eb186524f4f70af94fa58d1c0439213bf50441dcdf8f0a"
+      },
+      {
+        "id": "price_table#4",
+        "doc": "price_table",
+        "heading": "요금표 › 라운지 일일권",
+        "text": "라운지 일일권은 15,000원이고, 운영 시간 안에서 하루 동안 자유석을 씁니다.",
+        "hash": "0e51322d7903580ca6777e0e9e07e7690217d99f0bd15a045510b2b27dc08982"
+      },
+      {
+        "id": "price_table#5",
+        "doc": "price_table",
+        "heading": "요금표 › 부가 서비스",
+        "text": "흑백 인쇄는 장당 100원, 컬러 인쇄는 장당 500원입니다. 사물함은 한 달에 10,000원입니다.",
+        "hash": "062e5448adf82bbb4278d234abbd2bd35d20959db1bbd45f5889e4027984fcc7"
+      }
+    ]
+  }
 }

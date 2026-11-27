@@ -1,20 +1,46 @@
-// 지금 처리하는 봇.
-// 엔진은 입력 하나를 처음부터 끝까지 동기적으로 처리한다(중간에 await 가 없다). 그래서 요청마다 withBot 으로 봇을 걸어 두면
-// 다른 요청과 섞이지 않는다. 화면에 있던 엔진을 고치지 않고 옮기려고 이 방식을 골랐다.
+// 지금 처리하는 봇과, 그 봇이 문서를 찾는 곳(지식).
+// 엔진은 문서 검색 · 언어 모델처럼 기다려야 하는 일을 하므로 입력 하나를 처리하는 중간에 await 가 있다.
+// 그래서 「지금 봇」을 모듈 전역 변수가 아니라 AsyncLocalStorage 에 둔다 — 동시에 들어온 다른 요청과 섞이지 않는다.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac } from 'node:crypto';
 import type { Bot } from './types.ts';
 
-let current: Bot | null = null;
+/**
+ * 문서에서 찾은 답 하나.
+ * answer 는 고객에게 보일 답, source 는 대표 근거(「환불 규정 › 제2조 …」), sources 는 인용한 근거 전부,
+ * label 은 짧은 이름(문서 제목), score 는 근거가 질문과 얼마나 가까운지다.
+ */
+export interface DocReply { answer: string; label: string; source: string; sources: string[]; score: number }
 
-export function withBot<T>(bot: Bot, fn: () => T): T {
-  const previous = current;
-  current = bot;
-  try { return fn(); } finally { current = previous; }
+/** 찾은 결과와, 실행 기록에 남길 줄(어느 조각이 몇 점이었는지, 왜 답하지 않았는지) */
+export interface DocLookup { reply: DocReply | null; notes: string[] }
+
+/**
+ * 문서를 찾는 곳. 근거가 약하면 답하지 않는다(reply 가 null).
+ * minScore 는 「근거가 약하다」의 기준(없으면 기본값), sources 가 있으면 그 문서들 안에서만 찾는다.
+ */
+export interface Knowledge {
+  find(query: string, options?: { minScore?: number; sources?: string[] | null }): Promise<DocLookup>;
 }
 
-export const curBot = (): Bot => {
-  if (!current) throw new Error('withBot 밖에서 엔진을 불렀습니다');
-  return current;
+interface Scope { bot: Bot; knowledge?: Knowledge }
+const scope = new AsyncLocalStorage<Scope>();
+
+/** fn 안에서(그 안의 await 뒤에서도) curBot() · curKnowledge() 가 이 봇 · 지식을 돌려준다. 그리기만 할 때는 지식이 없어도 된다 */
+export function withBot<T>(bot: Bot, fn: () => T, knowledge?: Knowledge): T {
+  return scope.run({ bot, knowledge }, fn);
+}
+
+const current = (): Scope => {
+  const s = scope.getStore();
+  if (!s) throw new Error('withBot 밖에서 엔진을 불렀습니다');
+  return s;
+};
+export const curBot = (): Bot => current().bot;
+export const curKnowledge = (): Knowledge => {
+  const k = current().knowledge;
+  if (!k) throw new Error('지식 없이 문서를 찾으려 했습니다 — withBot 에 지식을 넘겨 주세요');
+  return k;
 };
 export const flowById = (id: string) => curBot().flows.find((f) => f.id === id);
 

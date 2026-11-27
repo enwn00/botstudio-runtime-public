@@ -15,6 +15,23 @@ export interface Config {
   sessionIdleHours: number;
   /** 오래된 세션을 몇 분마다 찾아 지우는지 */
   sessionSweepMinutes: number;
+  /** 답을 만드는 언어 모델. 키가 없으면 가짜(가장 가까운 조각을 그대로 옮김) */
+  llm: { provider: 'anthropic' | 'fake'; apiKey: string; model: string; effort: Effort; timeoutMs: number };
+  /** 임베딩. 키가 없으면 가짜(글자 조각 해시 벡터) */
+  embedding: { provider: 'voyage' | 'fake'; apiKey: string; model: string; dim: number };
+  /** 「근거가 약하다」의 기준(코사인 유사도). 없으면 임베딩 모델의 기본값 */
+  knowledgeMinScore?: number;
+}
+
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** 이름 있는 고르기 값을 읽는다. 키가 있으면 진짜, 없으면 가짜가 기본이다 */
+function choice<T extends string>(env: NodeJS.ProcessEnv, key: string, allowed: T[], fallback: T): T {
+  const raw = (env[key] ?? '').trim();
+  if (!raw) return fallback;
+  if (!allowed.includes(raw as T)) throw new Error(`${key} 는 ${allowed.join(' · ')} 중 하나여야 합니다(지금 값: ${raw}).`);
+  return raw as T;
 }
 
 /** 0 이상의 정수인 환경 값을 읽는다. 비어 있으면 기본값, 숫자가 아니면 사람이 읽을 문장으로 멈춘다 */
@@ -26,11 +43,22 @@ function wholeNumber(env: NodeJS.ProcessEnv, key: string, fallback: number): num
   return value;
 }
 
+/** 0~1 사이의 소수. 비어 있으면 없음 */
+function minScore(env: NodeJS.ProcessEnv): number | undefined {
+  const raw = (env.KNOWLEDGE_MIN_SCORE ?? '').trim();
+  if (!raw) return undefined;
+  const value = Number(raw);
+  if (!(value > 0 && value < 1)) throw new Error(`KNOWLEDGE_MIN_SCORE 는 0 과 1 사이의 소수여야 합니다(지금 값: ${raw}).`);
+  return value;
+}
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const internalSecret = env.INTERNAL_SECRET ?? '';
   if (internalSecret.length < 16) throw new Error('INTERNAL_SECRET 을 16자 이상으로 넣어 주세요(설계 서비스와 같은 값).');
   const sessionSweepMinutes = wholeNumber(env, 'SESSION_SWEEP_MINUTES', 10);
   if (sessionSweepMinutes < 1) throw new Error('SESSION_SWEEP_MINUTES 는 1 이상이어야 합니다.');
+  if (env.LLM_PROVIDER === 'anthropic' && !env.ANTHROPIC_API_KEY) throw new Error('LLM_PROVIDER=anthropic 이면 ANTHROPIC_API_KEY 를 넣어 주세요.');
+  if (env.EMBEDDING_PROVIDER === 'voyage' && !env.VOYAGE_API_KEY) throw new Error('EMBEDDING_PROVIDER=voyage 이면 VOYAGE_API_KEY 를 넣어 주세요.');
   return {
     host: env.HOST ?? '0.0.0.0',
     port: wholeNumber(env, 'PORT', 3000),
@@ -48,5 +76,19 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // 대화 기록이 아직 없으므로(R5) 세션을 지우면 그 대화는 다시 볼 수 없다 — 그래서 기본은 끔
     sessionIdleHours: wholeNumber(env, 'SESSION_IDLE_HOURS', 0),
     sessionSweepMinutes,
+    llm: {
+      provider: choice(env, 'LLM_PROVIDER', ['anthropic', 'fake'], env.ANTHROPIC_API_KEY ? 'anthropic' : 'fake'),
+      apiKey: env.ANTHROPIC_API_KEY ?? '',
+      model: (env.LLM_MODEL ?? '').trim() || 'claude-opus-5-5',
+      effort: choice(env, 'LLM_EFFORT', EFFORTS, 'low'),
+      timeoutMs: wholeNumber(env, 'LLM_TIMEOUT_MS', 20_000),
+    },
+    embedding: {
+      provider: choice(env, 'EMBEDDING_PROVIDER', ['voyage', 'fake'], env.VOYAGE_API_KEY ? 'voyage' : 'fake'),
+      apiKey: env.VOYAGE_API_KEY ?? '',
+      model: (env.EMBEDDING_MODEL ?? '').trim() || 'voyage-4',
+      dim: wholeNumber(env, 'EMBEDDING_DIM', 1024),
+    },
+    knowledgeMinScore: minScore(env),
   };
 }

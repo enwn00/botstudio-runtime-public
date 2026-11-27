@@ -1,18 +1,21 @@
 // 대화 실행 엔진. botstudio-runtime(대화 실행 서비스)과 botstudio-admin(테스트 탭)에 같은 사본이 있다 — 고칠 때는 두 곳을 같이 고친다.
 // 시나리오 중간에 온 질문은 문서로 답하고 하던 단계로 돌아온다.
-import { ENDABLE, partById, searchDocs, type Reservation } from './catalog.ts';
+import { ENDABLE, partById, type Reservation } from './catalog.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, evalRow, type Branch } from './rules.ts';
-import { curBot, flowById, phoneKey } from './context.ts';
+import { curBot, curKnowledge, flowById, phoneKey } from './context.ts';
 import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
 
 export interface Msg {
   who: 'me' | 'bot' | 'sys' | 'form' | 'list';
   text?: string;
   via?: string;
+  /** 대표 근거(관리자 화면에는 유사도까지) */
   src?: string;
+  /** 답이 인용한 근거 전부 */
+  srcs?: string[];
   tone?: 'warn' | 'err';
   replies?: string[];
   flow?: string;
@@ -59,7 +62,7 @@ export function resetSession(s: Session) {
   Object.assign(s, { msgs: [], vars: { sys_channel: '웹 채팅', sys_today: new Date().toISOString().slice(0, 10) }, wait: null, at: null, stack: [], trace: [], ended: false });
 }
 
-export function sessStart(s: Session, flowId: string | null) {
+export async function sessStart(s: Session, flowId: string | null) {
   resetSession(s);
   const bot = curBot();
   const f = flowId ? flowById(flowId) : bot.flows.find((x) => x.kind === '시작' && x.active);
@@ -68,14 +71,14 @@ export function sessStart(s: Session, flowId: string | null) {
   tr(s, '시작', `「${f.name}」`);
   const st = startOf(gOf(s, f));
   if (!st) { say(s, 'sys', '시작 노드가 없어요.', { tone: 'err' }); return; }
-  run(s, f.id, st.id);
+  await run(s, f.id, st.id);
 }
 
 /** 한 노드를 실행한 결과 — 출구로 나가거나, 기다리거나, 끝나거나, 다른 흐름으로 넘어가거나(jump), 모듈을 부르거나(call), 모듈에서 돌아간다(ret) */
 type StepResult = { port?: string; wait?: boolean; end?: boolean; jump?: string; call?: string; ret?: string };
 const MAX_MODULE_DEPTH = 5;
 
-function run(s: Session, flowId: string, nodeId: string) {
+async function run(s: Session, flowId: string, nodeId: string) {
   s.ended = false; // 새로 달리기 시작하면 「끝남」 표시를 지운다
   let flow = flowById(flowId)!;
   let g = gOf(s, flow);
@@ -84,7 +87,7 @@ function run(s: Session, flowId: string, nodeId: string) {
   while (node) {
     if (++guard > 60) { say(s, 'sys', '60단계를 넘었어요. 같은 곳을 맴도는 연결이 없는지 확인해 주세요.', { tone: 'err' }); s.ended = true; return; }
     s.at = { flow: flow.id, node: node.id };
-    const r: StepResult = step(s, flow, node);
+    const r: StepResult = await step(s, flow, node);
     if (r.wait) return;
     if (r.end) { s.wait = null; s.ended = true; return; }
     if (r.call) {
@@ -124,15 +127,15 @@ function run(s: Session, flowId: string, nodeId: string) {
   }
 }
 
-function follow(s: Session, flowId: string, nodeId: string, port: string) {
+async function follow(s: Session, flowId: string, nodeId: string, port: string) {
   const flow = flowById(flowId)!, g = gOf(s, flow), node = g.nodes.find((n) => n.id === nodeId)!;
   tr(s, '출구', `${node.title} → ${port}`);
   const e = edgeFrom(g, nodeId, port);
   if (!e) { say(s, 'sys', `「${node.title}」의 「${port}」 출구가 비어 있어 대화가 끝났어요.`, { tone: 'warn' }); s.wait = null; s.ended = true; return; }
-  run(s, flowId, e.to);
+  await run(s, flowId, e.to);
 }
 
-function step(s: Session, flow: Flow, n: GNode): StepResult {
+async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
   const c = n.cfg || {};
   const via = `${flow.name} › ${n.title}`;
   switch (n.type) {
@@ -168,9 +171,12 @@ function step(s: Session, flow: Flow, n: GNode): StepResult {
       s.wait = { type: 'list', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
     }
     case 'doc': {
-      const d = searchDocs(String(s.vars.sys_utterance || ''), Number(c.threshold) || 0.75, c.sources);
-      if (d) { s.vars.rag_answer = d.answer; say(s, 'bot', d.answer, { src: `${d.name} ${d.where} · 유사도 ${d.score}`, via }); tr(s, '문서', `${d.name} (${d.score})`); return { port: '답함' }; }
-      tr(s, '문서', `근거 없음(기준 ${c.threshold})`); return { port: '근거 없음' };
+      // 기준(minScore)을 비워 두면 봇의 기본 기준을 쓴다. 예전 그래프의 threshold 는 낱말 흉내 검색의 고정 점수 기준이라 쓰지 않는다
+      const minScore = typeof c.minScore === 'number' && c.minScore > 0 ? c.minScore : undefined;
+      const { reply: d, notes } = await curKnowledge().find(String(s.vars.sys_utterance || ''), { minScore, sources: c.sources });
+      notes.forEach((note) => tr(s, '검색', note));
+      if (d) { s.vars.rag_answer = d.answer; say(s, 'bot', d.answer, { src: `${d.source} · 유사도 ${d.score}`, srcs: d.sources, via }); tr(s, '문서', `${d.label} (${d.score})`); return { port: '답함' }; }
+      tr(s, '문서', '근거 없음'); return { port: '근거 없음' };
     }
     case 'handoff': {
       const res = s.toolResults.handoff || '연결됨';
@@ -210,15 +216,15 @@ function abandon(s: Session) {
   tr(s, '중단', '다른 흐름으로 바뀜');
 }
 
-export function choose(s: Session, label: string, typed = false) {
+export async function choose(s: Session, label: string, typed = false) {
   const w = s.wait;
-  if (w && w.type === 'confirm') { userText(s, label); return; }
+  if (w && w.type === 'confirm') { await userText(s, label); return; }
   if (!w || w.type !== 'choice') return;
   const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node)!;
   if (!typed) say(s, 'me', label);
   if (n.cfg.saveTo) s.vars[n.cfg.saveTo] = label;
   s.wait = null;
-  follow(s, w.flow, w.node, label);
+  await follow(s, w.flow, w.node, label);
 }
 
 const startOfFlow = (s: Session, f: Flow) => startOf(gOf(s, f))!.id;
@@ -249,7 +255,7 @@ export function confirmAnswer(text: string): 'yes' | 'no' | null {
 }
 
 /** 되물음에 답했을 때 — 맞다고 하면 처음 한 말로 그 인텐트를 시작하고, 아니라고 하면 처음 한 말을 못 알아들은 것으로 처리한다. */
-function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: string }, yes: boolean) {
+async function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: string }, yes: boolean) {
   s.wait = null;
   s.vars.sys_utterance = w.text;
   if (yes) {
@@ -258,11 +264,11 @@ function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: string }
     tr(s, '되물음', `맞다고 답함 → #${w.intent}`);
     // 바로 시작했을 때와 같게, 처음 한 말에서 뽑은 값으로 슬롯을 채운다
     if (it) fillSlots(s, it, extractEntities(w.text, bot.entities));
-    if (fl) { run(s, fl.id, startOfFlow(s, fl)); return; }
+    if (fl) { await run(s, fl.id, startOfFlow(s, fl)); return; }
     if (it && it.answer) { say(s, 'bot', it.answer, { via: `간편 답변 · #${it.name}` }); return; }
   } else tr(s, '되물음', '아니라고 답함');
   const fb = flowOfKind(bot, '폴백');
-  if (fb) { run(s, fb.id, startOfFlow(s, fb)); return; }
+  if (fb) { await run(s, fb.id, startOfFlow(s, fb)); return; }
   say(s, 'bot', '다시 한번 말씀해 주세요.');
 }
 
@@ -273,7 +279,7 @@ function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: string }
  * 시나리오 중간(입력 폼 · 목록 · 보기에서 기다리는 중)에는 되묻지 않고, 문서로 답한 뒤 하던 단계로 돌아온다.
  * 갈 곳(시나리오 · 간편 답변)이 없는 인텐트는 알아들어도 도울 수 없으므로 되묻지 않고 문서 · 못 알아들음으로 넘긴다.
  */
-export function userText(s: Session, raw: string) {
+export async function userText(s: Session, raw: string) {
   const text = String(raw).trim(); if (!text) return;
   say(s, 'me', text);
   s.vars.sys_utterance = text;
@@ -281,26 +287,28 @@ export function userText(s: Session, raw: string) {
   let w = s.wait;
   if (w && w.type === 'confirm') {
     const answer = confirmAnswer(text);
-    if (answer) { answerConfirm(s, bot, w, answer === 'yes'); return; }
+    if (answer) { await answerConfirm(s, bot, w, answer === 'yes'); return; }
     tr(s, '되물음', '답 대신 다른 말을 함 → 새 문의로 처리');
     s.wait = null; w = null;
   }
   if (w && w.type === 'choice') {
     const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node)!;
     const opt = (n.cfg.options || []).find((o: { label: string }) => o.label === text || text.includes(o.label));
-    if (opt) { choose(s, opt.label, true); return; }
+    if (opt) { await choose(s, opt.label, true); return; }
   }
-  let c = classify(text, bot);
+  let c = await classify(text, bot);
   // 시작 인사의 메뉴에서 기다리는 것은 「시나리오 중간」으로 보지 않는다 — 거기서 한 말은 새 문의다
   const midScenario = !!w && flowById(w.flow)?.kind !== '시작';
   if (c.kind === 'intent') {
     const noWay = !c.flow && !c.it.answer;
     if (noWay || (c.band === 'ask' && midScenario)) {
-      const d = searchDocs(text);
-      c = d ? { kind: 'doc', doc: d, conf: c.conf, ents: c.ents, label: '문서 · ' + d.name }
+      const { reply: d, notes } = await curKnowledge().find(text);
+      notes.forEach((note) => tr(s, '검색', note));
+      c = d ? { kind: 'doc', doc: d, conf: c.conf, ents: c.ents, label: '문서 · ' + d.label }
         : { kind: 'none', conf: c.conf, near: c.intent, ents: c.ents, label: noWay ? `근거 없음 · #${c.intent} 에 연결된 시나리오 · 간편 답변이 없음` : '근거 없음' };
     }
   }
+  (c.notes || []).forEach((note) => tr(s, '검색', note));
   tr(s, '나누기', `「${text}」 → ${c.label}`);
   if (c.ents.length) tr(s, '엔터티', c.ents.map((g) => `@${entityName(bot.entities, g.entity)}=${hideEntity(g.entity, g.value)}`).join(', '));
   if (c.kind === 'intent' && c.band === 'ask') {
@@ -316,25 +324,25 @@ export function userText(s: Session, raw: string) {
   if (c.kind === 'handoff') {
     const hf = flowOfKind(bot, '상담사');
     if (w) abandon(s);
-    if (hf) { run(s, hf.id, startOfFlow(s, hf)); return; }
+    if (hf) { await run(s, hf.id, startOfFlow(s, hf)); return; }
     say(s, 'sys', '상담사 연결 흐름이 없어요.', { tone: 'warn' }); return;
   }
   if (c.kind === 'intent' && c.flow) {
     if (w && w.flow === c.flow.id) { say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 진행하고 있어요.`, { via: '나누기' }); resumePending(s); return; }
     if (w) abandon(s);
     s.stack = [];
-    run(s, c.flow.id, startOfFlow(s, c.flow)); return;
+    await run(s, c.flow.id, startOfFlow(s, c.flow)); return;
   }
   if (w) {
-    if (c.kind === 'doc') say(s, 'bot', c.doc.answer, { src: `${c.doc.name} ${c.doc.where} · 유사도 ${c.doc.score}`, via: '문서 검색 · 하던 단계는 그대로' });
+    if (c.kind === 'doc') say(s, 'bot', c.doc.answer, { src: `${c.doc.source} · 유사도 ${c.doc.score}`, srcs: c.doc.sources, via: '문서 검색 · 하던 단계는 그대로' });
     else if (w.type === 'choice') {
-      if (edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그 외')) { s.wait = null; follow(s, w.flow, w.node, '그 외'); return; }
+      if (edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그 외')) { s.wait = null; await follow(s, w.flow, w.node, '그 외'); return; }
       say(s, 'bot', '보기에서 골라 주세요.', { via: '나누기' });
     } else say(s, 'bot', '문서에서 근거를 찾지 못해서 답하지 않을게요. 하던 단계를 이어 가시거나 「상담사」라고 입력해 주세요.', { via: '근거 없음 · 답하지 않음' });
     resumePending(s); return;
   }
   const fb = flowOfKind(bot, '폴백');
-  if (fb) { s.stack = []; run(s, fb.id, startOfFlow(s, fb)); return; }
+  if (fb) { s.stack = []; await run(s, fb.id, startOfFlow(s, fb)); return; }
   say(s, 'bot', '잘 이해하지 못했어요.');
 }
 
@@ -373,7 +381,7 @@ function acceptedValues(fields: Field[], given: Record<string, string>): Record<
   return out;
 }
 
-export function submitForm(s: Session, mi: number) {
+export async function submitForm(s: Session, mi: number) {
   const m = s.msgs[mi], n = formNodeOf(s, m); if (!n) return;
   m.errors = {};
   const fields = (n.cfg.fields || []) as Field[];
@@ -402,11 +410,11 @@ export function submitForm(s: Session, mi: number) {
   });
   tr(s, '저장', vis.map((f) => f.key).join(', ') + ' (개인정보는 가려서 저장)');
   m.done = true; say(s, 'me', shown.join(' · ')); s.wait = null;
-  follow(s, m.flow!, m.node!, '완료');
+  await follow(s, m.flow!, m.node!, '완료');
 }
 
-export function exitForm(s: Session, mi: number) {
-  const m = s.msgs[mi]; m.done = true; say(s, 'me', '나가기'); s.wait = null; follow(s, m.flow!, m.node!, '나가기');
+export async function exitForm(s: Session, mi: number) {
+  const m = s.msgs[mi]; m.done = true; say(s, 'me', '나가기'); s.wait = null; await follow(s, m.flow!, m.node!, '나가기');
 }
 
 /** 폼에 넣은 번호로 인증번호를 보낸다. 번호 원문은 인증 상태에 남기지 않고 대조 값(phoneKey)만 남긴다. */
@@ -417,22 +425,22 @@ export function sendCode(s: Session, mi: number, key: string) {
 }
 
 /** 받은 인증번호를 확인한다. 인증번호는 대화 상태에 남기지 않는다. */
-export function checkCode(s: Session, mi: number, key: string, code: string) {
+export async function checkCode(s: Session, mi: number, key: string, code: string) {
   const m = s.msgs[mi], vs = m.verify![key];
   if (!vs || !vs.sent) return;
   delete vs.code;
   if (String(code).trim() === '123456') { vs.ok = true; delete m.errors![key]; tr(s, '인증', '확인 완료'); return; }
   vs.tries = (vs.tries || 0) + 1;
-  if (vs.tries >= 3) { m.done = true; s.wait = null; tr(s, '인증', '3회 실패'); follow(s, m.flow!, m.node!, '인증 3회 실패'); }
+  if (vs.tries >= 3) { m.done = true; s.wait = null; tr(s, '인증', '3회 실패'); await follow(s, m.flow!, m.node!, '인증 3회 실패'); }
   else m.errors![key] = '인증번호가 맞지 않아요.';
 }
 
-export function pickItem(s: Session, mi: number, j: number) {
+export async function pickItem(s: Session, mi: number, j: number) {
   const m = s.msgs[mi], it = m.items![j];
   const n = gOf(s, flowById(m.flow!)!).nodes.find((x) => x.id === m.node)!;
   m.chosen = j; m.done = true;
   if (n.cfg.saveTo) s.vars[n.cfg.saveTo] = it.no;
   say(s, 'me', `${it.branch} ${it.room} · ${it.when}`);
   s.wait = null;
-  follow(s, m.flow!, m.node!, '고름');
+  await follow(s, m.flow!, m.node!, '고름');
 }

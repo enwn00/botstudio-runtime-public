@@ -31,11 +31,26 @@ const schemaSteps = (t: Tables): string[] => [
   )`,
   // 오래된 세션을 지울 때 마지막으로 바뀐 시각으로 찾는다
   `ALTER TABLE ${t.sessions} ADD INDEX sessions_updated (updated_at)`,
+  // 지식 조각의 임베딩 벡터 — float32 를 그대로 담는다. MySQL 의 VECTOR 형식은 차원이 칸마다 고정이라(모델마다 다름) 쓰지 않고,
+  // 이 MySQL(커뮤니티판)에는 벡터 거리 함수가 없어 유사도는 실행 서비스의 메모리에서 계산한다(knowledge/search.ts)
+  `CREATE TABLE IF NOT EXISTS ${t.vectors} (
+    hash CHAR(64) NOT NULL,
+    model VARCHAR(80) NOT NULL,
+    vec BLOB NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (hash, model)
+  )`,
 ];
 
-interface Tables { releases: string; sessions: string; migrations: string }
+interface Tables { releases: string; sessions: string; vectors: string; migrations: string }
 
-const tablesOf = (prefix: string): Tables => ({ releases: `${prefix}bot_releases`, sessions: `${prefix}sessions`, migrations: `${prefix}schema_migrations` });
+const tablesOf = (prefix: string): Tables => ({ releases: `${prefix}bot_releases`, sessions: `${prefix}sessions`, vectors: `${prefix}knowledge_vectors`, migrations: `${prefix}schema_migrations` });
+
+/** 한 번에 묻는 · 넣는 벡터 수 */
+const VECTOR_BATCH = 500;
+const toBlob = (v: Float32Array) => Buffer.from(v.buffer, v.byteOffset, v.byteLength);
+/** 버퍼를 복사해 4바이트 경계에 맞춘다(DB 에서 온 버퍼는 경계가 맞지 않을 수 있다) */
+const fromBlob = (b: Buffer) => new Float32Array(Uint8Array.from(b).buffer);
 
 /** MySQL 저장소. 실행 서비스만 쓰는 DB 를 따로 둔다 — 설계 서비스의 DB 와 테이블을 나누지 않는다. */
 export class MysqlStore implements Store {
@@ -129,6 +144,23 @@ export class MysqlStore implements Store {
       );
       removed += result.affectedRows;
       if (result.affectedRows < REMOVE_BATCH) return removed;
+    }
+  }
+
+  async vectors(model: string, hashes: string[]): Promise<Map<string, Float32Array>> {
+    const out = new Map<string, Float32Array>();
+    for (let i = 0; i < hashes.length; i += VECTOR_BATCH) {
+      const part = hashes.slice(i, i + VECTOR_BATCH);
+      const [rows] = await this.pool.query<RowDataPacket[]>(`SELECT hash, vec FROM ${this.t.vectors} WHERE model = ? AND hash IN (?)`, [model, part]);
+      rows.forEach((row) => out.set(String(row.hash), fromBlob(row.vec as Buffer)));
+    }
+    return out;
+  }
+
+  async putVectors(model: string, entries: { hash: string; vector: Float32Array }[]): Promise<void> {
+    for (let i = 0; i < entries.length; i += VECTOR_BATCH) {
+      const rows = entries.slice(i, i + VECTOR_BATCH).map(({ hash, vector }) => [hash, model, toBlob(vector)]);
+      await this.pool.query(`INSERT IGNORE INTO ${this.t.vectors} (hash, model, vec) VALUES ?`, [rows]);
     }
   }
 
