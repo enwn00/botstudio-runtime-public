@@ -22,7 +22,7 @@ export function terms(text: string): string[] {
 /** 그대로 빼는 말 */
 const STOP_WORDS = new Set([
   '좀', '혹시', '그럼', '그러면', '근데', '그런데', '그리고', '그래서', '그래도', '저', '제', '전', '저는', '제가', '나', '내', '난', '내가', '저희', '우리',
-  '이거', '그거', '저거', '이건', '그건', '이게', '그게', '것', '거', '건', '게', '걸', '수', '때', '때문', '때문에', '경우', '대해', '대해서', '대한', '관련', '관련해서',
+  '이거', '그거', '저거', '이건', '그건', '이게', '그게', '것', '거', '건', '게', '걸', '건데', '건데요', '건가요', '건지', '거예요', '거에요', '거죠', '수', '때', '때문', '때문에', '경우', '대해', '대해서', '대한', '관련', '관련해서',
   '정도', '지금', '그냥', '네', '예', '아니', '아니요', '안', '못', '더', '또', '다', '잘', '꼭', '이', '그', '번', '한번',
   '뭐', '뭔', '뭘', '뭐야', '뭐예요', '뭐에요', '뭔가요', '무엇', '무슨', '어떤', '어느', '어디', '어디서', '어디에', '언제', '왜', '누가', '누구',
   '얼마', '얼마나', '얼마예요', '얼마에요', '얼마인가요', '얼만가요', '얼마죠', '몇', '어때', '어때요', '어떤가요',
@@ -78,11 +78,32 @@ export function contentWords(text: string): string[] {
   return out;
 }
 
+/** 낱말을 찾아볼 글 — has 는 그 글의 낱말 조각(terms)에 있는지, text 는 소문자로 바꾼 글 그대로 */
+export interface WordSource { has: (term: string) => boolean; text: string }
+export const wordSource = (text: string): WordSource => { const set = new Set(terms(text)); return { has: (term) => set.has(term), text: text.toLowerCase() }; };
+
+/** 숫자에 단위가 붙은 말(3명 · 2시간 · 1일권) */
+const NUMBER_WITH_UNIT = /^(\d+)([가-힣]+)$/;
+/** 사람을 세는 말 — 문서는 「8인」, 고객은 「8명」이라고 적는다. 같은 말로 본다 */
+const PEOPLE = new Set(['명', '인']);
+/** 세는 말 */
+const MEASURES = new Set(['명', '인', '분', '시간', '시', '초', '일', '주', '달', '개월', '년', '개', '번', '건', '장', '대', '원', '층', '회', '배', '살', '세', '박', '평']);
+
+/**
+ * 수량인가 — 숫자뿐이거나 숫자에 세는 말이 붙은 것(3명 · 2시간 · 50). 「1일권」 · 「8인실」 같은 이름은 아니다.
+ * 수량은 질문의 주제가 아니다. 「3명이 2시간 쓸 건데 얼마예요」의 「2시간」은 주차 안내의 「2시간까지 무료」와 같은 말이지만, 그 조각이 답은 아니다.
+ */
+export const isQuantity = (word: string): boolean => /^\d+$/.test(word) || MEASURES.has(NUMBER_WITH_UNIT.exec(word)?.[2] ?? '');
+
 /**
  * 내용 낱말 하나가 조각에 있는가 — 낱말의 머리(첫 낱말 조각)가 있고, 낱말 조각의 절반 이상이 있으면 있다고 본다.
  * 「돌려받」 ↔ 「돌려드립니다」는 맞고, 「소회의실」 ↔ 「대회의실」은 머리가 달라 맞지 않는다.
+ * 숫자에 단위가 붙은 말은 글에 그대로 있어야 한다 — 낱말 조각으로는 숫자와 단위가 갈려서, 「3명」의 3 이 「3~5영업일」의 3 과 맞아 버린다.
+ * 앞이 숫자면 다른 수다(「13명」의 「3명」).
  */
-export function wordIn(word: string, has: (term: string) => boolean): boolean {
+export function wordIn(word: string, { has, text }: WordSource): boolean {
+  const numbered = NUMBER_WITH_UNIT.exec(word);
+  if (numbered) return new RegExp(`(?<![0-9])${numbered[1]} ?${PEOPLE.has(numbered[2]) ? '(?:명|인)' : numbered[2]}`).test(text);
   const pieces = [...new Set(terms(word))];
   if (!pieces.length || !has(pieces[0])) return false;
   return pieces.filter(has).length >= Math.ceil(pieces.length / 2);

@@ -238,7 +238,7 @@ export class KnowledgeService {
       if (!lexicallyGrounded(hits[0])) {
         return none(hits[0].specific
           ? `근거가 약함 — 질문의 낱말이 조각에 충분히 없음(겹침 ${percent(best)} < 기준 ${percent(MIN_COVERAGE)})`
-          : '근거가 약함 — 어느 문서에나 있는 낱말만 겹침');
+          : '근거가 약함 — 어느 문서에나 있는 낱말이나 수량만 겹침');
       }
     }
 
