@@ -151,7 +151,7 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
       }
       if (m.who === 'bot') {
         const waitingHere = !!w && w.m === index && (w.type === 'choice' || w.type === 'confirm');
-        const source = m.src ? (debug ? m.src : m.src.replace(/ · 유사도.*$/, '')) : '';
+        const source = m.src ? (debug ? m.src : m.src.replace(/ · 근거 점수.*$/, '')) : '';
         messages.push({ index, type: 'bot', text: m.text || '', ...(source ? { source } : {}), ...(m.srcs?.length ? { sources: m.srcs } : {}), ...(waitingHere && m.replies ? { replies: m.replies } : {}), ...(debug && m.via ? { via: m.via } : {}) });
         return;
       }

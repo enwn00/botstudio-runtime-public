@@ -8,7 +8,7 @@ import type { Bot } from './types.ts';
 /**
  * 문서에서 찾은 답 하나.
  * answer 는 고객에게 보일 답, source 는 대표 근거(「환불 규정 › 제2조 …」), sources 는 인용한 근거 전부,
- * label 은 짧은 이름(문서 제목), score 는 근거가 질문과 얼마나 가까운지다.
+ * label 은 짧은 이름(문서 제목), score 는 근거가 질문과 얼마나 가까운지다(임베딩이 있으면 유사도, 낱말로만 찾았으면 낱말 겹침. 0~1).
  */
 export interface DocReply { answer: string; label: string; source: string; sources: string[]; score: number }
 

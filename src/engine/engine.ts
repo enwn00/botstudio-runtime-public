@@ -12,7 +12,7 @@ export interface Msg {
   who: 'me' | 'bot' | 'sys' | 'form' | 'list';
   text?: string;
   via?: string;
-  /** 대표 근거(관리자 화면에는 유사도까지) */
+  /** 대표 근거(관리자 화면에는 근거 점수까지 — 임베딩이 있으면 유사도, 낱말로만 찾았으면 낱말 겹침) */
   src?: string;
   /** 답이 인용한 근거 전부 */
   srcs?: string[];
@@ -178,7 +178,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       const { reply: d, notes, limited } = await curKnowledge().find(String(s.vars.sys_doc_query || s.vars.sys_utterance || ''), { minScore, sources: c.sources });
       notes.forEach((note) => tr(s, '검색', note));
       if (limited) say(s, 'bot', LIMIT_NOTICE[limited], { via: `${via} · 언어 모델 상한` });
-      if (d) { s.vars.rag_answer = d.answer; say(s, 'bot', d.answer, { src: `${d.source} · 유사도 ${d.score}`, srcs: d.sources, via }); tr(s, '문서', `${d.label} (${d.score})`); return { port: '답함' }; }
+      if (d) { s.vars.rag_answer = d.answer; say(s, 'bot', d.answer, { src: `${d.source} · 근거 점수 ${d.score}`, srcs: d.sources, via }); tr(s, '문서', `${d.label} (${d.score})`); return { port: '답함' }; }
       tr(s, '문서', '근거 없음'); return { port: '근거 없음' };
     }
     case 'handoff': {
@@ -371,7 +371,7 @@ export async function userText(s: Session, raw: string) {
     await run(s, c.flow.id, startOfFlow(s, c.flow)); return;
   }
   if (w) {
-    if (c.kind === 'doc') say(s, 'bot', c.doc.answer, { src: `${c.doc.source} · 유사도 ${c.doc.score}`, srcs: c.doc.sources, via: '문서 검색 · 하던 단계는 그대로' });
+    if (c.kind === 'doc') say(s, 'bot', c.doc.answer, { src: `${c.doc.source} · 근거 점수 ${c.doc.score}`, srcs: c.doc.sources, via: '문서 검색 · 하던 단계는 그대로' });
     else if (w.type === 'choice') {
       if (edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그 외')) { s.wait = null; await follow(s, w.flow, w.node, '그 외'); return; }
       say(s, 'bot', '보기에서 골라 주세요.', { via: '나누기' });
