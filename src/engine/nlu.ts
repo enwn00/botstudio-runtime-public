@@ -5,11 +5,13 @@
 import type { Entity, Intent, Nlu } from './types.ts';
 
 /** 기본 엔터티 — 봇마다 만들지 않아도 쓸 수 있다. id 는 서버(BotNlu::SYSTEM_ENTITIES)와 같다. */
-export interface SystemEntity { id: string; name: string; desc: string; example: string; mask?: boolean; re: RegExp }
+export interface SystemEntity { id: string; name: string; desc: string; example: string; mask?: boolean; re: RegExp; value?: (m: RegExpExecArray) => string }
 export const SYSTEM_ENTITIES: SystemEntity[] = [
-  { id: 'sys.date', name: '날짜', desc: '오늘 · 내일 · 요일 · 월일 같은 날짜 표현', example: '내일, 다음 주 금요일, 11월 20일', re: /(오늘|내일|모레|어제|이번 ?주|다음 ?주)?\s?(월|화|수|목|금|토|일)요일|오늘|내일|모레|\d{1,2}월 ?\d{1,2}일|\d{1,2}\/\d{1,2}/g },
-  { id: 'sys.time', name: '시간', desc: '시각과 시간대', example: '오후 2시, 14:00, 10시 반', re: /(오전|오후|저녁|아침)\s?\d{1,2}시( ?\d{1,2}분| ?반)?|\d{1,2}시( ?\d{1,2}분| ?반)?|\d{1,2}:\d{2}/g },
-  { id: 'sys.number', name: '숫자', desc: '수량 · 인원 같은 숫자', example: '3명, 20개, 2시간', re: /\d+(?=\s?(명|개|시간|일|건|인|번))/g },
+  { id: 'sys.date', name: '날짜', desc: '오늘 · 내일 · 요일 · 월일 같은 날짜 표현', example: '내일, 다음 주 금요일, 11월 20일', re: /(오늘|내일|모레|어제|이번 ?주|다음 ?주)?\s?(월|화|수|목|금|토|일)요일|오늘|내일|모레|글피|어제|\d{1,2}월 ?\d{1,2}일|(이번|다음) ?달 ?\d{1,2}일|\d{1,2}\/\d{1,2}/g },
+  // 시각만 잡는다 — 「2시간」 · 「한 시간」은 걸리는 시간이라 「시」 뒤가 「간」이면 뺀다. 한글로 쓴 시(「열한시」 · 「두 시 반」)는 앞이 한글이면 뺀다(「가능한 시…」).
+  { id: 'sys.time', name: '시간', desc: '시각과 시간대', example: '오후 2시, 14:00, 10시 반', re: /(오전|오후|아침|저녁|밤|새벽|낮)\s?(\d{1,2}시|(열두|열한|열|아홉|여덟|일곱|여섯|다섯|네|세|두|한) ?시)(?![간각])( ?\d{1,2}분| ?반)?|\d{1,2}시(?![간각])( ?\d{1,2}분| ?반)?|(?<![가-힣])(열두|열한|열|아홉|여덟|일곱|여섯|다섯|네|세|두|한) ?시(?![간각기점설])( ?\d{1,2}분| ?반)?|\d{1,2}:\d{2}|(?<![가-힣])(정오|자정)/g },
+  // 값은 숫자만이지만 자리는 단위까지 차지한다 — 숫자만 지우면 「2시간」의 「시간」이 낱말로 남아, 인텐트를 고를 때 「예약한 시간을 바꾸고 싶어요」 같은 예시와 맞아 버린다.
+  { id: 'sys.number', name: '숫자', desc: '수량 · 인원 같은 숫자', example: '3명, 20개, 2시간', re: /(\d+)\s?(명|개|시간|일|건|인|번)/g, value: (m) => m[1] },
   { id: 'sys.phone', name: '휴대폰 번호', desc: '010으로 시작하는 번호 — 변수에 넣을 때 가운데를 가립니다', example: '010-1234-5678', mask: true, re: /01[016789][- ]?\d{3,4}[- ]?\d{4}/g },
   { id: 'sys.bizno', name: '사업자등록번호', desc: '숫자 10자리 — 변수에 넣을 때 가립니다', example: '123-45-67890', mask: true, re: /\d{3}-?\d{2}-?\d{5}/g },
   { id: 'sys.email', name: '이메일', desc: '이메일 주소 — 변수에 넣을 때 가립니다', example: 'name@example.com', mask: true, re: /[\w.+-]+@[\w-]+\.[\w.]+/g },
@@ -34,22 +36,22 @@ export function extractEntities(text: string, entities: Entity[]): Found[] {
     if (e <= s || found.some((f) => s < f.e && e > f.s)) return;
     found.push({ s, e, entity, value, text: t.slice(s, e) });
   };
-  const scan = (re: RegExp, entity: string) => {
+  const scan = (re: RegExp, entity: string, value?: (m: RegExpExecArray) => string) => {
     let m: RegExpExecArray | null;
-    while ((m = re.exec(t))) { if (!m[0]) { re.lastIndex++; continue; } take(m.index, m.index + m[0].length, entity, m[0].trim()); }
+    while ((m = re.exec(t))) { if (!m[0]) { re.lastIndex++; continue; } take(m.index, m.index + m[0].length, entity, value ? value(m) : m[0].trim()); }
   };
   entities.forEach((en) => {
     if (en.type === 'regex') { const re = safeRegExp(en.pattern); if (re) scan(re, en.id); return; }
     const words = en.values.flatMap((v) => [v.value, ...v.synonyms].map((w) => ({ w, value: v.value }))).filter((x) => x.w).sort((a, b) => b.w.length - a.w.length);
     words.forEach(({ w, value }) => { let i = -1; while ((i = t.indexOf(w, i + 1)) >= 0) take(i, i + w.length, en.id, value); });
   });
-  SYSTEM_ENTITIES.forEach((en) => scan(new RegExp(en.re.source, 'g'), en.id));
+  SYSTEM_ENTITIES.forEach((en) => scan(new RegExp(en.re.source, 'g'), en.id, en.value));
   return found.sort((a, b) => a.s - b.s);
 }
 
 /* ── 인텐트 고르기: 엔터티를 지우고, 말끝 · 조사를 떼고, 남은 낱말(어간)끼리 얼마나 맞는지 본다 ── */
 const TAIL = /(하고 ?싶어요|하고 ?싶은데요|고 ?싶어요|고 ?싶은데요|고 ?싶은데|해 ?주세요|해 ?줘요|해 ?줘|하려고요|하려면 어떻게 해요|어떻게 해요|어떻게 하나요|가능한가요|가능해요|되나요|인가요|있나요|있어요|궁금해요|알려 ?주세요|알려 ?줘|주세요|줘요|할 수 있나요|수 있나요|수 있을까요|수 있어요|싶어요|예요|이에요|요)[?.!~ ]*$/;
-const STOP_WORDS = new Set(['좀', '제', '저', '혹시', '그', '이거', '저거', '것', '거', '건', '수', '줄', '더', '또', '꼭', '다', '그냥', '지금', '저기', '음']);
+const STOP_WORDS = new Set(['좀', '제', '저', '혹시', '그', '이거', '저거', '것', '거', '건', '건데', '수', '줄', '더', '또', '꼭', '다', '그냥', '지금', '저기', '음']);
 
 const PARTICLE = /(으로|에서|에게|까지|부터|이나|이랑|랑|을|를|이|가|은|는|에|의|도|만|로|과|와)$/;
 /** 조사뿐인 조각 — 엔터티를 지우고 나면 「2시에」의 「에」처럼 조사만 남는다. 낱말로 세지 않는다 */
