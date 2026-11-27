@@ -17,6 +17,7 @@
 | GET | `/v1/bots/{botId}` | 채팅창을 그리는 데 필요한 것만: 이름, 릴리스, 스킨, 인트로 |
 | POST | `/v1/bots/{botId}/sessions` | 대화 시작. `sessionId` 와 지금까지의 메시지, 기다리는 것 |
 | POST | `/v1/sessions/{sessionId}/input` | 고객의 입력 한 번. 지금까지의 메시지 전체, 기다리는 것, 진행 중인 흐름이 없는지(`ended`), 시나리오를 끝까지 마쳤는지(`closed` — 문서 답처럼 한 번 답하고 만 것은 아니다) |
+| GET | `/v1/openapi.json` | 이 API 의 계약 문서(OpenAPI 3.1). `test/openapi.test.ts` 가 실제 응답을 이 문서의 스키마로 검사한다 — 응답 모양을 바꾸면 문서도 고쳐야 테스트가 통과한다 |
 | GET | `/health` | 상태. `knowledge` 에 임베딩 · 답 방식(바깥 모델인지 키 없는 모드인지), 근거 기준, 오늘의 사용량 · 상한(`usage`) |
 
 입력(`type`): `text`(`text`) · `choice`(`label`) · `form`(`values`) · `form_exit` · `send_code`(`field`, `phone`) · `check_code`(`field`, `code`) · `pick`(`index`)
