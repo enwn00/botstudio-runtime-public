@@ -23,6 +23,8 @@ export interface Config {
   knowledgeMinScore?: number;
   /** 비용 상한 — 언어 모델(하루 · 대화당), 고객 말 임베딩(하루). 0 이면 제한 없음 */
   usage: { llmDaily: number; llmPerSession: number; embeddingDaily: number; timeZone: string };
+  /** 챗봇 화면 위에 띄우는 안내(공개 데모용). 비어 있으면 띄우지 않는다 */
+  demoNotice: string;
 }
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -52,6 +54,13 @@ function minScore(env: NodeJS.ProcessEnv): number | undefined {
   const value = Number(raw);
   if (!(value > 0 && value < 1)) throw new Error(`KNOWLEDGE_MIN_SCORE 는 0 과 1 사이의 소수여야 합니다(지금 값: ${raw}).`);
   return value;
+}
+
+/** 챗봇 화면의 안내 문장 — 300자까지 */
+function demoNotice(env: NodeJS.ProcessEnv): string {
+  const text = (env.DEMO_NOTICE ?? '').trim();
+  if (text.length > 300) throw new Error('DEMO_NOTICE 는 300자까지 넣을 수 있습니다.');
+  return text;
 }
 
 /** 하루를 가르는 시간대 — Intl 이 아는 이름이어야 한다 */
@@ -110,5 +119,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       embeddingDaily: wholeNumber(env, 'EMBEDDING_DAILY_LIMIT', 3000),
       timeZone: timeZone(env),
     },
+    demoNotice: demoNotice(env),
   };
 }

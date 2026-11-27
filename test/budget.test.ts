@@ -2,6 +2,7 @@
 // 시나리오 · 간편 답변 · 상담사 연결은 그대로 동작한다. 모델은 가짜로 바꿔 끼운다.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { buildApp } from '../src/app.ts';
 import { readConfig } from '../src/config.ts';
 import { LIMIT_NOTICE } from '../src/engine/engine.ts';
 import { UsageBudget, type UsageLimits } from '../src/knowledge/budget.ts';
@@ -10,7 +11,7 @@ import { KnowledgeService } from '../src/knowledge/service.ts';
 import { FakeAnswerer } from '../src/llm/answerer.ts';
 import { FakeIntentPicker } from '../src/llm/intent.ts';
 import { MemoryStore } from '../src/store/memory.ts';
-import { fixture, serve, talk } from './helpers.ts';
+import { SECRET, fixture, serve, talk } from './helpers.ts';
 
 const DOC_QUESTION = '취소 수수료 있어요?';
 const NO_LIMIT: UsageLimits = { llmDaily: 0, llmPerSession: 0, embeddingDaily: 0, timeZone: 'Asia/Seoul' };
@@ -150,10 +151,23 @@ test('/health 에 오늘의 사용량과 상한이 보인다', async () => {
   });
 });
 
-test('환경 값 — 기본 상한, 0 은 제한 없음, 잘못된 시간대는 뜨지 않는다', () => {
+test('데모 안내를 켜면 채팅창 정보에 함께 내려 주고, 끄면 내려 주지 않는다', async () => {
+  const store = new MemoryStore();
+  const knowledge = new KnowledgeService({ store, embedder: new HashEmbedder(), answerer: new FakeAnswerer() });
+  const on = buildApp({ store, knowledge, internalSecret: SECRET, demoNotice: '포트폴리오 데모입니다. 실제 개인정보를 넣지 마세요.' });
+  const off = buildApp({ store, knowledge, internalSecret: SECRET });
+  await on.inject({ method: 'PUT', url: '/internal/bots/b1/releases/1', headers: { 'x-internal-secret': SECRET }, payload: fixture() });
+
+  assert.equal((await on.inject({ method: 'GET', url: '/v1/bots/b1' })).json().notice, '포트폴리오 데모입니다. 실제 개인정보를 넣지 마세요.');
+  assert.equal('notice' in (await off.inject({ method: 'GET', url: '/v1/bots/b1' })).json(), false);
+});
+
+test('환경 값 — 기본 상한, 0 은 제한 없음, 잘못된 시간대 · 너무 긴 안내는 뜨지 않는다', () => {
   const base = { INTERNAL_SECRET: 'x'.repeat(16) };
   assert.deepEqual(readConfig(base).usage, { llmDaily: 300, llmPerSession: 20, embeddingDaily: 3000, timeZone: 'Asia/Seoul' });
   assert.equal(readConfig({ ...base, LLM_DAILY_LIMIT: '0' }).usage.llmDaily, 0);
+  assert.equal(readConfig(base).demoNotice, '');
   assert.throws(() => readConfig({ ...base, USAGE_TIMEZONE: 'Mars/Base' }), /USAGE_TIMEZONE/);
+  assert.throws(() => readConfig({ ...base, DEMO_NOTICE: '가'.repeat(301) }), /DEMO_NOTICE/);
   assert.throws(() => readConfig({ ...base, LLM_SESSION_LIMIT: '-1' }), /LLM_SESSION_LIMIT/);
 });
