@@ -1,0 +1,21 @@
+// 평가 스크립트가 함께 쓰는 것 — 평가 세트, 설계 서비스가 만든 스냅샷(예시 문서 3개), 환경 값으로 고른 임베딩 · 모델.
+import { readFileSync } from 'node:fs';
+import { HashEmbedder, VoyageEmbedder, type Embedder } from '../src/knowledge/embedder.ts';
+import type { Snapshot } from '../src/snapshot.ts';
+
+export interface EvalItem { q: string; expect: string[] | null; tag: string }
+
+export const evalSet = (): EvalItem[] => (JSON.parse(readFileSync(new URL('../test/fixtures/knowledge-eval.json', import.meta.url), 'utf8')) as { items: EvalItem[] }).items;
+
+export const designSnapshot = (): Snapshot => JSON.parse(readFileSync(new URL('../test/fixtures/snapshot-from-design-service.json', import.meta.url), 'utf8')) as Snapshot;
+
+/** VOYAGE_API_KEY 가 있으면 Voyage, 없으면 해시 벡터 */
+export function embedderFromEnv(): Embedder {
+  const key = process.env.VOYAGE_API_KEY;
+  return key
+    ? new VoyageEmbedder({ apiKey: key, model: process.env.EMBEDDING_MODEL || 'voyage-4', dim: Number(process.env.EMBEDDING_DIM || 1024) })
+    : new HashEmbedder();
+}
+
+export const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 1000) / 10}%` : '-');
+export const quantile = (xs: number[], q: number) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : 0; };
