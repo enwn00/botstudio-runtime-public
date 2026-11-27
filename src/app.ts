@@ -136,6 +136,13 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     return bot;
   };
 
+  // 응답은 모두 JSON 이고 대화 내용이 들어 있다 — 브라우저가 내용 종류를 짐작해 바꿔 읽지 않게 하고, 중간 저장소(프록시 · 브라우저)에 남기지 않는다.
+  // 챗봇 페이지(Next)가 넘겨주는 응답에는 그 앱의 보안 헤더가 붙지 않으므로 여기서 직접 붙인다
+  app.addHook('onSend', async (_request, reply) => {
+    reply.header('x-content-type-options', 'nosniff');
+    if (!reply.hasHeader('cache-control')) reply.header('cache-control', 'no-store');
+  });
+
   // 프레임워크가 내는 오류(깨진 JSON · 빈 본문 · 없는 주소 …)도 사람이 읽을 문장으로 돌려준다 — 챗봇 화면은 message 를 그대로 보여 준다
   const REQUEST_ERRORS: Record<string, string> = {
     FST_ERR_CTP_INVALID_JSON_BODY: '요청 본문이 올바른 JSON 이 아닙니다.',

@@ -243,6 +243,20 @@ test('대화 통계: 최근 대화를 결과별로 세고, 못 알아들은 말�
   assert.ok(!texts.includes('취소 수수료 있어요?'), '문서로 답한 말은 못 알아들은 말이 아니다');
 });
 
+test('응답은 내용 종류를 짐작하지 말라고 알리고, 중간에 저장되지 않게 한다', async () => {
+  const { app } = await serve();
+
+  const bot = await app.inject({ method: 'GET', url: '/v1/bots/b1' });
+  const started = await app.inject({ method: 'POST', url: '/v1/bots/b1/sessions' });
+  const missing = await app.inject({ method: 'GET', url: '/v1/bots/none' });
+  const health = await app.inject({ method: 'GET', url: '/health' });
+
+  for (const response of [bot, started, missing, health]) {
+    assert.equal(response.headers['x-content-type-options'], 'nosniff', response.raw.req?.url);
+    assert.equal(response.headers['cache-control'], 'no-store');
+  }
+});
+
 test('없는 대화에 입력을 보내면 404 로 답한다', async () => {
   const { app } = await serve();
 
