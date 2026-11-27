@@ -1,13 +1,24 @@
 // API 도구 계약 · 노드 종류 · 출구 규칙. 지식 문서는 봇마다 설계 서비스에 있다(지식 화면) — 여기에 두지 않는다.
 import { curBot } from './context.ts';
 import type { Cfg, Flow, GNode, NodeType } from './types.ts';
-import { clone, newId } from './util.ts';
+import { newId } from './util.ts';
 
 export interface Reservation { no: string; when: string; branch: string; room: string; status: string }
 
-export const RESERVATIONS: Reservation[] = [
-  { no: 'R-2411-0031', when: '11/20(목) 14:00~16:00', branch: '강남점', room: '3번 회의실', status: '예약 확정' },
-  { no: 'R-2411-0057', when: '11/27(목) 10:00~11:00', branch: '판교점', room: '라운지 B', status: '예약 확정' },
+/** 오늘에서 days 일 뒤의 날짜를 「11/20(금)」 꼴로(한국 시간) */
+const dayLabel = (now: Date, days: number): string => {
+  const parts = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', weekday: 'short' }).formatToParts(new Date(now.getTime() + days * 86_400_000));
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${part('month')}/${part('day')}(${part('weekday')})`;
+};
+
+/**
+ * 예약 조회 도구가 돌려주는 흉내 값 — 실제 연동 전이라 정해 둔 예약 둘을 준다.
+ * 날짜는 조회하는 날에서 사흘 · 열흘 뒤로 잡는다. 날짜를 박아 두면 시간이 지나 「바꿀 예약」이 지난 날짜가 되고 요일도 어긋난다.
+ */
+export const mockReservations = (now: Date = new Date()): Reservation[] => [
+  { no: 'R-2411-0031', when: `${dayLabel(now, 3)} 14:00~16:00`, branch: '강남점', room: '3번 회의실', status: '예약 확정' },
+  { no: 'R-2411-0057', when: `${dayLabel(now, 10)} 10:00~11:00`, branch: '판교점', room: '라운지 B', status: '예약 확정' },
 ];
 
 export const LIST_COLUMNS: Record<string, [keyof Reservation, string][]> = {
@@ -42,7 +53,7 @@ export const PARTS: Part[] = [
     outputs: [{ key: 'reservations', label: '예약 목록', type: 'list' }, { key: 'reservation_count', label: '예약 건수', type: 'number' }],
     results: ['성공', '대상 없음', '시스템 오류'],
     dev: ['GET https://api.example.test/members/{member_no}/reservations', '입력 위치: path (member_no)', 'reservations ← $.data[*] · reservation_count ← $.data.length', '200·1건 이상 성공 · 200·0건 대상 없음'],
-    mock: () => ({ reservations: clone(RESERVATIONS), reservation_count: RESERVATIONS.length }),
+    mock: () => { const reservations = mockReservations(); return { reservations, reservation_count: reservations.length }; },
   },
   {
     id: 'reservation_change', name: '예약 변경 등록', desc: '고른 예약의 이용일시를 바꿉니다.',
