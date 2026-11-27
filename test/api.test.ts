@@ -112,7 +112,7 @@ test('하던 대화는 시작할 때의 릴리스로 끝내고, 새 대화는 �
 
   assert.deepEqual(published.json(), { botId: 'b1', release: 2, current: 2, serving: true, knowledge: { chunks: 18, embedded: 0 } }, '같은 조각은 다시 임베딩하지 않는다');
   assert.equal(before.release, 1);
-  assert.match(before.botTexts().at(-1)!, /^이용권은 1일권 2만 원/);
+  assert.match(before.botTexts().at(-1)!, /^회의실은 1시간에 소회의실\(4인\) 2만 원/);
   assert.equal(after.release, 2);
   assert.equal(after.botTexts().at(-1), NEW_PRICE);
 });
