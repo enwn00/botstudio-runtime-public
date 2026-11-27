@@ -41,6 +41,8 @@ export interface Session {
   stack: { flow: string; node: string }[];
   trace: { kind: string; text: string }[];
   ended: boolean;
+  /** 마지막으로 끝난 흐름의 종류. 「못 알아들었을 때」 흐름이 끝난 것은 한 번 답하고 만 것이라, 고객 화면은 「대화를 마쳤어요」를 띄우지 않는다 */
+  endedIn?: string;
   version: 'draft' | 'live';
   toolResults: Record<string, string>;
   /** 이 대화에서 언어 모델을 부른 횟수 — 대화당 비용 상한(knowledge/budget.ts)에 쓴다. 예전에 시작한 대화에는 없다 */
@@ -82,6 +84,7 @@ const MAX_MODULE_DEPTH = 5;
 
 async function run(s: Session, flowId: string, nodeId: string) {
   s.ended = false; // 새로 달리기 시작하면 「끝남」 표시를 지운다
+  delete s.endedIn;
   let flow = flowById(flowId)!;
   let g = gOf(s, flow);
   let node = g.nodes.find((n) => n.id === nodeId);
@@ -91,7 +94,7 @@ async function run(s: Session, flowId: string, nodeId: string) {
     s.at = { flow: flow.id, node: node.id };
     const r: StepResult = await step(s, flow, node);
     if (r.wait) return;
-    if (r.end) { s.wait = null; s.ended = true; return; }
+    if (r.end) { s.wait = null; s.ended = true; s.endedIn = flow.kind; return; }
     if (r.call) {
       const mf = flowById(r.call);
       if (!mf || mf.kind !== '모듈') { say(s, 'sys', '부를 모듈이 없어요.', { tone: 'err' }); s.ended = true; return; }
@@ -123,7 +126,7 @@ async function run(s: Session, flowId: string, nodeId: string) {
     const e = edgeFrom(g, node.id, r.port!);
     if (!e) {
       if (!(ENDABLE[node.type] || []).includes(r.port!)) say(s, 'sys', `「${node.title}」의 「${r.port}」 출구가 비어 있어 대화가 끝났어요.`, { tone: 'warn' });
-      s.wait = null; s.ended = true; return;
+      s.wait = null; s.ended = true; s.endedIn = flow.kind; return;
     }
     node = g.nodes.find((n) => n.id === e.to);
   }

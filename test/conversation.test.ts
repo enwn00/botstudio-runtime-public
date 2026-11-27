@@ -37,6 +37,7 @@ test('되물음에 아니라고 하면 못 알아들은 것으로 안내한다',
 
   assert.equal(t.botTexts().at(-1), '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.');
   assert.equal(answered.ended, true);
+  assert.equal(answered.closed, false, '못 알아들었다고 한 번 답한 것은 「대화를 마쳤어요」가 아니다');
 });
 
 test('되물음 중에 상담사를 찾으면 되물음을 접고 상담사 연결로 간다', async () => {
@@ -161,6 +162,7 @@ test('발화에서 뽑은 값을 슬롯에 넣고, 모듈을 불렀다가 부른
 
   assert.equal(t.botTexts().at(-1), '홍길동님, 회의실 예약은 웹에서 바로 하실 수 있어요. (준비 중인 시나리오)');
   assert.equal(finished.ended, true);
+  assert.equal(finished.closed, true, '시나리오를 끝까지 마쳤다');
   const saved = (await store.session(t.id))!.state;
   assert.equal(saved.vars.branch, '판교점');
   assert.equal(saved.vars.room_type, '대회의실');

@@ -33,7 +33,13 @@ export interface View {
   messages: ViewMessage[];
   /** 고객의 답을 기다리는 메시지(index 는 messages 의 index 값). 글은 언제든 칠 수 있다 */
   wait: { type: 'choice' | 'confirm' | 'form' | 'list'; index: number } | null;
+  /** 진행 중인 흐름이 없다 */
   ended: boolean;
+  /**
+   * 시나리오(또는 상담사 연결)를 끝까지 마쳤다 — 화면이 「대화를 마쳤어요」를 띄울 때다.
+   * 문서 답이나 「잘 이해하지 못했어요」처럼 한 번 답하고 만 것(못 알아들었을 때 흐름)은 ended 여도 closed 가 아니다
+   */
+  closed: boolean;
 }
 
 /** 미리보기(관리자 테스트 탭)의 응답 — 고객용 모양에 실행 기록 · 변수 · 지금 노드를 더한다 */
@@ -166,7 +172,7 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
       const columns = (LIST_COLUMNS[node.cfg.source] || []).filter(([key]) => chosen.includes(key)).map(([key, label]) => ({ key: String(key), label }));
       messages.push({ index, type: 'list', title: String(node.cfg.title || ''), columns, items: m.items || [], chosen: m.chosen ?? null, done: !!m.done });
     });
-    const shown: View = { messages, wait: w ? { type: w.type, index: w.m } : null, ended: s.ended };
+    const shown: View = { messages, wait: w ? { type: w.type, index: w.m } : null, ended: s.ended, closed: s.ended && s.endedIn !== '폴백' };
     if (!debug) return shown;
     return { ...shown, debug: { trace: s.trace, vars: s.vars, at: s.at, stack: s.stack, toolResults: s.toolResults } };
   });
