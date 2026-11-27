@@ -27,7 +27,7 @@ test('오래된 세션을 지우면 몇 개를 지웠는지 남기고, 지운 �
   assert.equal(removed, 1);
   assert.deepEqual(lines, ['info 오래된 대화 세션 1개를 지웠습니다.']);
   assert.equal(oldInput.statusCode, 404);
-  assert.match(fresh.botTexts().at(-1)!, /^이용권은/);
+  assert.match(fresh.botTexts().at(-1)!, /^회의실은 1시간에/);
   await app.close();
 });
 
