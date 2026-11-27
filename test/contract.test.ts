@@ -50,3 +50,20 @@ test('설계 서비스가 실은 지식 문서로 답하고 근거를 붙인다'
   const last = answered.messages.at(-1)!;
   assert.equal(last.type === 'bot' && last.source, '환불 규정 › 제2조 예약 변경 · 취소 수수료');
 });
+
+test('공개 전인 시나리오의 인텐트는 간편 답변으로 답하고, 감사 인사에는 인사로 답한다', async () => {
+  const { app } = await serve(fromDesignService());
+  const t = await talk(app);
+
+  await t.say('환불받고 싶어요');
+  const refund = t.botTexts().at(-1)!;
+  await t.say('회의실 예약하고 싶어요');
+  const booking = t.botTexts().at(-1)!;
+  await t.say('고마워요');
+  const thanks = t.botTexts().at(-1)!;
+
+  assert.match(refund, /^예약 시작 24시간 전까지 취소하면 전액/, '「환불 요청」 시나리오는 공개 전이라 간편 답변이 나간다');
+  assert.match(booking, /^새 예약은 이 챗봇에서 아직 받지 않아요/);
+  assert.equal(thanks, '도움이 되었다니 다행이에요. 더 궁금한 점이 있으면 편하게 물어봐 주세요.');
+  assert.equal(t.view().wait, null, '시나리오를 시작하지 않았다');
+});
