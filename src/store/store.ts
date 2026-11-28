@@ -70,9 +70,15 @@ export interface Store {
  * 대화 상태에서 그린 결과(목록 카드 · 행)를 떼어 낸다 — 저장소는 이것을 다른 칸에 두어, 대화 기록 목록 · 통계(상태를 수백~천 개 읽는다)가 무거운 부분을 읽지 않게 한다.
  * 떼어 낸 것은 메시지 순번 → 그 메시지의 list · items. 떼어 낼 것이 없으면 null
  */
-export function splitRich(state: Session): { light: Session; rich: Record<string, { list?: unknown; items?: unknown }> | null } {
-  const rich: Record<string, { list?: unknown; items?: unknown }> = {};
+export function splitRich(state: Session): { light: Session; rich: Record<string, { list?: unknown; items?: unknown; web?: unknown }> | null } {
+  const rich: Record<string, { list?: unknown; items?: unknown; web?: unknown }> = {};
   const msgs = state.msgs.map((m, i) => {
+    if (m.who === 'web' && m.web) {
+      rich[i] = { web: m.web };
+      const rest = { ...m };
+      delete rest.web;
+      return rest;
+    }
     if (m.who !== 'list' || (!m.list && !m.items)) return m;
     rich[i] = { ...(m.list ? { list: m.list } : {}), ...(m.items ? { items: m.items } : {}) };
     const rest = { ...m };
@@ -84,7 +90,7 @@ export function splitRich(state: Session): { light: Session; rich: Record<string
 }
 
 /** 떼어 둔 그린 결과를 다시 붙인다 */
-export function joinRich(light: Session, rich: Record<string, { list?: unknown; items?: unknown }> | null | undefined): Session {
+export function joinRich(light: Session, rich: Record<string, { list?: unknown; items?: unknown; web?: unknown }> | null | undefined): Session {
   if (!rich) return light;
   return { ...light, msgs: light.msgs.map((m, i) => (rich[i] ? { ...m, ...rich[i] } as typeof m : m)) };
 }

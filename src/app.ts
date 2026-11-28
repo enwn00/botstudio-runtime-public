@@ -14,6 +14,7 @@ import type { KnowledgeService } from './knowledge/service.ts';
 import type { Session } from './engine/engine.ts';
 import { mediaTarget, openMedia, setMediaKey } from './fetch/media.ts';
 import { FetchError, setPrivateHosts } from './fetch/safe-fetch.ts';
+import { setWebHosts } from './fetch/page.ts';
 import { openapi } from './openapi.ts';
 import { PreviewSessions, type PreviewOptions } from './preview.ts';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
@@ -46,6 +47,8 @@ export interface AppOptions {
   fetchPrivateHosts?: string[];
   /** 이미지 대신 받기(/v1/media) 호출 제한 — 대화 API 와 따로 센다. 없으면 제한하지 않는다 */
   mediaRateLimit?: RateLimitOptions;
+  /** 웹 콘텐츠가 가져올 수 있는 호스트(WEB_ALLOWED_HOSTS). 비어 있으면 공인 주소 어디든 */
+  webAllowedHosts?: string[];
 }
 
 /** 안 쓰는 벡터는 만든 지 이만큼 지난 것만 지운다 — 막 임베딩했지만 릴리스가 아직 저장되지 않은 조각을 지우지 않게 */
@@ -124,7 +127,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [] }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -137,6 +140,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
   setHashKey('phone-key:' + internalSecret);
   setToolHosts(toolAllowedHosts);
   setPrivateHosts(fetchPrivateHosts);
+  setWebHosts(webAllowedHosts);
   // 이미지 대신 받기 주소의 서명 열쇠 — 이것도 내부 비밀에서 갈라 쓴다(내부 비밀을 바꾸면 이미 열려 있던 화면의 이미지만 깨진다)
   setMediaKey('media-key:' + internalSecret);
 

@@ -42,6 +42,8 @@ export interface Config {
   fetchPrivateHosts: string[];
   /** 이미지 대신 받기(/v1/media)를 한 사람(주소)이 1분에 부를 수 있는 횟수. 0 이면 제한하지 않는다 */
   mediaRateLimitPerMinute: number;
+  /** 웹 콘텐츠가 가져올 수 있는 호스트. 비어 있으면 공인 주소 어디든(관리자가 노드에 정한 주소) — 운영에서 좁히고 싶을 때만 넣는다 */
+  webAllowedHosts: string[];
 }
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -153,5 +155,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     toolAllowedHosts: hostList(env.TOOL_ALLOWED_HOSTS),
     fetchPrivateHosts: hostList(env.FETCH_PRIVATE_HOSTS),
     mediaRateLimitPerMinute: wholeNumber(env, 'MEDIA_RATE_LIMIT_PER_MINUTE', 600),
+    webAllowedHosts: hostList(env.WEB_ALLOWED_HOSTS),
   };
 }

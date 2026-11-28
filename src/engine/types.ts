@@ -2,7 +2,7 @@
 
 export type NodeType =
   | 'start' | 'message' | 'choice' | 'form' | 'list' | 'condition'
-  | 'set' | 'jump' | 'module' | 'end' | 'tool' | 'handoff' | 'doc';
+  | 'set' | 'jump' | 'module' | 'end' | 'tool' | 'handoff' | 'doc' | 'web';
 
 // 노드 설정은 종류마다 칸이 달라 느슨하게 둔다(rules.ts·Inspector.tsx 가 종류별로 읽는다).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -2,6 +2,7 @@
 // 서버가 공개를 막는 것은 여기서도 오류(err)로 보여 준다 — 화면이 「공개는 된다」고 했는데 서버가 거절하는 일이 없게 한다.
 import { ENDABLE, LIST_COLUMNS, listColumnsOf, partById, portTone, portsOf } from './catalog.ts';
 import { listCfgErrors, listSpec, listVars, templateTokens } from './list.ts';
+import { webCfgErrors } from './web.ts';
 import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
 import { eulreul, euro, iga } from './josa.ts';
 import { bandOf, entityName, extractEntities, scoreIntents, type Found } from './nlu.ts';
@@ -63,6 +64,7 @@ export function varsUsed(n: GNode): { key: string; where: string }[] {
       ];
     }
     case 'handoff': return (c.pass || []).map((k: string) => ({ key: k, where: '넘길 값' })).concat(tokensOf(c.message).map((k) => ({ key: k, where: '안내 문구' })));
+    case 'web': return [...(c.from === 'html' ? [] : tokensOf(c.url).map((k) => ({ key: k, where: '페이지 주소' }))), ...tokensOf(c.title).concat(tokensOf(c.desc)).map((k) => ({ key: k, where: '카드 문구' }))];
     case 'message': case 'end': case 'choice': return tokensOf(c.text).map((k) => ({ key: k, where: '문구' }));
     case 'set': return tokensOf(c.value).map((k) => ({ key: k, where: '값' }));
     default: return [];
@@ -212,6 +214,7 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         break;
       }
       case 'choice': if (!(c.options || []).length) out.push({ level: 'err', node: n.id, text: `${T}에 보기가 없습니다` }); break;
+      case 'web': webCfgErrors(c, T).forEach((text) => out.push({ level: 'err', node: n.id, text })); break;
       case 'jump': {
         const target = c.flow ? flowById(c.flow) : undefined;
         if (!target) out.push({ level: 'err', node: n.id, text: `${T}: 넘어갈 시나리오를 고르세요` });

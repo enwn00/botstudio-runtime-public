@@ -157,7 +157,7 @@ export const openapi = {
       },
       Message: {
         description: 'type 으로 종류를 가른다',
-        oneOf: [ref('UserMessage'), ref('BotMessage'), ref('NoticeMessage'), ref('FormMessage'), ref('ListMessage')],
+        oneOf: [ref('UserMessage'), ref('BotMessage'), ref('NoticeMessage'), ref('FormMessage'), ref('ListMessage'), ref('WebMessage')],
       },
       UserMessage: {
         type: 'object', required: ['index', 'type', 'text'], additionalProperties: false,
@@ -235,6 +235,28 @@ export const openapi = {
           chosen: { oneOf: [{ type: 'null' }, { type: 'integer', minimum: 0 }], description: '고른 항목의 순번' },
           done: { type: 'boolean' },
           compacted: { type: 'boolean', description: '대화가 길어 지난 목록의 카드를 줄여 두었다(고른 항목은 말풍선으로 남아 있다)' },
+        },
+      },
+      WebMessage: {
+        type: 'object', required: ['index', 'type', 'ok', 'title', 'body', 'truncated', 'fold', 'display', 'open', 'lead'], additionalProperties: false,
+        description: '웹 콘텐츠. 노드가 실행될 때 한 번 가져와 정리한 본문(정리된 나무 — 원문 HTML 은 싣지 않는다). ok 가 거짓이면 「불러오지 못했어요」 카드',
+        properties: {
+          index,
+          type: { const: 'web' },
+          ok: { type: 'boolean' },
+          title: text,
+          desc: text,
+          site: { ...text, description: '출처(호스트). 출처 표시를 켰을 때만' },
+          url: { ...text, description: '[원문 보기] 주소(http(s)). 출처 표시를 켰고 주소로 가져왔을 때만' },
+          body: { type: 'array', items: ref('Rich'), description: '정리된 본문(이미지는 /runtime/v1/media, 유튜브는 { t: "yt" })' },
+          truncated: { type: 'boolean', description: '길이 상한으로 일부만 담았다' },
+          fold: { type: 'boolean', description: '대화창 카드에서 긴 글을 접고 [더보기]' },
+          display: { enum: ['card', 'sheet'], description: '대화창 카드 / 전체 화면 시트(채팅에는 입구 카드가 남는다)' },
+          open: { enum: ['button', 'auto'], description: '시트를 [자세히 보기]로 / 도착하면 자동으로(새로 온 것만)' },
+          cover: { ...text, description: '입구 카드의 섬네일(/runtime/v1/media)' },
+          lead: { ...text, description: '본문 앞부분(160자)' },
+          failText: { ...text, description: 'ok 가 거짓일 때의 안내' },
+          compacted: { type: 'boolean', description: '대화가 길어 지난 본문을 줄여 두었다(입구만 남음)' },
         },
       },
       Rich: {

@@ -189,10 +189,11 @@ export const TYPES: Record<NodeType, { label: string; icon: string; cat: 'talk' 
   tool: { label: '도구 호출', icon: '도', cat: 'link', desc: '등록된 API 도구를 부르고 결과에 따라 나뉩니다' },
   handoff: { label: '상담사 연결', icon: '상', cat: 'link', desc: '받은 값과 함께 상담사에게 넘깁니다' },
   doc: { label: '문서 검색', icon: '문', cat: 'ai', desc: '문서에서 근거를 찾아 답합니다. 근거가 없으면 답하지 않습니다' },
+  web: { label: '웹 콘텐츠', icon: '웹', cat: 'talk', desc: '페이지 주소나 붙여 넣은 HTML 에서 정한 영역을 정리해 카드나 전체 화면 시트로 보여 줍니다' },
 };
 
 export const PALETTE: [string, NodeType[]][] = [
-  ['대화', ['message', 'choice', 'form', 'list']],
+  ['대화', ['message', 'choice', 'form', 'list', 'web']],
   ['흐름', ['condition', 'set', 'jump', 'module', 'end']],
   ['연동', ['tool', 'handoff', 'doc']],
 ];
@@ -202,9 +203,9 @@ export const FIELD_TYPES: Record<string, string> = { radio: '선택(버튼)', se
 export const FIELD_HINTS: Record<string, string> = { bizno: '숫자 10자리', date: '내일, 12월 3일', time: '오후 2시, 14:30' };
 
 const OK_PORTS = ['다음', '완료', '성공', '고름', '답함', '연결됨'];
-const WARN_PORTS = ['그 외', '대상 없음', '0건', '불러오지 못함', '근거 없음', '상담 시간 아님', '인증 3회 실패', '나가기', '변경 불가 시간', '예약 불가 시간'];
+const WARN_PORTS = ['그 외', '대상 없음', '0건', '불러오지 못함', '가져오지 못함', '근거 없음', '상담 시간 아님', '인증 3회 실패', '나가기', '변경 불가 시간', '예약 불가 시간'];
 /** 비워 둬도 「확인」을 띄우지 않는 출구 — 여기서 대화가 끝나는 것이 정상이다. */
-export const ENDABLE: Partial<Record<NodeType, string[]>> = { handoff: ['연결됨'], doc: ['답함'] };
+export const ENDABLE: Partial<Record<NodeType, string[]>> = { handoff: ['연결됨'], doc: ['답함'], web: ['성공'] };
 
 export type PortTone = 'ok' | 'warn' | 'err' | 'nt';
 export function portTone(p: string): PortTone {
@@ -236,6 +237,7 @@ export function portsOf(n: GNode, flows?: Flow[]): string[] {
     case 'condition': return (c.branches || []).map((b: { name: string }) => b.name).concat(['그 외']);
     case 'tool': { const p = partById(c.part); return p ? p.results.slice() : ['성공', '시스템 오류']; }
     case 'doc': return ['답함', '근거 없음'];
+    case 'web': return ['성공', '가져오지 못함'];
     case 'handoff': return ['연결됨', '상담 시간 아님'];
     default: return [];
   }
@@ -257,6 +259,8 @@ export function defaultCfg(type: NodeType): Cfg {
     case 'tool': return { part: '', inputs: {} };
     case 'handoff': return { message: '상담사에게 연결할게요.', pass: [] };
     case 'doc': return { sources: [] };
+    // 웹 콘텐츠 — 주소 · 영역은 설정 창에서 정한다. 원문 보기 · 긴 글 접기 · 이미지는 켜고, 대화창 카드로
+    case 'web': return { from: 'url', url: '', html: '', selector: '', title: '', desc: '', showSource: true, fold: true, images: true, display: 'card', open: 'button', failText: '' };
     default: return {};
   }
 }

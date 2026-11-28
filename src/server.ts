@@ -69,6 +69,7 @@ const app = buildApp({
   keepReleases: config.releaseKeep,
   toolAllowedHosts: config.toolAllowedHosts,
   fetchPrivateHosts: config.fetchPrivateHosts,
+  webAllowedHosts: config.webAllowedHosts,
   mediaRateLimit: config.mediaRateLimitPerMinute > 0 ? { max: config.mediaRateLimitPerMinute, windowMs: 60_000 } : undefined,
 });
 
