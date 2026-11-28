@@ -3,7 +3,7 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { apply, classifyTexts, NotApplicable, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
-import { setHashKey } from './engine/context.ts';
+import { CODE_DELIVERY, CODE_TTL_MS, setHashKey } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
@@ -162,7 +162,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
   app.setNotFoundHandler((_request, reply) => fail(reply, 404, '없는 주소입니다.'));
 
   // 지식 검색이 진짜 모델을 쓰는지(키는 보여 주지 않는다)와 오늘의 언어 모델 · 임베딩 사용량 · 상한
-  app.get('/health', async () => ({ ok: true, service: 'botstudio-runtime', node: process.version, knowledge: { ...knowledge.describe(), usage: await knowledge.usage() } }));
+  app.get('/health', async () => ({ ok: true, service: 'botstudio-runtime', node: process.version, verification: { delivery: CODE_DELIVERY, ttlSeconds: CODE_TTL_MS / 1000 }, knowledge: { ...knowledge.describe(), usage: await knowledge.usage() } }));
 
   /* ── 내부 API: 설계 서비스가 공개 스냅샷을 넘긴다 ── */
   app.register(async (internal) => {

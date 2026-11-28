@@ -200,7 +200,13 @@ export const openapi = {
           errors: { type: 'object', additionalProperties: text, description: '항목마다의 오류 문장' },
           verify: {
             type: 'object', description: '휴대폰 인증 상태(항목마다)',
-            additionalProperties: { type: 'object', required: ['sent', 'ok'], additionalProperties: false, properties: { sent: { type: 'boolean' }, ok: { type: 'boolean' } } },
+            additionalProperties: {
+              type: 'object', required: ['sent', 'ok'], additionalProperties: false,
+              properties: {
+                sent: { type: 'boolean' }, ok: { type: 'boolean' },
+                testCode: { type: 'string', pattern: '^[0-9]{6}$', description: '문자를 보내지 않는 시험 방식에서만 — 화면에 보여 줄 인증번호. 인증을 마쳤거나 만료되면 없다. 실제 발송기를 붙이면 내려가지 않는다' },
+              },
+            },
           },
           done: { type: 'boolean' },
           abandoned: { type: 'boolean', description: '다른 문의로 넘어가 닫혔다' },

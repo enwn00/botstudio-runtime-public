@@ -5,7 +5,7 @@ import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, evalRow, type Branch } from './rules.ts';
-import { curBot, curKnowledge, flowById, phoneKey } from './context.ts';
+import { CODE_DELIVERY, CODE_MAX_SENDS, CODE_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey } from './context.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
 import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
 
@@ -24,7 +24,11 @@ export interface Msg {
   values?: Record<string, string>;
   errors?: Record<string, string>;
   /** 휴대폰 인증 상태. to 는 인증번호를 보낸 번호의 대조 값(phoneKey)이고, code 는 화면이 치는 중인 값을 잠깐 두는 자리다 — 엔진은 code 를 읽지 않고 확인할 때 지운다 */
-  verify?: Record<string, { sent?: boolean; ok?: boolean; tries?: number; code?: string; to?: string }>;
+  /**
+   * 휴대폰 인증 상태(항목마다). to 는 인증번호를 보낸 번호의 대조 값, code 는 인증번호의 대조 값, until 은 만료 시각(ms), sends 는 받은 횟수.
+   * shown 은 화면에 보여 줄 인증번호 원문 — 문자를 보내지 않는 시험 방식(CODE_DELIVERY 'screen')에서만, 인증을 마치기 전까지만 둔다.
+   */
+  verify?: Record<string, { sent?: boolean; ok?: boolean; tries?: number; code?: string; to?: string; until?: number; sends?: number; shown?: string }>;
   items?: Reservation[];
   chosen?: number | null;
   done?: boolean;
@@ -517,21 +521,35 @@ export async function exitForm(s: Session, mi: number) {
   const m = s.msgs[mi]; m.done = true; say(s, 'me', '나가기'); s.wait = null; await follow(s, m.flow!, m.node!, '나가기');
 }
 
-/** 폼에 넣은 번호로 인증번호를 보낸다. 번호 원문은 인증 상태에 남기지 않고 대조 값(phoneKey)만 남긴다. */
+/**
+ * 폼에 넣은 번호로 새 인증번호를 만든다. 번호 원문은 인증 상태에 남기지 않고 대조 값(phoneKey)만 남긴다.
+ * 인증번호도 대조 값과 만료 시각만 남긴다. 다만 문자를 보내지 않는 시험 방식에서는 화면에 보여 줘야 하므로, 인증을 마칠 때까지 원문(shown)을 함께 둔다.
+ * 다시 받으면 앞의 인증번호는 못 쓴다.
+ */
 export function sendCode(s: Session, mi: number, key: string) {
-  const m = s.msgs[mi], v = digitsOf(m.values![key]);
-  if (!/^010\d{8}$/.test(v)) m.errors![key] = '010으로 시작하는 11자리 번호를 넣어 주세요.';
-  else { delete m.errors![key]; m.verify![key] = { sent: true, ok: false, tries: (m.verify![key] || {}).tries || 0, to: phoneKey(v) }; tr(s, '인증', '인증번호 발송(시험용)'); }
+  const m = s.msgs[mi], v = digitsOf(m.values![key]), before = m.verify![key] || {};
+  if (!/^010\d{8}$/.test(v)) { m.errors![key] = '010으로 시작하는 11자리 번호를 넣어 주세요.'; return; }
+  if ((before.sends || 0) >= CODE_MAX_SENDS) { m.errors![key] = `인증번호는 ${CODE_MAX_SENDS}번까지 받을 수 있어요. 「나가기」 후 처음부터 다시 해 주세요.`; return; }
+  const code = newCode(), to = phoneKey(v);
+  delete m.errors![key];
+  m.verify![key] = { sent: true, ok: false, tries: before.tries || 0, sends: (before.sends || 0) + 1, to, code: codeKey(to, code), until: Date.now() + CODE_TTL_MS, ...(CODE_DELIVERY === 'screen' ? { shown: code } : {}) };
+  // 실행 기록에는 인증번호를 적지 않는다 — 관리자의 대화 기록으로 나간다
+  tr(s, '인증', CODE_DELIVERY === 'screen' ? '인증번호를 만듦(문자를 보내지 않고 화면에 보여 줌)' : '인증번호 발송');
 }
 
-/** 받은 인증번호를 확인한다. 인증번호는 대화 상태에 남기지 않는다. */
+/** 받은 인증번호를 확인한다. 맞으면 인증번호(대조 값 · 원문)는 대화 상태에서 지운다. */
 export async function checkCode(s: Session, mi: number, key: string, code: string) {
   const m = s.msgs[mi], vs = m.verify![key];
   if (!vs || !vs.sent) return;
-  delete vs.code;
-  if (String(code).trim() === '123456') { vs.ok = true; delete m.errors![key]; tr(s, '인증', '확인 완료'); return; }
+  if (!vs.code || !vs.to || (vs.until || 0) < Date.now()) {
+    delete vs.code; delete vs.shown; delete vs.until;
+    m.errors![key] = '인증번호가 만료됐어요. 다시 받아 주세요.'; tr(s, '인증', '만료'); return;
+  }
+  if (codeMatches(vs.to, String(code).trim(), vs.code)) {
+    vs.ok = true; delete vs.code; delete vs.shown; delete vs.until; delete m.errors![key]; tr(s, '인증', '확인 완료'); return;
+  }
   vs.tries = (vs.tries || 0) + 1;
-  if (vs.tries >= 3) { m.done = true; s.wait = null; tr(s, '인증', '3회 실패'); await follow(s, m.flow!, m.node!, '인증 3회 실패'); }
+  if (vs.tries >= 3) { delete vs.code; delete vs.shown; delete vs.until; m.done = true; s.wait = null; tr(s, '인증', '3회 실패'); await follow(s, m.flow!, m.node!, '인증 3회 실패'); }
   else m.errors![key] = '인증번호가 맞지 않아요.';
 }
 
