@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cardTexts, fixture, serve, talk } from './helpers.ts';
+import { SECRET, cardTexts, fixture, serve, talk } from './helpers.ts';
 import { setToolHosts } from '../src/engine/context.ts';
 import { setPrivateHosts } from '../src/fetch/safe-fetch.ts';
 
@@ -207,4 +207,18 @@ test('허용 호스트(TOOL_ALLOWED_HOSTS)에 없으면 부르지 않고 「시�
   await t.send({ type: 'form', values: { product_query: '코트' } });
   assert.equal(lastQuery, '', '부르지 않아야 한다');
   assert.ok(t.botTexts().some((x) => x.includes('불러오지 못했어요')), t.raw());
+});
+
+test('도구 시험 호출(/internal/preview/tool) — 저장된 도구를 시험 값으로 부르고 결과 갈래 · 변수를 돌려준다. 필수 입력이 비면 422', async () => {
+  const { app } = await serve(null);
+  allowLocal();
+  const snapshot = { ...productSnapshot(), release: undefined };
+  const call = (body: object) => app.inject({ method: 'POST', url: '/internal/preview/tool', headers: { 'x-internal-secret': SECRET }, payload: { snapshot, ...body } });
+  const ok = await call({ tool: 'shop_search', inputs: { 검색어: '코트 010-1234-5678' } });
+  assert.equal(ok.statusCode, 200, ok.body);
+  assert.equal(ok.json().result, '성공');
+  assert.equal((ok.json().vars.products as unknown[]).length, 2);
+  assert.ok(!lastQuery.includes('010-1234-5678'), '시험 값도 개인정보를 가려서 보낸다');
+  assert.equal((await call({ tool: 'shop_search', inputs: {} })).statusCode, 422);
+  assert.equal((await call({ tool: 'member_find', inputs: {} })).statusCode, 422, '예시 도구(정해 둔 값)는 시험 호출하지 않는다');
 });
