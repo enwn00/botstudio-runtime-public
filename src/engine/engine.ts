@@ -5,7 +5,7 @@ import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, evalRow, type Branch } from './rules.ts';
-import { CODE_DELIVERY, CODE_MAX_SENDS, CODE_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey, toolUrlAllowed } from './context.ts';
+import { CODE_DELIVERY, CODE_MAX_SENDS, CODE_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
 import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
@@ -204,9 +204,11 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       if (part.call && !s.toolResults[part.id]) {
         // 바깥 API 로 보내기 전에 개인정보(휴대폰 번호 · 사업자등록번호 · 이메일)를 가린다 — 언어 모델로 보낼 때와 같은 규칙
         const inputs = Object.fromEntries(part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => [i.label, maskForModel(String(s.vars[c.inputs[i.label]] ?? ''))]));
-        const out = await part.call(inputs, toolUrlAllowed).catch(() => ({ result: '시스템 오류', vars: {} }));
+        // 실패한 까닭(허용 호스트 밖 · 시간 초과 · 크기 초과 …)은 실행 기록에만 남긴다 — 고객에게는 「시스템 오류」 출구의 안내가 나간다
+        const out: { result: string; vars: Record<string, unknown>; why?: string } = await part.call(inputs, toolHttp)
+          .catch((error: unknown) => ({ result: '시스템 오류', vars: {}, why: error instanceof Error ? error.message : String(error) }));
         Object.assign(s.vars, out.vars);
-        tr(s, '도구', `${part.name}(${sent}) → ${out.result}`);
+        tr(s, '도구', `${part.name}(${sent}) → ${out.result}${out.why ? ` · ${out.why}` : ''}`);
         return { port: out.result };
       }
       const res = s.toolResults[part.id] || '성공';

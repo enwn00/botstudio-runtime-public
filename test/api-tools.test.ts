@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fixture, serve, talk } from './helpers.ts';
 import { setToolHosts } from '../src/engine/context.ts';
+import { setPrivateHosts } from '../src/fetch/safe-fetch.ts';
 
 let api: Server;
 let down = false;
@@ -23,7 +24,10 @@ before(async () => {
     if (url.pathname === '/products') {
       const q = url.searchParams.get('q') ?? '';
       lastQuery = q;
-      if (many) return json(200, { items: Array.from({ length: 12 }, (_, i) => ({ no: String(200 + i), name: 'x'.repeat(1000), price: '1', stock: '구매 가능', category: '기타', extra: 'y' })), total: 12 });
+      if (many) return json(200, { items: Array.from({ length: 25 }, (_, i) => ({ no: String(200 + i), name: 'x'.repeat(1000), price: i === 0 ? 'https://img.example.test/' + 'a'.repeat(500) : i === 1 ? 'https://img.example.test/' + 'a'.repeat(2500) : '1', stock: '구매 가능', category: '기타', extra: 'y' })), total: 25 });
+      if (url.searchParams.get('q') === '돌아가기') { res.writeHead(302, { location: `http://localhost:${(api.address() as AddressInfo).port}/products?q=${encodeURIComponent('코트')}` }).end(); return; }
+      if (url.searchParams.get('q') === '큰응답') return json(200, { items: [{ no: '1', name: 'z'.repeat(1100 * 1024) }], total: 1 });
+      if (url.searchParams.get('q') === '웹페이지') { res.writeHead(200, { 'content-type': 'text/html' }).end('<p>hi</p>'); return; }
       const items = q.includes('코트') ? ITEMS : [];
       return json(200, { items, total: items.length });
     }
@@ -35,7 +39,8 @@ before(async () => {
 });
 after(() => { api.close(); });
 let base = '';
-const allowLocal = () => setToolHosts(['127.0.0.1']); // serve() 가 buildApp 에서 빈 목록으로 정하므로 그 뒤에 넣는다
+// serve() 가 buildApp 에서 빈 목록으로 정하므로 그 뒤에 넣는다. 시험 API 는 127.0.0.1(루프백)이라 사설 주소 허용에도 넣어야 부른다
+const allowLocal = () => { setToolHosts(['127.0.0.1']); setPrivateHosts(['127.0.0.1']); };
 
 /** 시작 인사 → [상품 찾기] → 검색어 폼 → 검색 → 목록 → 상세 → 링크 버튼 */
 function productSnapshot() {
@@ -146,7 +151,7 @@ test('링크 주소가 비거나 http(s)가 아니면 버튼을 빼고 말만 �
   assert.ok(detail.type === 'bot' && detail.links === undefined);
 });
 
-test('검색어의 개인정보는 가려서 보내고, 받은 목록은 10개 · 정한 칸 · 값 300자까지만 남긴다', async () => {
+test('검색어의 개인정보는 가려서 보내고, 받은 목록은 20개 · 정한 칸 · 값 300자(주소는 자르지 않고 2,000자 넘으면 빈 값)까지만 남긴다', async () => {
   const t = await openSearch();
   await t.send({ type: 'form', values: { product_query: '코트 010-1234-5678 a@b.co' } });
   assert.ok(!lastQuery.includes('010-1234-5678') && !lastQuery.includes('a@b.co'), lastQuery);
@@ -157,9 +162,38 @@ test('검색어의 개인정보는 가려서 보내고, 받은 목록은 10개 �
     const view = await t2.send({ type: 'form', values: { product_query: '아무거나' } });
     const list = view.messages.at(-1)!;
     assert.ok(list.type === 'list');
-    assert.equal(list.items.length, 10);
+    assert.equal(list.items.length, 20, '목록 노드가 보여 줄 수 있는 20개까지');
     assert.ok(list.items.every((it) => it.name.length === 300 && !('extra' in it)));
+    assert.equal(list.items[0].price.length, 'https://img.example.test/'.length + 500, '주소는 300자에서 자르지 않는다');
+    assert.equal(list.items[1].price, '', '2,000자를 넘는 주소는 깨진 주소로 두지 않고 빈 값');
   } finally { many = false; }
+});
+
+test('리다이렉트가 허용 호스트 밖으로 가면 따라가지 않고 「시스템 오류」(까닭은 실행 기록에만)', async () => {
+  const t = await openSearch();
+  lastQuery = '';
+  await t.send({ type: 'form', values: { product_query: '돌아가기' } });
+  assert.equal(lastQuery, '돌아가기', '첫 주소만 부르고 localhost 로 리다이렉트한 곳은 부르지 않는다');
+  assert.ok(t.botTexts().some((x) => x.includes('불러오지 못했어요')), t.raw());
+});
+
+test('1MB 를 넘는 응답 · JSON 이 아닌 응답은 「시스템 오류」', async () => {
+  for (const q of ['큰응답', '웹페이지']) {
+    const t = await openSearch();
+    await t.send({ type: 'form', values: { product_query: q } });
+    assert.ok(t.botTexts().some((x) => x.includes('불러오지 못했어요')), `${q}: ${t.raw()}`);
+  }
+});
+
+test('허용 호스트라도 사설 주소로 풀리면 FETCH_PRIVATE_HOSTS 에 있어야 부른다', async () => {
+  const { app } = await serve(productSnapshot());
+  setToolHosts(['127.0.0.1']); // 사설 주소 허용은 비어 있다
+  const t = await talk(app);
+  await t.choose('상품 찾기');
+  lastQuery = '';
+  await t.send({ type: 'form', values: { product_query: '코트' } });
+  assert.equal(lastQuery, '', '부르지 않아야 한다');
+  assert.ok(t.botTexts().some((x) => x.includes('불러오지 못했어요')), t.raw());
 });
 
 test('허용 호스트(TOOL_ALLOWED_HOSTS)에 없으면 부르지 않고 「시스템 오류」', async () => {

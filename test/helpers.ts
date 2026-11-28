@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../src/app.ts';
+import { buildApp, type AppOptions } from '../src/app.ts';
 import { HashEmbedder, type Embedder } from '../src/knowledge/embedder.ts';
 import { KnowledgeService } from '../src/knowledge/service.ts';
 import { FakeAnswerer, type Answerer } from '../src/llm/answerer.ts';
@@ -20,7 +20,7 @@ export const fixture = (): Snapshot => JSON.parse(readFileSync(new URL('./fixtur
 export const testKnowledge = (store: MemoryStore, { embedder = new HashEmbedder(), answerer = new FakeAnswerer(), intentPicker, rewriter }: { embedder?: Embedder; answerer?: Answerer; intentPicker?: IntentPicker; rewriter?: QueryRewriter } = {}) =>
   new KnowledgeService({ store, embedder, answerer, intentPicker, rewriter });
 
-export async function serve(snapshot: Snapshot | null = fixture(), store = new MemoryStore(), knowledge = testKnowledge(store), options: { keepReleases?: number } = {}) {
+export async function serve(snapshot: Snapshot | null = fixture(), store = new MemoryStore(), knowledge = testKnowledge(store), options: Partial<Omit<AppOptions, 'store' | 'knowledge' | 'internalSecret'>> = {}) {
   const app = buildApp({ store, internalSecret: SECRET, knowledge, ...options });
   const put = (s: unknown, secret: string | null = SECRET, path?: string) => app.inject({
     method: 'PUT', url: path ?? `/internal/bots/${(s as Snapshot).botId}/releases/${(s as Snapshot).release}`,

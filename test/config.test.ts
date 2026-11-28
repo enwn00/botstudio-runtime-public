@@ -40,3 +40,14 @@ test('내부 비밀이 16자보다 짧으면 멈춘다', () => {
   assert.throws(() => readConfig({ INTERNAL_SECRET: 'short' }), /INTERNAL_SECRET 을 16자 이상/);
   assert.throws(() => readConfig({}), /INTERNAL_SECRET/);
 });
+
+test('바깥 호출 — 도구 허용 호스트 · 사설 주소 허용은 기본이 비어 있고(아무 데도 가지 않음), 이미지 대신 받기는 1분 600번', () => {
+  const config = readConfig(SECRET);
+  assert.deepEqual(config.toolAllowedHosts, []);
+  assert.deepEqual(config.fetchPrivateHosts, [], '운영에서 값을 빠뜨려도 사설 주소로 가지 않는다');
+  assert.equal(config.mediaRateLimitPerMinute, 600);
+  const given = readConfig({ ...SECRET, TOOL_ALLOWED_HOSTS: 'api.example.test, host.docker.internal', FETCH_PRIVATE_HOSTS: ' host.docker.internal ,', MEDIA_RATE_LIMIT_PER_MINUTE: '0' });
+  assert.deepEqual(given.toolAllowedHosts, ['api.example.test', 'host.docker.internal']);
+  assert.deepEqual(given.fetchPrivateHosts, ['host.docker.internal']);
+  assert.equal(given.mediaRateLimitPerMinute, 0);
+});
