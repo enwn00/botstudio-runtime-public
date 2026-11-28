@@ -17,8 +17,11 @@ export interface Config {
   sessionSweepMinutes: number;
   /** 봇마다 남길 릴리스 수. 새 릴리스를 받을 때 그보다 오래된 것을 지운다(하던 대화가 묶인 것은 남긴다). 0 이면 지우지 않는다 */
   releaseKeep: number;
-  /** 답을 만드는 곳. 키가 없으면 조각 옮기기(extractive — 가장 앞선 근거 조각을 그대로 옮김) */
-  llm: { provider: 'anthropic' | 'extractive'; apiKey: string; model: string; effort: Effort; timeoutMs: number; intentAssist: boolean; followUp: boolean };
+  /**
+   * 답을 만드는 곳. anthropic 은 Claude(키 필요), ollama 는 Ollama(OLLAMA_URL, 기본 모델 qwen3:8b — 클라우드로 나가지 않음),
+   * extractive 는 조각 옮기기(가장 앞선 근거 조각을 그대로 옮김). 비우면 키가 있으면 anthropic, 없으면 extractive
+   */
+  llm: { provider: 'anthropic' | 'ollama' | 'extractive'; apiKey: string; model: string; effort: Effort; timeoutMs: number; intentAssist: boolean; followUp: boolean };
   /**
    * 임베딩. voyage 는 바깥 API(키 필요), ollama 는 이 컴퓨터의 Ollama(바깥으로 나가지 않음),
    * keyword 는 임베딩 없이 낱말로만 찾는다(키가 없을 때의 기본)
@@ -99,6 +102,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (env.LLM_PROVIDER === 'anthropic' && !env.ANTHROPIC_API_KEY) throw new Error('LLM_PROVIDER=anthropic 이면 ANTHROPIC_API_KEY 를 넣어 주세요.');
   if (env.EMBEDDING_PROVIDER === 'voyage' && !env.VOYAGE_API_KEY) throw new Error('EMBEDDING_PROVIDER=voyage 이면 VOYAGE_API_KEY 를 넣어 주세요.');
   const embeddingProvider = choice(env, 'EMBEDDING_PROVIDER', ['voyage', 'ollama', 'keyword'], env.VOYAGE_API_KEY ? 'voyage' : 'keyword');
+  const llmProvider = choice(env, 'LLM_PROVIDER', ['anthropic', 'ollama', 'extractive'], env.ANTHROPIC_API_KEY ? 'anthropic' : 'extractive');
   return {
     host: env.HOST ?? '0.0.0.0',
     port: wholeNumber(env, 'PORT', 3000),
@@ -118,11 +122,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sessionSweepMinutes,
     releaseKeep: wholeNumber(env, 'RELEASE_KEEP', 5),
     llm: {
-      provider: choice(env, 'LLM_PROVIDER', ['anthropic', 'extractive'], env.ANTHROPIC_API_KEY ? 'anthropic' : 'extractive'),
+      provider: llmProvider,
       apiKey: env.ANTHROPIC_API_KEY ?? '',
-      model: (env.LLM_MODEL ?? '').trim() || 'claude-opus-5-5',
+      // 비우면 제공자의 기본 모델 — Claude 는 claude-opus-5-5, Ollama 는 qwen3:8b
+      model: (env.LLM_MODEL ?? '').trim() || (llmProvider === 'ollama' ? 'qwen3:8b' : 'claude-opus-5-5'),
       effort: choice(env, 'LLM_EFFORT', EFFORTS, 'low'),
-      timeoutMs: wholeNumber(env, 'LLM_TIMEOUT_MS', 20_000),
+      // Ollama(qwen3:8b)는 이 맥에서 답 하나에 8~25초가 걸렸다 — 기본을 더 길게 둔다
+      timeoutMs: wholeNumber(env, 'LLM_TIMEOUT_MS', llmProvider === 'ollama' ? 40_000 : 20_000),
       // 못 알아들은 말의 인텐트 보조 — 진짜 모델이 있을 때만, 끄려면 off
       intentAssist: choice(env, 'LLM_INTENT_ASSIST', ['on', 'off'], 'on') === 'on',
       // 이어지는 질문(「그럼 판교점은요?」)의 검색어 다시 쓰기 — 모델을 한 번 더 부르므로 끌 수 있다

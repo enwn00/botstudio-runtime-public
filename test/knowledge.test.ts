@@ -6,7 +6,7 @@ import { HashEmbedder, EmbeddingError, type Embedder } from '../src/knowledge/em
 import { KnowledgeIndex } from '../src/knowledge/search.ts';
 import { KnowledgeService } from '../src/knowledge/service.ts';
 import { maskForModel, terms } from '../src/knowledge/text.ts';
-import { FakeAnswerer, type AnswerResult } from '../src/llm/answerer.ts';
+import { ExtractiveAnswerer, FakeAnswerer, type AnswerResult } from '../src/llm/answerer.ts';
 import { knowledgeOf } from '../src/snapshot.ts';
 import { MemoryStore } from '../src/store/memory.ts';
 import { SECRET, fixture, serve, talk, testKnowledge } from './helpers.ts';
@@ -147,4 +147,18 @@ test('검색 시험은 찾은 조각마다 뜻 · 낱말 · 섞은 점수와 만
   assert.ok(body.hits[0].bm25 > 0 && body.hits[0].cosine > 0 && body.hits[0].rrf > 0);
   assert.equal(body.reply.source, '이용 안내 › 와이파이');
   assert.equal(body.service.fake, true);
+});
+
+test('언어 모델이 꺼져 있으면(실패) 조각 옮기기로 떨어진다 — 모델 없이 옮길 때의 엄한 기준을 넘는 조각만, 까닭은 실행 기록에', async () => {
+  const down = new FakeAnswerer(() => ({ kind: 'failed', reason: '언어 모델(Ollama, http://192.168.0.9:11434)에 닿지 못함', model: 'ollama:qwen3:8b', ms: 3 }));
+  const service = new KnowledgeService({ store: new MemoryStore(), embedder: null, answerer: down, fallback: new ExtractiveAnswerer() });
+  const { reply, notes } = await service.knowledgeFor(snapshot).find('취소 수수료 있어요?');
+  assert.ok(reply, notes.join(' / '));
+  assert.ok(notes.some((n) => n.includes('언어 모델 실패') && n.includes('닿지 못함') && n.includes('조각을 그대로 옮김')), notes.join(' / '));
+  const weak = await service.knowledgeFor(snapshot).find('겨울에 입을 따뜻한 옷 있어?');
+  assert.equal(weak.reply, null, '근거가 약한 말은 떨어져서도 옮기지 않는다');
+  const noFallback = new KnowledgeService({ store: new MemoryStore(), embedder: null, answerer: down });
+  const kept = await noFallback.knowledgeFor(snapshot).find('취소 수수료 있어요?');
+  assert.equal(kept.reply, null, '대신 쓸 답이 없으면 지금처럼 답하지 않는다');
+  assert.ok(kept.notes.some((n) => n.includes('닿지 못함')));
 });

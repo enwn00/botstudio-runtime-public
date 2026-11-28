@@ -8,6 +8,7 @@ import { ExtractiveAnswerer } from './llm/answerer.ts';
 import { ClaudeAnswerer } from './llm/claude.ts';
 import { ClaudeIntentPicker } from './llm/intent.ts';
 import { ClaudeQueryRewriter } from './llm/rewrite.ts';
+import { OllamaAnswerer, OllamaIntentPicker, OllamaQueryRewriter } from './llm/ollama.ts';
 import { startSessionSweeper } from './session-sweeper.ts';
 import { MemoryStore } from './store/memory.ts';
 import { MysqlStore } from './store/mysql.ts';
@@ -38,18 +39,25 @@ const embedders: Record<typeof config.embedding.provider, () => Embedder | null>
   keyword: () => null,
 };
 const embedder = embedders[config.embedding.provider]();
-const answerer = config.llm.provider === 'anthropic'
-  ? new ClaudeAnswerer({ apiKey: config.llm.apiKey, model: config.llm.model, effort: config.llm.effort, timeoutMs: config.llm.timeoutMs })
+// 언어 모델 — Claude(키) · Ollama(OLLAMA_URL, 운영자가 정한 주소라 공인 주소 검사를 거치지 않는다) · 조각 옮기기
+const ollama = { baseUrl: config.embedding.ollamaUrl, model: config.llm.model, timeoutMs: config.llm.timeoutMs };
+const claude = { apiKey: config.llm.apiKey, model: config.llm.model, timeoutMs: config.llm.timeoutMs };
+const answerer = config.llm.provider === 'anthropic' ? new ClaudeAnswerer({ ...claude, effort: config.llm.effort })
+  : config.llm.provider === 'ollama' ? new OllamaAnswerer(ollama)
   : new ExtractiveAnswerer();
-const intentPicker = config.llm.provider === 'anthropic' && config.llm.intentAssist
-  ? new ClaudeIntentPicker({ apiKey: config.llm.apiKey, model: config.llm.model, timeoutMs: config.llm.timeoutMs })
+const intentPicker = !config.llm.intentAssist ? undefined
+  : config.llm.provider === 'anthropic' ? new ClaudeIntentPicker(claude)
+  : config.llm.provider === 'ollama' ? new OllamaIntentPicker(ollama)
   : undefined;
-const rewriter = config.llm.provider === 'anthropic' && config.llm.followUp
-  ? new ClaudeQueryRewriter({ apiKey: config.llm.apiKey, model: config.llm.model, timeoutMs: config.llm.timeoutMs })
+const rewriter = !config.llm.followUp ? undefined
+  : config.llm.provider === 'anthropic' ? new ClaudeQueryRewriter(claude)
+  : config.llm.provider === 'ollama' ? new OllamaQueryRewriter(ollama)
   : undefined;
+// Ollama 는 집 안의 다른 컴퓨터일 수 있다 — 꺼져 있으면 조각 옮기기로 떨어진다(키 없는 모드와 같은 엄한 기준을 넘을 때만)
+const fallback = config.llm.provider === 'ollama' ? new ExtractiveAnswerer() : undefined;
 // 비용 상한 — 하루 집계는 저장소에 남아 재시작해도 이어진다
 const budget = new UsageBudget(store, config.usage);
-const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: config.knowledgeMinScore, intentPicker, rewriter, budget });
+const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: config.knowledgeMinScore, intentPicker, rewriter, budget, fallback });
 const app = buildApp({
   knowledge,
   store,
@@ -77,7 +85,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 await app.listen({ host: config.host, port: config.port });
 const described = knowledge.describe();
-app.log.info(`지식 검색: 임베딩 ${embedder ? embedder.key : '없음 — 낱말로만 찾음'} · 답 ${answerer.name}${answerer.fake ? '(조각 옮기기 — ANTHROPIC_API_KEY 없음)' : ''} · 근거 기준 ${embedder ? `유사도 ${described.minScore}` : `낱말 겹침 ${described.minCoverage}`} · 인텐트 보조 ${intentPicker ? intentPicker.name : '끔'} · 이어지는 질문 ${rewriter ? rewriter.name : '끔'}`);
+app.log.info(`지식 검색: 임베딩 ${embedder ? embedder.key : '없음 — 낱말로만 찾음'} · 답 ${answerer.name}${answerer.fake ? '(조각 옮기기 — ANTHROPIC_API_KEY 없음)' : ''}${fallback ? '(모델이 꺼져 있으면 조각 옮기기)' : ''} · 근거 기준 ${embedder ? `유사도 ${described.minScore}` : `낱말 겹침 ${described.minCoverage}`} · 인텐트 보조 ${intentPicker ? intentPicker.name : '끔'} · 이어지는 질문 ${rewriter ? rewriter.name : '끔'}`);
 const limit = (n: number) => (n > 0 ? `${n}번` : '제한 없음');
 app.log.info(`비용 상한(${config.usage.timeZone} 하루): 언어 모델 하루 ${limit(config.usage.llmDaily)} · 대화당 ${limit(config.usage.llmPerSession)} · 고객 말 임베딩 하루 ${limit(config.usage.embeddingDaily)} · 데모 안내 ${config.demoNotice ? '켬' : '끔'}`);
 app.log.info(`바깥 호출: 도구 허용 호스트 ${config.toolAllowedHosts.join(', ') || '없음'} · 사설 주소 허용 ${config.fetchPrivateHosts.join(', ') || '없음'} · 이미지 대신 받기 ${config.mediaRateLimitPerMinute > 0 ? `주소마다 1분에 ${config.mediaRateLimitPerMinute}번` : '제한 없음'}`);

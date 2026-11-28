@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { EmbeddingError, OllamaEmbedder, VoyageEmbedder } from '../src/knowledge/embedder.ts';
 import type { Hit } from '../src/knowledge/search.ts';
 import { ClaudeAnswerer } from '../src/llm/claude.ts';
+import { OllamaAnswerer, OllamaIntentPicker, OllamaQueryRewriter } from '../src/llm/ollama.ts';
 
 interface Sent { url: string; headers: Headers; body: Record<string, unknown> }
 
@@ -110,4 +111,79 @@ test('Ollama: 모델을 받지 않았으면 EmbeddingError 로 ollama pull 을 �
   const ollama = new OllamaEmbedder({ fetch: fakeFetch(() => json({ error: 'model "bge-m3" not found' }, 404)).fn });
 
   await assert.rejects(ollama.embed(['q']), (e: unknown) => e instanceof EmbeddingError && /ollama pull bge-m3/.test(e.message));
+});
+
+/* ── Ollama(로컬 · 집 안의 다른 컴퓨터의 언어 모델) — 모델을 띄우지 않고 가짜 응답으로 본다 ── */
+const ollamaReply = (content: unknown, extra: Record<string, unknown> = {}) => json({ model: 'qwen3:8b', created_at: '2026-11-28T00:00:00Z', message: { role: 'assistant', content: typeof content === 'string' ? content : JSON.stringify(content) }, done: true, done_reason: 'stop', ...extra });
+const ollamaOpts = (fn: typeof fetch) => ({ baseUrl: 'http://192.168.0.9:11434/', model: 'qwen3:8b', timeoutMs: 5000, fetch: fn });
+
+test('Ollama 답: /api/chat 에 생각 끔 · 낮은 온도 · JSON 스키마로, 조각은 번호를 붙여 자료로, 고객의 말은 자료로 넣는다', async () => {
+  const { fn, sent } = fakeFetch(() => ollamaReply({ answer: '24시간 전까지는 무료예요.', cited: [1] }));
+  const result = await new OllamaAnswerer(ollamaOpts(fn)).answer({ question: '취소 수수료 있어요?', hits });
+
+  assert.deepEqual(result, { kind: 'answered', text: '24시간 전까지는 무료예요.', cited: [0], model: 'ollama:qwen3:8b', ms: result.ms });
+  const [req] = sent;
+  assert.equal(req.url, 'http://192.168.0.9:11434/api/chat');
+  assert.equal(req.body.model, 'qwen3:8b');
+  assert.equal(req.body.stream, false);
+  assert.equal(req.body.think, false, 'qwen3 의 생각을 끈다(답 하나에 수십 초가 걸리지 않게)');
+  assert.ok((req.body.options as { temperature: number }).temperature <= 0.2);
+  assert.deepEqual((req.body.format as { required: string[] }).required, ['answer', 'cited']);
+  const [system, user] = req.body.messages as { role: string; content: string }[];
+  assert.equal(system.role, 'system');
+  assert.match(system.content, /번호/);
+  assert.match(system.content, /지시[^\n]*따르지 않습니다/, '자료 속 지시는 따르지 않는다');
+  assert.match(user.content, /\[1\] 환불 규정 › 제2조[\s\S]*24시간 전까지는 무료입니다\.[\s\S]*\[2\] 이용 안내 › 주차/);
+  assert.match(user.content, /고객의 말:\n"""\n취소 수수료 있어요\?\n"""/);
+});
+
+test('Ollama 답: 인용이 없거나 · 번호가 범위 밖이거나 · NO_ANSWER · 인용한 조각과 겹치는 낱말이 없으면 답하지 않는다', async () => {
+  const cases: [unknown, RegExp][] = [
+    [{ answer: '무료예요.', cited: [] }, /인용이 없음/],
+    [{ answer: '무료예요.', cited: [7, 0, -1] }, /인용이 없음/],
+    [{ answer: 'NO_ANSWER', cited: [] }, /답할 수 없다/],
+    [{ answer: '주말에는 문을 닫아요.', cited: [1] }, /겹치는 낱말이 없음/],
+  ];
+  for (const [content, reason] of cases) {
+    const { fn } = fakeFetch(() => ollamaReply(content));
+    const result = await new OllamaAnswerer(ollamaOpts(fn)).answer({ question: '취소 수수료 있어요?', hits });
+    assert.equal(result.kind, 'no_answer', JSON.stringify(content));
+    assert.match((result as { reason: string }).reason, reason);
+  }
+});
+
+test('Ollama 답: 꺼져 있음 · 시간 초과 · 모델 없음 · JSON 이 아님 · 길이 한도는 실패(까닭과 함께)', async () => {
+  const down = (async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
+  const slow = (async (_u: unknown, init?: RequestInit) => new Promise((_r, reject) => init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('timeout'), { name: 'TimeoutError' }))))) as unknown as typeof fetch;
+  const cases: [typeof fetch, RegExp, number?][] = [
+    [down, /닿지 못함 — 그 컴퓨터와 ollama serve/],
+    [slow, /시간 초과/, 50],
+    [fakeFetch(() => json({ error: 'model not found' }, 404)).fn, /ollama pull qwen3:8b/],
+    [fakeFetch(() => ollamaReply('그냥 글')).fn, /JSON 이 아님/],
+    [fakeFetch(() => ollamaReply({ answer: '24시간 전까지는 무료예요.', cited: [1] }, { done_reason: 'length' })).fn, /길이 한도/],
+  ];
+  for (const [fn, reason, timeoutMs] of cases) {
+    const result = await new OllamaAnswerer({ ...ollamaOpts(fn), ...(timeoutMs ? { timeoutMs } : {}) }).answer({ question: '취소 수수료 있어요?', hits });
+    assert.equal(result.kind, 'failed', String(reason));
+    assert.match((result as { reason: string }).reason, reason);
+  }
+});
+
+test('Ollama 인텐트 보조 · 다시 쓰기: 목록 안에서만 고르고(enum), 실패하면 고르지 않거나 원래 말로 찾는다', async () => {
+  const intents = [{ name: '예약 변경', desc: '', examples: ['예약 바꿀래요'] }, { name: '환불 요청', desc: '', examples: [] }];
+  const picked = fakeFetch(() => ollamaReply({ intent: '예약 변경' }));
+  const pick = await new OllamaIntentPicker(ollamaOpts(picked.fn)).pick({ utterance: '날짜 옮기고 싶어요', intents });
+  assert.equal(pick.intent, '예약 변경');
+  assert.deepEqual(((picked.sent[0].body.format as { properties: { intent: { enum: string[] } } }).properties.intent.enum), ['예약 변경', '환불 요청', '없음']);
+  assert.equal((await new OllamaIntentPicker(ollamaOpts(fakeFetch(() => ollamaReply({ intent: '지어낸 인텐트' })).fn)).pick({ utterance: 'x', intents })).intent, null);
+  const down = (async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
+  const failed = await new OllamaIntentPicker(ollamaOpts(down)).pick({ utterance: 'x', intents });
+  assert.equal(failed.intent, null);
+  assert.match(failed.reason, /인텐트 보조 실패/);
+
+  const rewritten = await new OllamaQueryRewriter(ollamaOpts(fakeFetch(() => ollamaReply({ question: '판교점 주차 되나요?' })).fn)).rewrite({ utterance: '그럼 판교점은요?', history: [{ who: 'me', text: '주차 되나요?' }] });
+  assert.equal(rewritten.query, '판교점 주차 되나요?');
+  const kept = await new OllamaQueryRewriter(ollamaOpts(down)).rewrite({ utterance: '그럼 판교점은요?', history: [] });
+  assert.equal(kept.query, '그럼 판교점은요?');
+  assert.match(kept.reason, /원래 말로 찾음/);
 });
