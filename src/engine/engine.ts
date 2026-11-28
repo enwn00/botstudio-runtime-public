@@ -44,6 +44,11 @@ export interface Session {
   ended: boolean;
   /** 마지막으로 끝난 흐름의 종류. 「못 알아들었을 때」 흐름이 끝난 것은 한 번 답하고 만 것이라, 고객 화면은 「대화를 마쳤어요」를 띄우지 않는다 */
   endedIn?: string;
+  /**
+   * 이번에 달리는 동안 상담사에게 넘겼다(「상담사 연결」 노드가 「연결됨」으로 나감). 시나리오 안에서 넘긴 것도 넘긴 것으로 센다 —
+   * 흐름의 종류(endedIn)만 보면 「환불 요청」 끝의 상담사 연결이 「시나리오 완료」가 된다. 이 값이 없는 것은 예전에 시작한 대화다.
+   */
+  handedOff?: boolean;
   version: 'draft' | 'live';
   toolResults: Record<string, string>;
   /** 이 대화에서 언어 모델을 부른 횟수 — 대화당 비용 상한(knowledge/budget.ts)에 쓴다. 예전에 시작한 대화에는 없다 */
@@ -97,6 +102,7 @@ const lastFlowNoted = (s: Session): string | undefined => {
 async function run(s: Session, flowId: string, nodeId: string) {
   s.ended = false; // 새로 달리기 시작하면 「끝남」 표시를 지운다
   delete s.endedIn;
+  s.handedOff = false;
   let flow = flowById(flowId)!;
   // 어느 흐름을 지나갔는지 남긴다(대화 기록의 「지나간 길」). 같은 흐름을 이어 가는 것이면 다시 적지 않는다.
   // 「못 알아들었을 때」 흐름은 적지 않는다 — 고객이 가려던 길이 아니라 갈 곳이 없어 들른 곳이고, 문서로 답했는지는 「문서」 줄에 남는다
@@ -205,6 +211,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
     case 'handoff': {
       const res = s.toolResults.handoff || '연결됨';
       if (res === '연결됨') {
+        s.handedOff = true;
         say(s, 'bot', fill(s, c.message), { via });
         say(s, 'sys', '상담사 연결 · 넘긴 값: ' + (((c.pass || []) as string[]).map((k) => `${k}=${s.vars[k] ?? '(없음)'}`).join(', ') || '없음'));
       }

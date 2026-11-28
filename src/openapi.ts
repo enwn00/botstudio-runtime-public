@@ -128,7 +128,7 @@ export const openapi = {
       },
       View: {
         type: 'object',
-        required: ['messages', 'wait', 'ended', 'closed'],
+        required: ['messages', 'wait', 'ended', 'closed', 'handoff'],
         additionalProperties: false,
         properties: {
           messages: { type: 'array', items: ref('Message') },
@@ -138,11 +138,12 @@ export const openapi = {
           },
           ended: { type: 'boolean', description: '진행 중인 흐름이 없다' },
           closed: { type: 'boolean', description: '시나리오(또는 상담사 연결)를 끝까지 마쳤다. 문서 답처럼 한 번 답하고 만 것은 아니다' },
+          handoff: { type: 'boolean', description: '상담사에게 넘기며 끝났다(시나리오 안의 상담사 연결도). 화면은 「대화를 마쳤어요」 대신 넘겼다고 알린다' },
         },
       },
       Started: {
         type: 'object',
-        required: ['sessionId', 'release', 'messages', 'wait', 'ended', 'closed'],
+        required: ['sessionId', 'release', 'messages', 'wait', 'ended', 'closed', 'handoff'],
         additionalProperties: false,
         properties: {
           sessionId: { type: 'string', pattern: '^[0-9a-f]{32}$' },
@@ -151,6 +152,7 @@ export const openapi = {
           wait: { $ref: '#/components/schemas/View/properties/wait' },
           ended: { type: 'boolean' },
           closed: { type: 'boolean' },
+          handoff: { type: 'boolean' },
         },
       },
       Message: {

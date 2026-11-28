@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { snapshotErrors, type Snapshot } from '../src/snapshot.ts';
-import { dayAfter, passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
+import { SECRET, dayAfter, passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
 
 const fromDesignService = (): Snapshot => JSON.parse(readFileSync(new URL('./fixtures/snapshot-from-design-service.json', import.meta.url), 'utf8')) as Snapshot;
 /** 「환불 요청」 시나리오가 공개 전인 봇 — 설계 서비스는 공개 전 시나리오를 스냅샷에 싣지 않는다(인텐트와 간편 답변은 실린다) */
@@ -99,6 +99,9 @@ test('환불 요청: 고른 예약의 수수료를 안내하고, 접수하겠다
 
   assert.equal(t.botTexts().at(-1), '상담사에게 연결할게요. 고르신 예약을 함께 넘겨 드려요.');
   assert.equal(handed.ended, true);
+  assert.equal(handed.handoff, true, '시나리오 안의 상담사 연결도 넘긴 것으로 알린다 — 화면이 「대화를 마쳤어요」라고 하지 않게');
+  const recorded = await app.inject({ method: 'GET', url: `/internal/sessions/${t.id}`, headers: { 'x-internal-secret': SECRET } });
+  assert.equal(recorded.json().summary.outcome, 'handoff', '대화 기록에도 「시나리오 완료」가 아니라 「상담사 연결」로 남는다');
   assert.equal(t.raw().includes('R-2411-0031') && t.raw().includes('넘긴 값'), false, '상담사에게 넘긴 값은 고객 응답에 싣지 않는다');
   const state = (await store.session(t.id))!.state;
   assert.equal(state.vars.selected_reservation_no, 'R-2411-0031');
@@ -119,5 +122,5 @@ test('환불 요청: 정기권이라고 말하면 본인 확인 없이 해지 �
   assert.ok(!guided.messages.some((m) => m.type === 'form'), '슬롯(이용권=월 정기권)으로 길이 갈려 회원 확인을 받지 않는다');
   assert.equal(guided.closed, true);
   assert.equal(stop.botTexts().at(-1), '환불을 접수하지 않았어요. 필요하시면 다시 불러 주세요.');
-  assert.equal(stopped.closed, true);
+  assert.deepEqual([stopped.closed, stopped.handoff, guided.handoff], [true, false, false], '넘기지 않고 끝난 것은 넘긴 것이 아니다');
 });

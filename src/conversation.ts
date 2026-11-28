@@ -41,6 +41,8 @@ export interface View {
    * 문서 답이나 「잘 이해하지 못했어요」처럼 한 번 답하고 만 것(못 알아들었을 때 흐름)은 ended 여도 closed 가 아니다
    */
   closed: boolean;
+  /** 상담사에게 넘기며 끝났다 — 화면은 「대화를 마쳤어요」 대신 넘겼다고 알린다. 상담 시간이 아니라 넘기지 못한 것은 아니다 */
+  handoff: boolean;
 }
 
 /** 미리보기(관리자 테스트 탭)의 응답 — 고객용 모양에 실행 기록 · 변수 · 지금 노드를 더한다 */
@@ -173,7 +175,7 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
       const columns = (LIST_COLUMNS[node.cfg.source] || []).filter(([key]) => chosen.includes(key)).map(([key, label]) => ({ key: String(key), label }));
       messages.push({ index, type: 'list', title: String(node.cfg.title || ''), columns, items: m.items || [], chosen: m.chosen ?? null, done: !!m.done });
     });
-    const shown: View = { messages, wait: w ? { type: w.type, index: w.m } : null, ended: s.ended, closed: s.ended && s.endedIn !== '폴백' };
+    const shown: View = { messages, wait: w ? { type: w.type, index: w.m } : null, ended: s.ended, closed: s.ended && s.endedIn !== '폴백', handoff: handedOff(s) };
     if (!debug) return shown;
     return { ...shown, debug: { trace: s.trace, vars: s.vars, at: s.at, stack: s.stack, toolResults: s.toolResults } };
   });
@@ -257,9 +259,12 @@ function pathOf(s: Session): string[] {
   return path.slice(0, 12);
 }
 
+/** 상담사에게 넘기며 끝났는가. 예전에 시작한 대화에는 표시(handedOff)가 없어, 「상담사 연결」 흐름에서 끝났으면 넘긴 것으로 본다 */
+const handedOff = (s: Session): boolean => s.ended && (s.handedOff ?? s.endedIn === '상담사');
+
 function outcomeOf(s: Session): SessionOutcome {
   if (s.wait) return 'waiting';
-  if (s.ended && s.endedIn === '상담사') return 'handoff';
+  if (handedOff(s)) return 'handoff';
   if (s.ended && s.endedIn && s.endedIn !== '폴백') return 'done';
   const last = [...s.msgs].reverse().find((m) => m.who === 'bot');
   if (last?.srcs?.length || last?.src) return 'doc';
