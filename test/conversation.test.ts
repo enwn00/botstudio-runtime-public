@@ -341,22 +341,41 @@ test('보기에 없는 값을 내면 고르지 않은 것으로 보고, 조건�
   assert.equal(rejected.wait?.type, 'form', '회원 확인을 거치지 않고는 다음으로 가지 않는다');
 });
 
-test('고르는 항목은 보기 안의 값만 받는다 — 바꿀 시간에 보기 밖 값을 내면 바꾸지 않는다', async () => {
+test('고르는 항목은 보기 안의 값만 받는다 — 지점에 보기 밖 값을 내면 예약하지 않는다', async () => {
   const { app, store } = await serve();
   const t = await talk(app);
-  await t.say('예약 변경할게요');
-  await passMemberForm(t);
-  const picked = await t.send({ type: 'pick', index: 0 });
-  const timeForm = picked.messages.at(-1)!;
-  assert.equal(timeForm.type, 'form');
-  const field = timeForm.type === 'form' ? timeForm.fields.find((f) => (f.options || []).length > 0)! : null;
+  await t.say('회의실 예약하고 싶어요');
+  const booking = await passMemberForm(t);
+  const form = booking.messages.at(-1)!;
+  const field = form.type === 'form' ? form.fields.find((f) => (f.options || []).length > 0)! : null;
+  assert.equal(field?.key, 'branch');
 
-  const rejected = await t.send({ type: 'form', values: { [field!.key]: '2099-01-01 아무때나' } });
+  const rejected = await passBookingForm(t, { branch: '부산점', room_type: '대회의실', want_date: '내일', want_time: '오후 2시' });
 
   const again = rejected.messages.at(-1)!;
-  assert.equal(again.type === 'form' && again.errors[field!.key], '하나를 골라 주세요.');
+  assert.equal(again.type === 'form' && again.errors.branch, '하나를 골라 주세요.');
   assert.equal(rejected.wait?.type, 'form');
-  assert.equal((await store.session(t.id))!.state.vars[field!.key], undefined);
+  const vars = (await store.session(t.id))!.state.vars;
+  assert.deepEqual([vars.branch, vars.new_reservation_no], [undefined, undefined]);
+});
+
+test('예약 변경: 말한 날짜 · 시간이 「바꿀 일시」 폼에 채워지고, 읽은 값이 한 값으로 묶여 도구로 간다', async () => {
+  const { app, store } = await serve();
+  const t = await talk(app);
+  await t.say('예약을 내일 오후 3시로 바꾸고 싶어요');
+  await passMemberForm(t);
+
+  const picked = await t.send({ type: 'pick', index: 0 });
+
+  const form = picked.messages.at(-1)!;
+  assert.equal(form.type === 'form' && form.title, '바꿀 일시');
+  assert.deepEqual(form.type === 'form' && form.values, { new_date: '내일', new_start: '오후 3시' }, '예약을 고른 뒤에 나오는 폼에도 처음 한 말의 값이 채워져 있다');
+  const done = await t.send({ type: 'form', values: form.type === 'form' ? form.values : {} });
+  assert.equal(done.closed, true);
+  assert.equal(t.botTexts().at(-2), `예약 일시를 바꿨어요.\n새 일시: ${dayAfter(1)} 15:00\n변경 번호: R-2411-0099`);
+  const trace = (await store.session(t.id))!.state.trace;
+  assert.ok(trace.some((line) => line.kind === '값' && line.text === `new_time = ${dayAfter(1)} 15:00`), '값 설정 노드가 날짜와 시각을 한 값으로 묶는다');
+  assert.ok(trace.some((line) => line.kind === '도구' && line.text.startsWith(`예약 변경 등록(예약번호=R-2411-0031, 바꿀 이용일시=${dayAfter(1)} 15:00)`)));
 });
 
 test('인증번호를 세 번 틀리면 상담사 연결로 넘어간다', async () => {

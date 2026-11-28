@@ -1,7 +1,7 @@
 {
     "botId": "b1",
     "release": 5,
-    "createdAt": "2026-11-28T09:53:57+09:00",
+    "createdAt": "2026-11-28T10:15:49+09:00",
     "reason": "demo_reset",
     "name": "공유오피스 고객센터",
     "channels": [
@@ -77,7 +77,8 @@
                 "예약한 시간을 바꾸고 싶어요",
                 "강남점 회의실 예약 변경하고 싶어요",
                 "내일 예약을 다른 시간으로 바꿔 주세요",
-                "예약 변경은 어떻게 해요"
+                "예약 변경은 어떻게 해요",
+                "예약을 내일 오후 3시로 바꾸고 싶어요"
             ],
             "slots": [
                 {
@@ -85,8 +86,12 @@
                     "entity": "branch"
                 },
                 {
-                    "name": "want_date",
+                    "name": "new_date",
                     "entity": "sys.date"
+                },
+                {
+                    "name": "new_start",
+                    "entity": "sys.time"
                 }
             ],
             "answer": ""
@@ -487,7 +492,7 @@
             "id": "f_change",
             "name": "예약 변경",
             "kind": "일반",
-            "ver": 2,
+            "ver": 3,
             "graph": {
                 "nodes": [
                     {
@@ -610,23 +615,36 @@
                         "title": "바꿀 일시",
                         "cfg": {
                             "title": "바꿀 일시",
-                            "desc": "바꾸실 날짜와 시간을 골라 주세요.",
+                            "desc": "바꾸실 날짜와 시작 시간을 적어 주세요. 말씀하신 내용은 미리 채워 두었어요.",
                             "fields": [
                                 {
-                                    "key": "new_time",
-                                    "label": "바꿀 일시",
-                                    "type": "select",
-                                    "options": [
-                                        "다음 주 월요일 10:00~12:00",
-                                        "다음 주 월요일 14:00~16:00",
-                                        "다음 주 수요일 10:00~12:00"
-                                    ],
+                                    "key": "new_date",
+                                    "label": "바꿀 날짜",
+                                    "type": "date",
+                                    "required": true,
+                                    "visible": null
+                                },
+                                {
+                                    "key": "new_start",
+                                    "label": "시작 시간",
+                                    "type": "time",
                                     "required": true,
                                     "visible": null
                                 }
                             ]
                         },
                         "x": 1420,
+                        "y": 40
+                    },
+                    {
+                        "id": "n3q",
+                        "type": "set",
+                        "title": "바꿀 일시 정리",
+                        "cfg": {
+                            "key": "new_time",
+                            "value": "{new_date} {new_start}"
+                        },
+                        "x": 1700,
                         "y": 40
                     },
                     {
@@ -640,7 +658,7 @@
                                 "바꿀 이용일시": "new_time"
                             }
                         },
-                        "x": 1700,
+                        "x": 1980,
                         "y": 40
                     },
                     {
@@ -650,7 +668,7 @@
                         "cfg": {
                             "text": "예약 일시를 바꿨어요.\n새 일시: {new_time}\n변경 번호: {changed_reservation_no}"
                         },
-                        "x": 1980,
+                        "x": 2260,
                         "y": 40
                     },
                     {
@@ -660,7 +678,7 @@
                         "cfg": {
                             "text": "이용해 주셔서 감사해요."
                         },
-                        "x": 2260,
+                        "x": 2540,
                         "y": 60
                     },
                     {
@@ -724,7 +742,7 @@
                         "cfg": {
                             "text": "그 시간은 이미 찼어요. 다른 시간을 골라 주세요."
                         },
-                        "x": 1700,
+                        "x": 1980,
                         "y": 330
                     }
                 ],
@@ -811,7 +829,7 @@
                         "id": "e42",
                         "from": "n3f",
                         "port": "완료",
-                        "to": "n3g"
+                        "to": "n3q"
                     },
                     {
                         "id": "e43",
@@ -854,6 +872,348 @@
                         "from": "n3j",
                         "port": "상담 시간 아님",
                         "to": "n3k"
+                    },
+                    {
+                        "id": "e4z",
+                        "from": "n3q",
+                        "port": "다음",
+                        "to": "n3g"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "f_refund",
+            "name": "환불 요청",
+            "kind": "일반",
+            "ver": 1,
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "n4b",
+                        "type": "start",
+                        "title": "환불 요청",
+                        "cfg": {
+                            "intent": "환불 요청"
+                        },
+                        "x": 40,
+                        "y": 60
+                    },
+                    {
+                        "id": "nr1",
+                        "type": "condition",
+                        "title": "무엇을 환불하나",
+                        "cfg": {
+                            "branches": [
+                                {
+                                    "name": "정기권",
+                                    "match": "all",
+                                    "rows": [
+                                        {
+                                            "target": "pass_type",
+                                            "op": "eq",
+                                            "value": "월 정기권"
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        "x": 300,
+                        "y": 40
+                    },
+                    {
+                        "id": "nr2",
+                        "type": "module",
+                        "title": "본인 확인",
+                        "cfg": {
+                            "module": "f_verify"
+                        },
+                        "x": 580,
+                        "y": 40
+                    },
+                    {
+                        "id": "nr3",
+                        "type": "tool",
+                        "title": "이용 내역 조회",
+                        "cfg": {
+                            "part": "reservation_list",
+                            "inputs": {
+                                "회원번호": "member_no"
+                            }
+                        },
+                        "x": 860,
+                        "y": 40
+                    },
+                    {
+                        "id": "nr4",
+                        "type": "list",
+                        "title": "이용 내역",
+                        "cfg": {
+                            "source": "reservations",
+                            "title": "환불받을 예약을 골라 주세요",
+                            "columns": [
+                                "when",
+                                "branch",
+                                "room",
+                                "status"
+                            ],
+                            "saveTo": "selected_reservation_no"
+                        },
+                        "x": 1140,
+                        "y": 40
+                    },
+                    {
+                        "id": "nr5",
+                        "type": "message",
+                        "title": "수수료 안내",
+                        "cfg": {
+                            "text": "환불 금액은 예약 시작까지 남은 시간에 따라 달라요.\n· 24시간 전까지: 전액\n· 24시간 이내: 이용 요금의 50%\n· 예약 시각이 지난 뒤: 환불 없음"
+                        },
+                        "x": 1420,
+                        "y": 40
+                    },
+                    {
+                        "id": "nr6",
+                        "type": "choice",
+                        "title": "환불 접수",
+                        "cfg": {
+                            "text": "이 예약의 환불을 접수할까요? 접수하면 상담사가 이어서 도와드려요.",
+                            "options": [
+                                {
+                                    "label": "접수할게요"
+                                },
+                                {
+                                    "label": "그만둘게요"
+                                }
+                            ],
+                            "saveTo": "refund_choice"
+                        },
+                        "x": 1700,
+                        "y": 40
+                    },
+                    {
+                        "id": "nr7",
+                        "type": "handoff",
+                        "title": "상담사 연결",
+                        "cfg": {
+                            "message": "상담사에게 연결할게요. 고르신 예약을 함께 넘겨 드려요.",
+                            "pass": [
+                                "member_no",
+                                "selected_reservation_no",
+                                "pass_type"
+                            ]
+                        },
+                        "x": 1980,
+                        "y": 40
+                    },
+                    {
+                        "id": "nr8",
+                        "type": "end",
+                        "title": "상담 시간 안내",
+                        "cfg": {
+                            "text": "지금은 상담 시간이 아니에요. 평일 9시부터 18시까지 연결해 드려요."
+                        },
+                        "x": 2260,
+                        "y": 120
+                    },
+                    {
+                        "id": "nr9",
+                        "type": "message",
+                        "title": "다시 묻기",
+                        "cfg": {
+                            "text": "「접수할게요」나 「그만둘게요」 중에 골라 주세요."
+                        },
+                        "x": 1700,
+                        "y": 330
+                    },
+                    {
+                        "id": "nra",
+                        "type": "end",
+                        "title": "접수 안 함",
+                        "cfg": {
+                            "text": "환불을 접수하지 않았어요. 필요하시면 다시 불러 주세요."
+                        },
+                        "x": 1980,
+                        "y": 330
+                    },
+                    {
+                        "id": "nrb",
+                        "type": "message",
+                        "title": "정기권 해지 안내",
+                        "cfg": {
+                            "text": "정기 회원권은 다음 결제일 3일 전까지 앱에서 해지하면 다음 달부터 결제되지 않아요.\n이미 결제한 달은 돌려드리지 않고, 그 달 말일까지 이용하실 수 있어요."
+                        },
+                        "x": 580,
+                        "y": 300
+                    },
+                    {
+                        "id": "nrc",
+                        "type": "end",
+                        "title": "안내 끝",
+                        "cfg": {
+                            "text": ""
+                        },
+                        "x": 860,
+                        "y": 320
+                    },
+                    {
+                        "id": "nrd",
+                        "type": "end",
+                        "title": "예약 없음",
+                        "cfg": {
+                            "text": "환불할 예약이 없어요."
+                        },
+                        "x": 1140,
+                        "y": 300
+                    },
+                    {
+                        "id": "nre",
+                        "type": "handoff",
+                        "title": "상담사 연결(확인 안 됨)",
+                        "cfg": {
+                            "message": "상담사에게 연결할게요.",
+                            "pass": [
+                                "member_no"
+                            ]
+                        },
+                        "x": 860,
+                        "y": 560
+                    },
+                    {
+                        "id": "nrg",
+                        "type": "end",
+                        "title": "상담 시간 안내",
+                        "cfg": {
+                            "text": "지금은 상담 시간이 아니에요. 평일 9시부터 18시까지 연결해 드려요."
+                        },
+                        "x": 1140,
+                        "y": 580
+                    },
+                    {
+                        "id": "nrf",
+                        "type": "end",
+                        "title": "그만둠",
+                        "cfg": {
+                            "text": "환불 요청을 그만뒀어요. 필요하시면 다시 불러 주세요."
+                        },
+                        "x": 580,
+                        "y": 560
+                    }
+                ],
+                "edges": [
+                    {
+                        "id": "er1",
+                        "from": "n4b",
+                        "port": "다음",
+                        "to": "nr1"
+                    },
+                    {
+                        "id": "er2",
+                        "from": "nr1",
+                        "port": "정기권",
+                        "to": "nrb"
+                    },
+                    {
+                        "id": "er3",
+                        "from": "nr1",
+                        "port": "그 외",
+                        "to": "nr2"
+                    },
+                    {
+                        "id": "er4",
+                        "from": "nrb",
+                        "port": "다음",
+                        "to": "nrc"
+                    },
+                    {
+                        "id": "er5",
+                        "from": "nr2",
+                        "port": "확인됨",
+                        "to": "nr3"
+                    },
+                    {
+                        "id": "er6",
+                        "from": "nr2",
+                        "port": "확인 실패",
+                        "to": "nre"
+                    },
+                    {
+                        "id": "er7",
+                        "from": "nr2",
+                        "port": "그만둠",
+                        "to": "nrf"
+                    },
+                    {
+                        "id": "er8",
+                        "from": "nr3",
+                        "port": "성공",
+                        "to": "nr4"
+                    },
+                    {
+                        "id": "er9",
+                        "from": "nr3",
+                        "port": "대상 없음",
+                        "to": "nrd"
+                    },
+                    {
+                        "id": "er10",
+                        "from": "nr3",
+                        "port": "시스템 오류",
+                        "to": "nre"
+                    },
+                    {
+                        "id": "er11",
+                        "from": "nr4",
+                        "port": "고름",
+                        "to": "nr5"
+                    },
+                    {
+                        "id": "er12",
+                        "from": "nr4",
+                        "port": "0건",
+                        "to": "nrd"
+                    },
+                    {
+                        "id": "er13",
+                        "from": "nr5",
+                        "port": "다음",
+                        "to": "nr6"
+                    },
+                    {
+                        "id": "er14",
+                        "from": "nr6",
+                        "port": "접수할게요",
+                        "to": "nr7"
+                    },
+                    {
+                        "id": "er15",
+                        "from": "nr6",
+                        "port": "그만둘게요",
+                        "to": "nra"
+                    },
+                    {
+                        "id": "er16",
+                        "from": "nr6",
+                        "port": "그 외",
+                        "to": "nr9"
+                    },
+                    {
+                        "id": "er17",
+                        "from": "nr9",
+                        "port": "다음",
+                        "to": "nr6"
+                    },
+                    {
+                        "id": "er18",
+                        "from": "nr7",
+                        "port": "상담 시간 아님",
+                        "to": "nr8"
+                    },
+                    {
+                        "id": "er19",
+                        "from": "nre",
+                        "port": "상담 시간 아님",
+                        "to": "nrg"
                     }
                 ]
             }

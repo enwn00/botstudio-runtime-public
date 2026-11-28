@@ -30,7 +30,7 @@ test('스냅샷의 예시 문장은 엔진에서 모두 학습된 것으로 쓰�
   const bot = toBot(fixture());
 
   const change = bot.intents.find((i) => i.name === '예약 변경')!;
-  assert.equal(change.examples.length, 7);
+  assert.equal(change.examples.length, 8);
   assert.equal(change.examples.every((e) => e.trained), true);
   assert.equal(bot.flows.find((f) => f.kind === '모듈')!.name, '본인 확인');
 });
