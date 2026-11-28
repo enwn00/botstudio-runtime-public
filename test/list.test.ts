@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cardTexts, fixture, richText, SECRET, serve, talk } from './helpers.ts';
-import { cssErrors, defaultTemplate, listCfgErrors, listPorts, listRows, listSpec, mapValue, amountText, pickValues, templateErrors } from '../src/engine/list.ts';
-import { defaultCfg } from '../src/engine/catalog.ts';
+import { LEGACY_CSS, cssErrors, defaultTemplate, listCfgErrors, listPorts, listRows, listSpec, mapValue, amountText, pickValues, templateErrors } from '../src/engine/list.ts';
+import { defaultCfg, listColumnsOf } from '../src/engine/catalog.ts';
 import { fillTemplate, parseTemplate, renderList, scopeCss } from '../src/render/list.ts';
 import { compactRich, newSession, SESSION_RICH_BUDGET, type Session } from '../src/engine/engine.ts';
 import type { Rich } from '../src/render/rich.ts';
@@ -89,6 +89,7 @@ test('직접 입력 · 바둑판 — 코드 값 바꾸기 · 금액 형식 · �
   assert.match(imgs[0].a!.src, /^\/runtime\/v1\/media\?u=[A-Za-z0-9_-]+&s=[0-9a-f]{32}$/);
   assert.equal(imgs[0].a!.alt, '강남점 사진');
   assert.equal(imgs[1].a!.src, undefined, '빈 이미지 값이면 src 를 빼고 틀은 그대로');
+  assert.equal(imgs[1].a!.alt, '', '이미지가 없으면 대체 글도 비운다(깨진 이미지 표시 위에 글이 뜨지 않게)');
   assert.match(imgs[2].a!.src, /^\/runtime\/v1\/media/, 'http 이미지도 대신 받는다(사설이 아니면)');
   assert.equal(find(list.cards[0], 'div')[0].a!.class, 'cell s01', 'class 의 {자리}');
   assert.ok(list.css.startsWith('[data-lst="' + list.scope + '"] { gap: 8px; }'), list.css);
@@ -369,4 +370,13 @@ test('기본 틀 3종은 그 자체로 검사를 통과한다', () => {
     assert.deepEqual([...templateErrors(html), ...cssErrors(css)], [], layout);
     assert.ok(html.includes('{img}') && html.includes('{name}'), layout);
   }
+});
+
+test('옛 설정을 같은 모양의 새 설정으로 옮긴 것(관리자 설정 창이 여는 모양)은 검사를 통과한다 — 도구의 no 칸도 항목 값이 된다', () => {
+  const legacy = { source: 'reservations', title: '바꿀 예약', columns: ['when', 'branch', 'room', 'status'], saveTo: 'selected_reservation_no' };
+  const spec = listSpec(legacy, listColumnsOf);
+  assert.ok(spec.fields.some((f) => f.key === 'no'), '예시 도구의 칸에 예약번호(no)가 있다');
+  const migrated = { from: 'var', source: spec.source, title: spec.title, fields: spec.fields, layout: 'vertical', cols: 2, max: 0, html: spec.html, css: LEGACY_CSS, emptyText: '', failText: '', failExit: false, pick: 'next', saveTo: spec.saveTo, as: '', map: [], echo: true, echoField: spec.echoField };
+  assert.deepEqual(listCfgErrors(migrated, '「예약 내역」'), []);
+  assert.deepEqual(listCfgErrors({ ...migrated, fields: [...spec.fields, { key: 'x_label', label: 'x', type: 'text' }] }, '「예약 내역」').length, 1, '_label 로 끝나는 이름은 예약');
 });

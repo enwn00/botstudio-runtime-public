@@ -76,33 +76,36 @@ export const safeLink = (url: string): boolean => url.length <= LIST_LIMITS.url 
 export function legacyTemplate(fields: ListField[]): string {
   const head = fields.slice(0, 2).map((f) => `{${f.key}}`).join(' · ');
   const rest = fields.slice(2).map((f) => `${f.label} {${f.key}}`).join(' · ');
-  return `<div class="row"><b class="head">${head || '{no}'}</b>${rest ? `<small class="rest">${rest}</small>` : ''}</div>`;
+  return `<div class="it-row"><b class="it-head">${head || '{no}'}</b>${rest ? `<small class="it-rest">${rest}</small>` : ''}</div>`;
 }
-export const LEGACY_CSS = '.row { display: grid; gap: 2px; }\n.head { font-weight: 700; }\n.rest { color: var(--lst-sub, #667085); font-size: 13px; }';
+export const LEGACY_CSS = '.it-row { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid #e4e7ec; border-radius: 10px; background: #fff; color: #101828; }\n.it-head { font-weight: 600; }\n.it-rest { color: #667085; font-size: 13px; }';
 
-/** 지금 칸으로 만든 기본 틀(표시 방식마다) — 설정 창이 처음 채워 주고, [기본 틀 넣기]로 다시 채운다 */
+/**
+ * 지금 칸으로 만든 기본 틀(표시 방식마다) — 설정 창이 처음 채워 주고, [기본 틀 넣기]로 다시 채운다.
+ * 클래스 이름은 it- 로 시작한다 — 화면(채팅창 · 관리자)의 다른 모양(.card · .title 등)과 겹치지 않게
+ */
 export function defaultTemplate(layout: ListLayout, fields: ListField[]): { html: string; css: string } {
   const image = fields.find((f) => f.type === 'image');
   const texts = fields.filter((f) => f.type === 'text' || f.type === 'number');
   const [title, ...rest] = texts;
-  const titleHtml = title ? `<b class="title">{${title.key}}</b>` : '';
-  const metaHtml = rest.slice(0, 3).map((f) => `<span class="meta">{${f.key}}</span>`).join('');
-  const img = image ? `<img class="thumb" src="{${image.key}}" alt="">` : '';
+  const titleHtml = title ? `<b class="it-title">{${title.key}}</b>` : '';
+  const metaHtml = rest.slice(0, 3).map((f) => `<span class="it-meta">{${f.key}}</span>`).join('');
+  const img = image ? `<img class="it-thumb" src="{${image.key}}" alt="">` : '';
   if (layout === 'carousel') {
     return {
-      html: `<div class="card">${img}<div class="body">${titleHtml}${metaHtml}</div></div>`,
-      css: '.card { display: grid; gap: 8px; }\n.thumb { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 8px; background: #f2f4f7; }\n.body { display: grid; gap: 4px; }\n.title { font-size: 15px; line-height: 1.35; }\n.meta { color: #667085; font-size: 13px; }',
+      html: `<div class="it-card">${img}<div class="it-body">${titleHtml}${metaHtml}</div></div>`,
+      css: '.it-card { display: grid; gap: 8px; height: 100%; padding: 10px; border: 1px solid #e4e7ec; border-radius: 12px; background: #fff; color: #101828; box-sizing: border-box; }\n.it-thumb { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 8px; background: #f2f4f7; }\n.it-body { display: grid; gap: 4px; }\n.it-title { font-size: 15px; line-height: 1.35; }\n.it-meta { color: #667085; font-size: 13px; }',
     };
   }
   if (layout === 'grid') {
     return {
-      html: `<div class="cell">${img}${titleHtml}${metaHtml}</div>`,
-      css: '.cell { display: grid; gap: 4px; }\n.thumb { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 6px; background: #f2f4f7; }\n.title { font-size: 14px; line-height: 1.35; }\n.meta { color: #667085; font-size: 12px; }',
+      html: `<div class="it-cell">${img}${titleHtml}${metaHtml}</div>`,
+      css: '.it-cell { display: grid; gap: 4px; height: 100%; padding: 8px; border: 1px solid #e4e7ec; border-radius: 10px; background: #fff; color: #101828; box-sizing: border-box; }\n.it-thumb { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 6px; background: #f2f4f7; }\n.it-title { font-size: 14px; line-height: 1.35; }\n.it-meta { color: #667085; font-size: 12px; }',
     };
   }
   return {
-    html: `<div class="item">${img}<div class="body">${titleHtml}${metaHtml}</div></div>`,
-    css: `.item { display: flex; gap: 12px; align-items: center; }\n.thumb { width: 56px; height: 56px; flex: none; object-fit: cover; border-radius: 6px; background: #f2f4f7; }\n.body { display: grid; gap: 2px; min-width: 0; }\n.title { font-size: 15px; }\n.meta { color: #667085; font-size: 13px; }`,
+    html: `<div class="it-item">${img}<div class="it-body">${titleHtml}${metaHtml}</div></div>`,
+    css: `.it-item { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border: 1px solid #e4e7ec; border-radius: 10px; background: #fff; color: #101828; }\n.it-thumb { width: 56px; height: 56px; flex: none; object-fit: cover; border-radius: 6px; background: #f2f4f7; }\n.it-body { display: grid; gap: 2px; min-width: 0; }\n.it-title { font-size: 15px; }\n.it-meta { color: #667085; font-size: 13px; }`,
   };
 }
 
@@ -376,7 +379,7 @@ export function listCfgErrors(c: Cfg, T: string): string[] {
     const o = (f ?? {}) as Record<string, unknown>;
     const key = keys[i];
     if (!FIELD_KEY.test(key)) out.push(`${T}: 항목 값 이름 「${key}」는 영문 소문자로 시작하고 영문 소문자 · 숫자 · 밑줄 30자까지입니다`);
-    else if (key.startsWith('sys_') || key.endsWith('_label') || key === 'no') out.push(`${T}: 항목 값 이름 「${key}」는 쓸 수 없습니다(sys_ 로 시작 · _label 로 끝 · no 는 예약)`);
+    else if (key.startsWith('sys_') || key.endsWith('_label')) out.push(`${T}: 항목 값 이름 「${key}」는 쓸 수 없습니다(sys_ 로 시작하거나 _label 로 끝나는 이름은 예약)`);
     if (keys.indexOf(key) !== i) out.push(`${T}: 항목 값 이름 「${key}」가 겹칩니다`);
     if (str(o.label).length > L.fieldLabel) out.push(`${T}: 항목 값 「${key}」의 보이는 이름은 ${L.fieldLabel}자까지입니다`);
     if (o.type !== undefined && !['text', 'number', 'image', 'link'].includes(o.type as string)) out.push(`${T}: 항목 값 「${key}」의 유형이 맞지 않습니다`);
