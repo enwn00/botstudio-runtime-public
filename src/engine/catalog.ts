@@ -30,8 +30,10 @@ export const LIST_COLUMNS: Record<string, [string, string][]> = {
 /** 목록 항목 — 고르면 no 가 saveTo 변수에 들어간다 */
 export type ListItem = Record<string, string> & { no: string };
 
-/** 상품 조회 API 주소. 실행 서비스는 SHOP_API_URL 로 바꾼다(기본은 같은 맥에서 띄운 목업 API) */
-const shopApi = (): string => String((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SHOP_API_URL || 'http://host.docker.internal:8411').replace(/\/$/, '');
+/** 상품 도구가 받아 오는 목록의 최대 개수와 값 하나의 최대 길이 — 바깥 API 가 많이 · 길게 돌려줘도 대화 상태를 키우지 않는다 */
+const MAX_ITEMS = 5;
+const MAX_VALUE = 300;
+const clip = (v: unknown): string => String(v ?? '').slice(0, MAX_VALUE);
 
 /** 실제로 부르는 도구의 결과 — result 는 도구의 출구 이름 */
 export interface PartCall { result: string; vars: Record<string, unknown> }
@@ -52,8 +54,11 @@ export interface Part {
   results: string[];
   dev: string[];
   mock: (vars: Record<string, unknown>) => Record<string, unknown>;
-  /** 있으면 실행 서비스가 흉내 값 대신 이것을 부른다(입력은 노드에 이은 변수의 값, 입력 이름이 열쇠). 실패는 「시스템 오류」 */
-  call?: (inputs: Record<string, string>) => Promise<PartCall>;
+  /**
+   * 있으면 실행 서비스가 흉내 값 대신 이것을 부른다(입력은 노드에 이은 변수의 값, 입력 이름이 열쇠). 실패는 「시스템 오류」.
+   * baseUrl 은 실행 서비스가 설정(SHOP_API_URL)에서 넘긴다 — 비어 있으면 부르지 않고 「시스템 오류」
+   */
+  call?: (inputs: Record<string, string>, baseUrl: string) => Promise<PartCall>;
 }
 
 export const PARTS: Part[] = [
@@ -96,11 +101,12 @@ export const PARTS: Part[] = [
     results: ['성공', '대상 없음', '시스템 오류'],
     dev: ['GET {SHOP_API_URL}/products?q={검색어}&limit=5', 'products ← $.items[*] (no · name · price · stock · category) · product_count ← $.total', '200·1건 이상 성공 · 200·0건 대상 없음 · 그 밖·3초 초과 시스템 오류'],
     mock: () => ({ products: [{ no: '1001', name: '예시 상품', price: 'KRW 10,000', stock: '구매 가능', category: '기타' }], product_count: 1 }),
-    call: async (inputs) => {
-      const { status, body } = await getJson(`${shopApi()}/products?q=${encodeURIComponent(inputs['검색어'] ?? '')}&limit=5`);
+    call: async (inputs, baseUrl) => {
+      const { status, body } = await getJson(`${baseUrl}/products?q=${encodeURIComponent(inputs['검색어'] ?? '')}&limit=${MAX_ITEMS}`);
       if (status !== 200 || !Array.isArray(body?.items)) return { result: '시스템 오류', vars: {} };
-      const products = (body!.items as Record<string, unknown>[]).map((it) => Object.fromEntries(Object.entries(it).map(([k, v]) => [k, String(v ?? '')])));
-      return { result: products.length ? '성공' : '대상 없음', vars: { products, product_count: Number(body.total ?? products.length) } };
+      const products = (body!.items as Record<string, unknown>[]).slice(0, MAX_ITEMS)
+        .map((it) => Object.fromEntries(['no', 'name', 'price', 'stock', 'category'].map((k) => [k, clip(it[k])])));
+      return { result: products.length ? '성공' : '대상 없음', vars: { products, product_count: Number(body!.total ?? products.length) || products.length } };
     },
   },
   {
@@ -114,11 +120,11 @@ export const PARTS: Part[] = [
     results: ['성공', '대상 없음', '시스템 오류'],
     dev: ['GET {SHOP_API_URL}/products/{상품번호}', 'product_* ← $.name · $.price · $.stock · $.material · $.info · $.care · $.url', '200 성공 · 404 대상 없음 · 그 밖·3초 초과 시스템 오류'],
     mock: () => ({ product_name: '예시 상품', product_price: 'KRW 10,000', product_stock: '구매 가능', product_material: '면 100', product_info: '레귤러 핏', product_care: '단독 세탁', product_url: 'https://example.test/products/1001' }),
-    call: async (inputs) => {
-      const { status, body } = await getJson(`${shopApi()}/products/${encodeURIComponent(inputs['상품번호'] ?? '')}`);
+    call: async (inputs, baseUrl) => {
+      const { status, body } = await getJson(`${baseUrl}/products/${encodeURIComponent(inputs['상품번호'] ?? '')}`);
       if (status === 404) return { result: '대상 없음', vars: {} };
       if (status !== 200 || !body) return { result: '시스템 오류', vars: {} };
-      const pick = (k: string) => String(body[k] ?? '');
+      const pick = (k: string) => clip(body[k]);
       return { result: '성공', vars: { product_name: pick('name'), product_price: pick('price'), product_stock: pick('stock'), product_material: pick('material'), product_info: pick('info'), product_care: pick('care'), product_url: pick('url') } };
     },
   },

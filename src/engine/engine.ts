@@ -5,7 +5,8 @@ import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, evalRow, type Branch } from './rules.ts';
-import { CODE_DELIVERY, CODE_MAX_SENDS, CODE_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey } from './context.ts';
+import { CODE_DELIVERY, CODE_MAX_SENDS, CODE_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey, shopApi } from './context.ts';
+import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
 import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
 
@@ -201,8 +202,10 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       const sent = part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => `${i.label}=${s.vars[c.inputs[i.label]] ?? '(없음)'}`).join(', ');
       // 실제로 부르는 도구(상품 조회 등)는 결과를 그대로 쓴다. 관리자 테스트에서 결과를 골라 두었으면(toolResults) 그것이 먼저다
       if (part.call && !s.toolResults[part.id]) {
-        const inputs = Object.fromEntries(part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => [i.label, String(s.vars[c.inputs[i.label]] ?? '')]));
-        const out = await part.call(inputs).catch(() => ({ result: '시스템 오류', vars: {} }));
+        // 바깥 API 로 보내기 전에 개인정보(휴대폰 번호 · 사업자등록번호 · 이메일)를 가린다 — 언어 모델로 보낼 때와 같은 규칙
+        const inputs = Object.fromEntries(part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => [i.label, maskForModel(String(s.vars[c.inputs[i.label]] ?? ''))]));
+        const base = shopApi();
+        const out = base ? await part.call(inputs, base).catch(() => ({ result: '시스템 오류', vars: {} })) : { result: '시스템 오류', vars: {} };
         Object.assign(s.vars, out.vars);
         tr(s, '도구', `${part.name}(${sent}) → ${out.result}`);
         return { port: out.result };

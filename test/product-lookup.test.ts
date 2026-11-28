@@ -4,9 +4,12 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fixture, serve, talk } from './helpers.ts';
+import { setShopApi } from '../src/engine/context.ts';
 
 let api: Server;
 let down = false;
+let lastQuery = '';
+let many = false;
 const ITEMS = [
   { no: '101', name: '울 코트 01', price: 'KRW 500,000', stock: '구매 가능', category: '아우터' },
   { no: '102', name: '울 코트 02', price: 'KRW 520,000', stock: '품절', category: '아우터' },
@@ -19,6 +22,8 @@ before(async () => {
     const json = (status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
     if (url.pathname === '/products') {
       const q = url.searchParams.get('q') ?? '';
+      lastQuery = q;
+      if (many) return json(200, { items: Array.from({ length: 12 }, (_, i) => ({ no: String(200 + i), name: 'x'.repeat(1000), price: '1', stock: '구매 가능', category: '기타', extra: 'y' })), total: 12 });
       const items = q.includes('코트') ? ITEMS : [];
       return json(200, { items, total: items.length });
     }
@@ -26,9 +31,10 @@ before(async () => {
     json(404, { error: 'not found' });
   });
   await new Promise<void>((r) => api.listen(0, '127.0.0.1', r));
-  process.env.SHOP_API_URL = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+  base = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
 });
-after(() => { delete process.env.SHOP_API_URL; api.close(); });
+after(() => { api.close(); });
+let base = '';
 
 /** 시작 인사 → [상품 찾기] → 검색어 폼 → 검색 → 목록 → 상세 → 링크 버튼 */
 function productSnapshot() {
@@ -71,6 +77,7 @@ function productSnapshot() {
 
 async function openSearch() {
   const { app } = await serve(productSnapshot());
+  setShopApi(base); // serve() 가 buildApp 에서 빈 주소로 정하므로 그 뒤에 넣는다
   const t = await talk(app);
   await t.choose('상품 찾기');
   return t;
@@ -116,10 +123,37 @@ test('링크 주소가 비거나 http(s)가 아니면 버튼을 빼고 말만 �
   const node = (snap.flows[1] as unknown as { graph: { nodes: { id: string; cfg: Record<string, unknown> }[] } }).graph.nodes.find((n) => n.id === 'p6')!;
   node.cfg.links = [{ label: '열기', url: '{nothing}' }, { label: '스크립트', url: 'javascript:alert(1)' }];
   const { app } = await serve(snap);
+  setShopApi(base);
   const t = await talk(app);
   await t.choose('상품 찾기');
   await t.send({ type: 'form', values: { product_query: '코트' } });
   const picked = await t.send({ type: 'pick', index: 0 });
   const detail = picked.messages.filter((m) => m.type === 'bot').at(-1)!;
   assert.ok(detail.type === 'bot' && detail.links === undefined);
+});
+
+test('검색어의 개인정보는 가려서 보내고, 받은 목록은 5개 · 값 300자까지만 남긴다', async () => {
+  const t = await openSearch();
+  await t.send({ type: 'form', values: { product_query: '코트 010-1234-5678 a@b.co' } });
+  assert.ok(!lastQuery.includes('010-1234-5678') && !lastQuery.includes('a@b.co'), lastQuery);
+  assert.ok(lastQuery.includes('코트'));
+  many = true;
+  try {
+    const t2 = await openSearch();
+    const view = await t2.send({ type: 'form', values: { product_query: '아무거나' } });
+    const list = view.messages.at(-1)!;
+    assert.ok(list.type === 'list');
+    assert.equal(list.items.length, 5);
+    assert.ok(list.items.every((it) => it.name.length === 300 && !('extra' in it)));
+  } finally { many = false; }
+});
+
+test('주소(SHOP_API_URL)가 없으면 부르지 않고 「시스템 오류」', async () => {
+  const { app } = await serve(productSnapshot()); // 빈 주소
+  const t = await talk(app);
+  await t.choose('상품 찾기');
+  lastQuery = '';
+  await t.send({ type: 'form', values: { product_query: '코트' } });
+  assert.equal(lastQuery, '', '부르지 않아야 한다');
+  assert.ok(t.botTexts().some((x) => x.includes('불러오지 못했어요')), t.raw());
 });

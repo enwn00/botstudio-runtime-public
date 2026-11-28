@@ -30,6 +30,8 @@ export interface Config {
   usage: { llmDaily: number; llmPerSession: number; embeddingDaily: number; timeZone: string };
   /** 챗봇 화면 위에 띄우는 안내(공개 데모용). 비어 있으면 띄우지 않는다 */
   demoNotice: string;
+  /** 상품 도구(상품 검색 · 상품 상세)가 부를 API 주소. 비어 있으면 그 도구는 「시스템 오류」 */
+  shopApiUrl: string;
 }
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -132,5 +134,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       timeZone: timeZone(env),
     },
     demoNotice: demoNotice(env),
+    shopApiUrl: (env.SHOP_API_URL ?? '').trim(),
   };
 }

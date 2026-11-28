@@ -3,7 +3,7 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { apply, classifyTexts, NotApplicable, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
-import { CODE_DELIVERY, CODE_TTL_MS, setHashKey } from './engine/context.ts';
+import { CODE_DELIVERY, CODE_TTL_MS, setHashKey, setShopApi } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
@@ -34,6 +34,8 @@ export interface AppOptions {
    * 0 이면 지우지 않는다
    */
   keepReleases?: number;
+  /** 상품 도구가 부를 API 주소(SHOP_API_URL). 비어 있으면 상품 도구는 「시스템 오류」 */
+  shopApiUrl?: string;
 }
 
 /** 안 쓰는 벡터는 만든 지 이만큼 지난 것만 지운다 — 막 임베딩했지만 릴리스가 아직 저장되지 않은 조각을 지우지 않게 */
@@ -112,7 +114,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0 }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, shopApiUrl = '' }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -123,6 +125,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
   const app = Fastify({ logger, bodyLimit: 2 * 1024 * 1024, trustProxy });
   // 휴대폰 번호의 대조 값을 만드는 열쇠 — 내부 비밀에서 갈라 쓴다(같은 값을 다른 용도로 그대로 쓰지 않는다)
   setHashKey('phone-key:' + internalSecret);
+  setShopApi(shopApiUrl);
 
   // 스냅샷을 엔진용 봇으로 바꾼 것을 잠깐 들고 있는다(봇 · 릴리스가 같으면 내용이 같다)
   const bots = new Map<string, Bot>();
