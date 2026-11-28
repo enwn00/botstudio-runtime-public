@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mockReservations } from '../src/engine/catalog.ts';
-import { fixture, passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
+import { dayAfter, fixture, passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
 
 test('인트로를 쓰는 봇은 빈 대화로 시작한다', async () => {
   const { app } = await serve();
@@ -167,13 +167,13 @@ test('발화에서 뽑은 값을 슬롯에 넣고, 모듈을 불렀다가 부른
 
   const finished = await passBookingForm(t);
 
-  assert.deepEqual(t.botTexts().slice(-2), ['홍길동님, 예약을 접수했어요.\n판교점 대회의실 · 내일 오후 2시\n예약번호: R-2411-0112', '이용해 주셔서 감사해요.']);
+  assert.deepEqual(t.botTexts().slice(-2), [`홍길동님, 예약을 접수했어요.\n판교점 대회의실 · ${dayAfter(1)} 14:00\n예약번호: R-2411-0112`, '이용해 주셔서 감사해요.']);
   assert.equal(finished.ended, true);
   assert.equal(finished.closed, true, '시나리오를 끝까지 마쳤다');
   const saved = (await store.session(t.id))!.state;
   assert.equal(saved.vars.branch, '판교점');
   assert.equal(saved.vars.room_type, '대회의실');
-  assert.ok(saved.trace.some((line) => line.kind === '도구' && line.text === '회의실 예약 등록(회원번호=M-10023, 지점=판교점, 회의실 종류=대회의실, 이용일=내일, 시작 시간=오후 2시) → 성공'), '슬롯으로 받은 값이 도구의 입력으로 간다');
+  assert.ok(saved.trace.some((line) => line.kind === '도구' && line.text === `회의실 예약 등록(회원번호=M-10023, 지점=판교점, 회의실 종류=대회의실, 이용일=${dayAfter(1)}, 시작 시간=14:00) → 성공`), '슬롯으로 받은 값이 도구의 입력으로 간다 — 날짜와 시간은 읽은 값으로');
 });
 
 test('폼을 띄울 때 대화에서 이미 받은 값을 미리 채운다 — 보기 밖의 값과 인증 항목은 채우지 않는다', async () => {
@@ -195,6 +195,27 @@ test('폼을 띄울 때 대화에서 이미 받은 값을 미리 채운다 — �
   const rejected = await passBookingForm(t, {});
   const again = rejected.messages.at(-1)!;
   assert.deepEqual(again.type === 'form' && again.errors, { room_type: '하나를 골라 주세요.' });
+});
+
+test('날짜 · 시간 항목은 읽지 못하는 말 · 지난 날짜 · 오전인지 오후인지 모르는 시각을 받지 않고, 읽은 값으로 남긴다', async () => {
+  const { app, store } = await serve();
+  const t = await talk(app);
+  await t.say('판교점 대회의실 예약할래요');
+  await passMemberForm(t);
+  const errorsOf = (v: Awaited<ReturnType<typeof passBookingForm>>) => { const form = v.messages.at(-1)!; return form.type === 'form' ? form.errors : null; };
+
+  const unreadable = await passBookingForm(t, { want_date: 'ㅁㄴㅇ', want_time: '2시' });
+  assert.deepEqual(errorsOf(unreadable), { want_date: '날짜를 알아볼 수 없어요. 「내일」 · 「12월 3일」처럼 적어 주세요.', want_time: '오전인지 오후인지 함께 적어 주세요. 예: 오후 2시' });
+  const past = await passBookingForm(t, { want_date: '어제', want_time: '25시' });
+  assert.deepEqual(errorsOf(past), { want_date: '지난 날짜예요. 오늘이나 그 뒤로 적어 주세요.', want_time: '시간을 알아볼 수 없어요. 「오후 2시」 · 「14:30」처럼 적어 주세요.' });
+  assert.equal((await store.session(t.id))!.state.vars.want_date, undefined, '받지 않은 값은 변수에 남기지 않는다');
+
+  const accepted = await passBookingForm(t, { want_date: '모레', want_time: '오후 3시 반' });
+
+  const mine = accepted.messages.filter((m) => m.type === 'user').at(-1)!;
+  assert.equal(mine.type === 'user' && mine.text, `판교점 · 대회의실 · ${dayAfter(2)} · 15:30`, '어떻게 읽혔는지 고객이 본다');
+  const vars = (await store.session(t.id))!.state.vars;
+  assert.deepEqual([vars.want_date, vars.want_time], [dayAfter(2), '15:30']);
 });
 
 test('같은 대화에서 폼을 다시 만나면 앞서 낸 값은 채우고, 휴대폰 번호는 다시 받는다', async () => {

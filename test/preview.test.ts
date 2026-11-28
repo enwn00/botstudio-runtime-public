@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import type { ClassifyResult, Input, PreviewView } from '../src/conversation.ts';
 import type { Snapshot } from '../src/snapshot.ts';
-import { SECRET, fixture, serve } from './helpers.ts';
+import { SECRET, dayAfter, fixture, serve } from './helpers.ts';
 
 const headers = { 'x-internal-secret': SECRET };
 
@@ -65,7 +65,7 @@ test('새 예약이 「예약 불가 시간」으로 돌아오면 안내하고, 
   await send({ type: 'send_code', field: 'phone', phone: '01012345678' });
   await send({ type: 'check_code', field: 'phone', code: '123456' });
   await send({ type: 'form', values: { member_type: '개인', member_name_input: '홍길동', phone: '01012345678' } });
-  const given = { branch: '강남점', room_type: '소회의실', want_date: '12월 3일', want_time: '오전 10시' };
+  const given = { branch: '강남점', room_type: '소회의실', want_date: '모레', want_time: '오전 10시' };
 
   const full = await send({ type: 'form', values: given });
 
@@ -73,7 +73,7 @@ test('새 예약이 「예약 불가 시간」으로 돌아오면 안내하고, 
   assert.equal(bot.type === 'bot' && bot.text, '그 시간은 이미 찼어요. 다른 날짜나 시간으로 다시 적어 주세요.');
   const form = full.messages.at(-1)!;
   assert.equal(form.type === 'form' && form.title, '예약 정보');
-  assert.deepEqual(form.type === 'form' && form.values, given, '지점과 회의실을 다시 고르게 하지 않는다');
+  assert.deepEqual(form.type === 'form' && form.values, { ...given, want_date: dayAfter(2), want_time: '10:00' }, '지점과 회의실을 다시 고르게 하지 않고, 날짜와 시간은 읽은 값으로 채워져 있다');
   assert.equal(full.debug.vars.new_reservation_no, undefined, '예약번호는 생기지 않았다');
 });
 
