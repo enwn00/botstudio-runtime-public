@@ -1,0 +1,372 @@
+// 목록 노드 — 옛 설정 호환, 직접 입력 · 목록 변수, 모양 3종 · 접기 · 보여 줄 개수, 코드 값 바꾸기 · 금액 형식, 누른 값 넘기기 · 링크 · 보여 주기만,
+// 항목 틀 정리 · CSS 범위 · 우회 사례, 크기 상한, 옛 대화의 목록, 읽기 전용 미리보기의 이미지.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cardTexts, fixture, richText, SECRET, serve, talk } from './helpers.ts';
+import { cssErrors, defaultTemplate, listCfgErrors, listPorts, listRows, listSpec, mapValue, amountText, pickValues, templateErrors } from '../src/engine/list.ts';
+import { defaultCfg } from '../src/engine/catalog.ts';
+import { fillTemplate, parseTemplate, renderList, scopeCss } from '../src/render/list.ts';
+import { compactRich, newSession, SESSION_RICH_BUDGET, type Session } from '../src/engine/engine.ts';
+import type { Rich } from '../src/render/rich.ts';
+import type { Snapshot } from '../src/snapshot.ts';
+import type { ViewMessage } from '../src/conversation.ts';
+
+const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
+
+/** 시작 인사 → 목록 흐름(값 설정 → 예약 내역 조회 → 목록 → 고른 값 안내 → 끝). listCfg 가 목록 노드의 설정이다 */
+function snapWith(listCfg: Record<string, unknown>, after = '{picked_name}'): Snapshot {
+  const snap = fixture();
+  const welcome = {
+    id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1,
+    graph: { nodes: [{ id: 'w1', type: 'start', title: '대화 시작', cfg: {} }, { id: 'w2', type: 'jump', title: '목록으로', cfg: { flow: 'f_list' } }], edges: [e('we1', 'w1', '다음', 'w2')] },
+  };
+  const list = {
+    id: 'f_list', name: '목록 보기', kind: '일반', active: true, ver: 1,
+    graph: {
+      nodes: [
+        { id: 'l1', type: 'start', title: '시작', cfg: { intent: '' } },
+        { id: 'l2', type: 'set', title: '회원', cfg: { key: 'member_no', value: 'M-1' } },
+        { id: 'l3', type: 'tool', title: '예약 조회', cfg: { part: 'reservation_list', inputs: { 회원번호: 'member_no' } } },
+        { id: 'l4', type: 'list', title: '고르기', cfg: listCfg },
+        { id: 'l5', type: 'message', title: '고른 뒤', cfg: { text: after } },
+        { id: 'l6', type: 'message', title: '없음', cfg: { text: '없어요(0건 출구)' } },
+        { id: 'l7', type: 'message', title: '실패', cfg: { text: '못 불러왔어요(불러오지 못함 출구)' } },
+        { id: 'l8', type: 'end', title: '끝', cfg: { text: '' } },
+      ],
+      edges: [
+        e('le1', 'l1', '다음', 'l2'), e('le2', 'l2', '다음', 'l3'), e('le3', 'l3', '성공', 'l4'),
+        e('le4', 'l4', '고름', 'l5'), e('le4b', 'l4', '다음', 'l5'), e('le5', 'l4', '0건', 'l6'), e('le6', 'l4', '불러오지 못함', 'l7'),
+        e('le7', 'l5', '다음', 'l8'), e('le8', 'l6', '다음', 'l8'), e('le9', 'l7', '다음', 'l8'),
+      ],
+    },
+  };
+  return { ...snap, intro: { ...snap.intro, use: false }, flows: [welcome, list] } as unknown as Snapshot;
+}
+
+const BRANCHES = {
+  from: 'manual',
+  fields: [
+    { key: 'name', label: '지점', type: 'text' },
+    { key: 'price', label: '월 이용료', type: 'number' },
+    { key: 'state', label: '상태', type: 'text' },
+    { key: 'img', label: '사진', type: 'image' },
+    { key: 'url', label: '안내', type: 'link' },
+  ],
+  rows: [
+    { name: '강남점', price: '1250000', state: '01', img: 'https://img.example.test/gangnam.png', url: 'https://example.test/b/1' },
+    { name: '판교점', price: '890000', state: '02', img: '', url: 'javascript:alert(1)' },
+    { name: '성수점', price: '', state: '', img: 'http://img.example.test/seongsu.png', url: 'https://example.test/b/3' },
+    { name: '을지로점', price: '없음', state: '09', img: 'https://img.example.test/a.png', url: '' },
+  ],
+  maps: [
+    { field: 'state', how: 'table', codes: [{ code: '01', label: '운영 중' }, { code: '02', label: '공사 중' }], missing: 'keep', emptyLabel: '확인 중', suffix: '' },
+    { field: 'price', how: 'amount', codes: [], missing: 'empty', emptyLabel: '문의', suffix: '원' },
+  ],
+  layout: 'grid', cols: 3, max: 0,
+  html: '<div class="cell s{state}"><img class="thumb" src="{img}" alt="{name} 사진"><b class="title">{name}</b><span class="badge">{state_label}</span><span class="price">{price_label}</span><i>{_no}</i></div>',
+  css: '.lst { gap: 8px; }\n.cell { display: grid; }\n.title { font-size: 15px; }\n@media (min-width: 600px) { .cell { gap: 6px; } }\n.thumb { background: url("https://img.example.test/bg.png"); }',
+  title: '지점을 골라 주세요({member_no})',
+  emptyText: '', failText: '', failExit: true,
+  pick: 'next', saveTo: 'selected_branch', as: 'picked', map: [{ field: 'state_label', to: 'branch_state' }], echo: true, echoField: 'name',
+};
+
+const listOf = (view: { messages: ViewMessage[] }) => view.messages.find((m) => m.type === 'list') as Extract<ViewMessage, { type: 'list' }> | undefined;
+const find = (nodes: Rich[], t: string): Extract<Rich, object>[] => nodes.flatMap((n) => (typeof n === 'string' ? [] : [...(n.t === t ? [n] : []), ...find(n.c ?? [], t)]));
+
+test('직접 입력 · 바둑판 — 코드 값 바꾸기 · 금액 형식 · 순번 · 전역 변수가 틀에 들어가고, 이미지는 대신 받기 주소로', async () => {
+  const { app } = await serve(snapWith(BRANCHES));
+  const t = await talk(app);
+  const list = listOf(t.view())!;
+  assert.equal(list.layout, 'grid');
+  assert.equal(list.cols, 3);
+  assert.equal(list.fold, 9, '바둑판은 처음 3줄(칸 수 × 3)');
+  assert.equal(list.pick, 'next');
+  assert.equal(list.title, '지점을 골라 주세요(M-1)', '안내 문구에는 전역 변수를 쓸 수 있다');
+  assert.deepEqual(cardTexts(list), ['강남점운영 중1,250,000원1', '판교점공사 중890,000원2', '성수점확인 중문의3', '을지로점094']);
+  assert.deepEqual(list.names, ['강남점', '판교점', '성수점', '을지로점']);
+  assert.equal(t.view().wait?.type, 'list');
+  const imgs = list.cards.map((c) => find(c, 'img')[0]);
+  assert.match(imgs[0].a!.src, /^\/runtime\/v1\/media\?u=[A-Za-z0-9_-]+&s=[0-9a-f]{32}$/);
+  assert.equal(imgs[0].a!.alt, '강남점 사진');
+  assert.equal(imgs[1].a!.src, undefined, '빈 이미지 값이면 src 를 빼고 틀은 그대로');
+  assert.match(imgs[2].a!.src, /^\/runtime\/v1\/media/, 'http 이미지도 대신 받는다(사설이 아니면)');
+  assert.equal(find(list.cards[0], 'div')[0].a!.class, 'cell s01', 'class 의 {자리}');
+  assert.ok(list.css.startsWith('[data-lst="' + list.scope + '"] { gap: 8px; }'), list.css);
+  assert.ok(list.css.includes(`[data-lst="${list.scope}"] .title { font-size: calc(15px * var(--lst-fs, 1)); }`), '글자 크기는 스킨 배율을 따른다');
+  assert.ok(list.css.includes(`@media (min-width: 600px) {\n[data-lst="${list.scope}"] .cell { gap: 6px; }\n}`), list.css);
+  assert.match(list.css, /url\("\/runtime\/v1\/media\?u=[^"]+"\)/, 'CSS 의 url() 도 대신 받기 주소로');
+  assert.ok(!JSON.stringify(list).includes('gangnam.png'), '원래 이미지 주소는 응답에 나가지 않는다');
+});
+
+test('누르면 — 고른 번호(saveTo) · 누른 값 전부(picked_*) · 매핑 · 말풍선(정한 칸)', async () => {
+  const { app } = await serve(snapWith(BRANCHES, '{picked_name} · {picked_price} · {picked_price_label} · {picked_state_label} · {branch_state} · {picked_no} · {selected_branch} · {picked_img}'));
+  const t = await talk(app);
+  const after = await t.send({ type: 'pick', index: 0 });
+  const mine = after.messages.filter((m) => m.type === 'user').at(-1);
+  assert.ok(mine?.type === 'user' && mine.text === '강남점');
+  assert.ok(t.botTexts().includes('강남점 · 1250000 · 1,250,000원 · 운영 중 · 운영 중 · 1 · 1 · https://img.example.test/gangnam.png'), t.raw());
+  const list = listOf(after)!;
+  assert.equal(list.chosen, 0);
+  assert.equal(list.done, true);
+  await assert.rejects(t.send({ type: 'pick', index: 1 }), /409/, '한 목록에서 한 번만 누른다');
+});
+
+test('다시 고르면 틀의 모든 칸을 다시 쓴다 — 앞에서 고른 항목의 값이 남지 않는다', () => {
+  const spec = listSpec(BRANCHES, () => []);
+  const [first, , third] = listRows(spec, spec.rows);
+  const one = pickValues(spec, first), two = pickValues(spec, third);
+  assert.equal(one.picked_price, '1250000');
+  assert.equal(two.picked_price, '', '값이 없는 칸은 빈 값으로 덮어쓴다');
+  assert.equal(two.picked_state_label, '확인 중');
+  assert.deepEqual(Object.keys(one).sort(), Object.keys(two).sort());
+});
+
+test('보여 줄 개수와 고정 접기 — 세로 목록 처음 5개, 가로로 넘기기는 접지 않는다', async () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({ name: `지점 ${i + 1}`, price: String(i), state: '01', img: '', url: '' }));
+  const vertical = listOf((await talk((await serve(snapWith({ ...BRANCHES, rows, layout: 'vertical', max: 8 }))).app)).view())!;
+  assert.equal(vertical.cards.length, 8, '보여 줄 개수 8개 — 「더보기」로도 그 이상은 없다');
+  assert.equal(vertical.fold, 5);
+  const carousel = listOf((await talk((await serve(snapWith({ ...BRANCHES, rows, layout: 'carousel', max: 0 }))).app)).view())!;
+  assert.equal(carousel.cards.length, 20);
+  assert.equal(carousel.fold, 0);
+});
+
+test('링크 열기 — 기다리지 않고 다음으로, 항목마다 http(s) 링크만(열 수 없으면 빈 값). 고르기 입력은 받지 않는다', async () => {
+  const { app } = await serve(snapWith({ ...BRANCHES, pick: 'link', linkField: 'url' }, '링크를 눌러 보세요'));
+  const t = await talk(app);
+  const list = listOf(t.view())!;
+  assert.equal(list.pick, 'link');
+  assert.deepEqual(list.links, ['https://example.test/b/1', '', 'https://example.test/b/3', '']);
+  assert.equal(t.view().wait, null);
+  assert.ok(t.botTexts().includes('링크를 눌러 보세요'), '「다음」 출구로 이어진다');
+  await assert.rejects(t.send({ type: 'pick', index: 0 }), /409/);
+});
+
+test('보여 주기만 · 말풍선 끄기', async () => {
+  const none = await talk((await serve(snapWith({ ...BRANCHES, pick: 'none' }, '안내만 했어요'))).app);
+  assert.equal(listOf(none.view())!.pick, 'none');
+  assert.ok(none.botTexts().includes('안내만 했어요'));
+  assert.equal(listOf(none.view())!.links, undefined);
+  const quiet = await talk((await serve(snapWith({ ...BRANCHES, echo: false }))).app);
+  const after = await quiet.send({ type: 'pick', index: 1 });
+  assert.ok(!after.messages.some((m) => m.type === 'user'), '말풍선을 끄면 고객 말풍선이 남지 않는다(참고 대상과 같게)');
+  assert.ok(quiet.botTexts().includes('판교점'));
+});
+
+test('비었을 때 · 불러오지 못했을 때 — 문구를 말하고 출구로. 출구가 비어 있어도 고객에게 「도와드리기 어려워요」를 띄우지 않는다', async () => {
+  const empty = await talk((await serve(snapWith({ ...BRANCHES, rows: [], emptyText: '지점이 없어요' }))).app);
+  assert.deepEqual(empty.botTexts(), ['지점이 없어요', '없어요(0건 출구)']);
+  const failing = await talk((await serve(snapWith({ ...BRANCHES, from: 'var', source: 'nothing_here', failText: '불러오지 못했어요({member_no})' }))).app);
+  assert.deepEqual(failing.botTexts(), ['불러오지 못했어요(M-1)', '못 불러왔어요(불러오지 못함 출구)']);
+  const legacyWay = await talk((await serve(snapWith({ ...BRANCHES, from: 'var', source: 'nothing_here', failExit: false }))).app);
+  assert.deepEqual(legacyWay.botTexts(), ['없어요(0건 출구)'], 'failExit 가 거짓이면 옛 동작처럼 「0건」');
+  const snap = snapWith({ ...BRANCHES, rows: [], emptyText: '지점이 없어요' });
+  (snap.flows[1].graph.edges as unknown[]).splice(5, 1); // 0건 출구를 비운다
+  const open = await talk((await serve(snap)).app);
+  assert.deepEqual(open.view().messages.map((m) => m.type), ['bot'], open.raw());
+});
+
+test('목록 변수(도구 결과) · 새 설정 — 도구 칸에서 항목 값을 채우고, 틀 · 누른 값이 그 이름을 쓴다', async () => {
+  const cfg = { from: 'var', source: 'reservations', html: '<div class="r"><b>{branch} {room}</b><small>{when} · {no}</small></div>', css: '', layout: 'vertical', pick: 'next', as: 'picked', echo: true };
+  const t = await talk((await serve(snapWith(cfg, '{picked_branch}/{picked_room}/{picked_no}/{picked_status}'))).app);
+  const cards = cardTexts(listOf(t.view()));
+  assert.equal(cards.length, 2);
+  assert.match(cards[0], /^강남점 3번 회의실.+ · R-2411-0031$/);
+  await t.send({ type: 'pick', index: 1 });
+  assert.ok(t.botTexts().includes('판교점/라운지 B/R-2411-0057/예약 확정'), t.raw());
+  const mine = t.view().messages.filter((m) => m.type === 'user').at(-1);
+  assert.ok(mine?.type === 'user' && /10:00~11:00$/.test(mine.text), '말풍선은 기본으로 첫 칸(도구 정의의 첫 칸 — 이용일시)');
+});
+
+test('옛 설정 — 출구 · 모양 · 동작이 그대로다(고른 번호만 saveTo, 예약 목록 말풍선, 배열이 아니어도 0건)', async () => {
+  const legacy = { source: 'reservations', title: '바꿀 예약을 골라 주세요', columns: ['when', 'branch', 'room', 'status'], saveTo: 'selected_reservation_no' };
+  assert.deepEqual(listPorts(legacy), ['고름', '0건']);
+  assert.deepEqual(listPorts(defaultCfg('list')), ['고름', '0건', '불러오지 못함'], '새 목록 노드는 「불러오지 못함」 출구가 있다');
+  const t = await talk((await serve(snapWith(legacy, '{selected_reservation_no}|{picked_no}'))).app);
+  const list = listOf(t.view())!;
+  assert.equal(list.title, '바꿀 예약을 골라 주세요');
+  assert.equal(list.layout, 'vertical');
+  assert.match(cardTexts(list)[0], /^\d+\/\d+\(.\) 14:00~16:00 · 강남점회의실 3번 회의실 · 상태 예약 확정$/);
+  await t.send({ type: 'pick', index: 0 });
+  const mine = t.view().messages.filter((m) => m.type === 'user').at(-1);
+  assert.ok(mine?.type === 'user' && /^강남점 3번 회의실 · /.test(mine.text));
+  assert.ok(t.botTexts().includes('R-2411-0031|(값 없음)'), '옛 설정은 누른 값 변수를 새로 만들지 않는다');
+  const failing = await talk((await serve(snapWith({ ...legacy, source: 'nothing_here' }))).app);
+  assert.deepEqual(failing.botTexts(), ['없어요(0건 출구)']);
+});
+
+test('옛 대화(그린 결과 없이 받은 항목만 저장된 목록)는 읽을 때 옛 모양으로 그리고, 이어서 고를 수 있다', async () => {
+  const legacy = { source: 'reservations', title: '바꿀 예약', columns: ['when', 'branch'], saveTo: 'selected_reservation_no' };
+  const { app, store } = await serve(snapWith(legacy, '고른 것: {selected_reservation_no}'));
+  const t = await talk(app);
+  const record = (await store.session(t.id))!;
+  const msg = record.state.msgs.find((m) => m.who === 'list')!;
+  // 이 기능 전의 저장 모양으로 되돌린다 — 그린 결과(list) 없이 받은 항목만
+  delete msg.list;
+  msg.items = (record.state.vars.reservations as Record<string, string>[]);
+  await store.saveSession(record);
+  const logged = await app.inject({ method: 'GET', url: `/internal/sessions/${t.id}`, headers: { 'x-internal-secret': SECRET } });
+  const list = (logged.json().messages as ViewMessage[]).find((m) => m.type === 'list')!;
+  assert.ok(list.type === 'list');
+  assert.equal(list.title, '바꿀 예약');
+  assert.match(cardTexts(list)[1], /^\d+\/\d+\(.\) 10:00~11:00 · 판교점$/);
+  await t.send({ type: 'pick', index: 1 });
+  assert.ok(t.botTexts().includes('고른 것: R-2411-0057'), t.raw());
+});
+
+test('그린 결과를 저장한다 — 나중에 그래프를 고쳐도 대화 기록은 그때 모습 그대로', async () => {
+  const { app, put } = await serve(snapWith(BRANCHES));
+  const t = await talk(app);
+  const before = JSON.stringify(listOf(t.view())!.cards.map((c) => richText(c)));
+  // 같은 릴리스를 다른 그래프로 덮어쓴다(대화는 시작할 때의 릴리스에 묶이므로, 그 릴리스 자체를 바꿔 본다)
+  await put(snapWith({ ...BRANCHES, html: '<p>바뀐 틀 {name}</p>' }));
+  const logged = await app.inject({ method: 'GET', url: `/internal/sessions/${t.id}`, headers: { 'x-internal-secret': SECRET } });
+  const list = (logged.json().messages as ViewMessage[]).find((m) => m.type === 'list')!;
+  assert.equal(JSON.stringify((list as Extract<ViewMessage, { type: 'list' }>).cards.map((c) => richText(c))), before);
+});
+
+test('항목 틀 정리 — 남길 태그 · 속성만, 위험한 태그는 내용째, src 의 {자리}는 항목 값만(전역 변수로 떨어지지 않는다)', () => {
+  const tree = parseTemplate('<div class="a {kind}" onclick="x()" style="color:red" id="i"><script>alert(1)</script><a href="javascript:alert(1)">링크 {name}</a><iframe src="https://e.test"></iframe><img src="{pic}" onerror="alert(1)" alt="{name}"><img src="https://cdn.example.test/p/{code}.png"><img src="{evil}"><img src="javascript:alert(1)"><style>body{}</style><!-- 주석 --><b>{name}</b><svg><script>1</script></svg></div>');
+  const out = fillTemplate(tree, { kind: 'big hot!', name: '<b>이름</b>', pic: 'https://img.example.test/a.png', code: 'a b/c' }, { evil: 'https://attacker.example.test/x.png', name: '전역' });
+  assert.deepEqual(out, [{
+    t: 'div', a: { class: 'a big' },
+    c: [
+      '링크 <b>이름</b>',
+      { t: 'img', a: { src: 'https://img.example.test/a.png', alt: '<b>이름</b>' } },
+      { t: 'img', a: { src: 'https://cdn.example.test/p/a%20b%2Fc.png', alt: '' } },
+      { t: 'img', a: { alt: '' } },
+      { t: 'img', a: { alt: '' } },
+      { t: 'b', c: ['<b>이름</b>'] },
+    ],
+  }]);
+  assert.deepEqual(fillTemplate(parseTemplate('<p>{nothing}{gv}</p>'), {}, { gv: '전역 값', arr: [1] }), [{ t: 'p', c: ['전역 값'] }], '글자 자리는 항목 값 → 전역 변수 → 빈 값');
+});
+
+test('항목 틀의 저장 검사', () => {
+  assert.deepEqual(templateErrors('<div class="{a}"><img src="{b}" alt="{c}">{d}</div>'), []);
+  const bad = ['<script>x</script>', '<div onclick="x">', '<p style="color:red">', '<img src="javascript:alert(1)">', '<{tag}>', '<div {name}="x">', '<div title="{t}">', '<IFRAME src=x>', '<a href="{u}">'];
+  for (const html of bad) assert.ok(templateErrors(html).length > 0, html);
+});
+
+test('관리자 CSS 우회 사례 — 주석 사이 · 대소문자 · 공백 · 줄바꿈 · url( 변형 · 겹친 @media · } 로 범위 벗어나기 · < 를 막는다', () => {
+  const cases: [string, string][] = [
+    ['@im/**/port url(https://e.test/a.css);', '주석 사이에 끼운 @import'],
+    ['@IMPORT "https://e.test/a.css";', '대문자 @import'],
+    ['@font-face { src: url(https://e.test/f.woff) }', '@font-face'],
+    ['.a { background: URL( javascript:alert(1) ) }', '대문자 · 공백 url(javascript:)'],
+    ['.a { background: url(\n"http://e.test/x.png"\n) }', '줄바꿈 · http url()'],
+    ['.a { background: url(data:image/png;base64,AAAA) }', 'data: url()'],
+    ['.a { background: url(//e.test/x.png) }', '스킴 없는 url()'],
+    ['.a { background-image: image-set("https://e.test/x.png" 1x) }', 'image-set'],
+    ['.a { width: expression(alert(1)) }', 'expression'],
+    ['.a { x: e\\78 pression(1) }', '역슬래시 이스케이프'],
+    ['.a { color: red } </style><script>alert(1)</script>', '</style'],
+    ['.a { content: "<" }', '< 글자'],
+    ['.a { color: red } } body { display: none }', '} 로 범위 벗어나기'],
+    ['.a { color: red; .b { color: blue } }', 'CSS 중첩'],
+    ['@media screen { @media print { .a { color: red } } }', '겹친 @media'],
+    ['.lst ~ div { display: none }', '상자의 이웃(~)'],
+    ['.lst+p { color: red }', '상자의 이웃(+)'],
+    ['+ .a { color: red }', '앞에 붙은 결합자'],
+    ['.a { color: red } /* 닫히지 않은 주석', '닫히지 않은 주석'],
+    ['body { color: red', '닫히지 않은 덩어리'],
+    ['.a { behavior: url(https://e.test/x.htc) }', 'behavior'],
+    ['color: red;', '덩어리 밖 문장'],
+  ];
+  for (const [css, why] of cases) assert.ok(cssErrors(css).length > 0, why);
+  const fine = '/* 설명 */ .lst { gap: 4px }\n.lst > .item:hover, .item.on { color: #f00; background: url("https://img.example.test/bg.png") }\n@media (max-width: 400px) { .item { font-size: 12px } }\n.a ~ .b { margin: 0 }';
+  assert.deepEqual(cssErrors(fine), []);
+  // 주석 안에 감춘 덩어리 · 문자열 안의 주석은 걷어 낸 뒤 다시 쓰므로 원문이 그대로 나가지 않는다
+  const sneaky = scopeCss('.a { content: "/*"; } body { color: red } .b { content: "*/"; }', 'l1');
+  assert.ok(sneaky === null || !/(^|\})\s*body\b/.test(sneaky), String(sneaky));
+  assert.equal(scopeCss(fine, 'l2'), '[data-lst="l2"] { gap: 4px }\n[data-lst="l2"] > .item:hover, [data-lst="l2"] .item.on { color: #f00; background: url("https://img.example.test/bg.png") }\n@media (max-width: 400px) {\n[data-lst="l2"] .item { font-size: calc(12px * var(--lst-fs, 1)) }\n}\n[data-lst="l2"] .a ~ .b { margin: 0 }');
+  assert.equal(scopeCss('.a { width: expression(1) }', 'l3'), null, '검사에 걸리면 CSS 없이 그린다');
+});
+
+test('코드 값 바꾸기 · 금액 형식의 세부 규칙', () => {
+  const table = { field: 's', how: 'table' as const, codes: [{ code: '01', label: '구독' }], missing: 'keep' as const, emptyLabel: '미처리', suffix: '' };
+  assert.equal(mapValue(table, ' 01 '), '구독', '앞뒤 공백은 무시');
+  assert.equal(mapValue(table, '1'), '1', '숫자 1 과 글자 01 은 다른 코드 — 표에 없으면 코드 그대로');
+  assert.equal(mapValue({ ...table, missing: 'empty' }, '09'), '');
+  assert.equal(mapValue(table, '   '), '미처리');
+  assert.equal(amountText('1250000'), '1,250,000');
+  assert.equal(amountText('-15000'), '-15,000');
+  assert.equal(amountText('+00120'), '120');
+  assert.equal(amountText('12000.5'), '12,000.5');
+  assert.equal(amountText('1,234,5678'), '12,345,678', '이미 있는 쉼표는 지우고 다시 찍는다');
+  assert.equal(amountText('1e6'), null);
+  assert.equal(amountText('1000원'), null);
+  const amount = { field: 'p', how: 'amount' as const, codes: [], missing: 'keep' as const, emptyLabel: '', suffix: '원' };
+  assert.equal(mapValue(amount, '39900'), '39,900원');
+  assert.equal(mapValue(amount, '청구 전'), '청구 전', '숫자가 아니면 뒤에 붙일 글자를 붙이지 않는다');
+  assert.equal(mapValue(amount, ''), '');
+});
+
+test('설정 검사 — 상한 · 이름 규칙 · 링크 · 매핑', () => {
+  const clean = { ...BRANCHES, rows: BRANCHES.rows.map((r) => ({ ...r, url: r.url.startsWith('https') ? r.url : '', price: /^\d+$/.test(r.price) ? r.price : '' })) };
+  assert.deepEqual(listCfgErrors(clean, '「목록」'), []);
+  assert.deepEqual(listCfgErrors({ source: 'x', columns: ['a'] }, '「옛 목록」'), [], '옛 설정은 지금까지의 규칙(rules.ts)만 본다');
+  const bad = (patch: Record<string, unknown>) => listCfgErrors({ ...clean, ...patch }, '「목록」');
+  assert.ok(bad({ fields: [...BRANCHES.fields, { key: 'Bad-Key', label: 'x', type: 'text' }] }).some((x) => x.includes('Bad-Key')));
+  assert.ok(bad({ fields: [...BRANCHES.fields, { key: 'name', label: 'x', type: 'text' }] }).some((x) => x.includes('겹칩니다')));
+  assert.ok(bad({ rows: [{ name: 'a', price: '1,000' }] }).some((x) => x.includes('숫자여야')));
+  assert.ok(bad({ rows: [{ name: 'a', img: 'javascript:alert(1)' }] }).some((x) => x.includes('http(s) 주소')));
+  assert.ok(bad({ rows: Array.from({ length: 21 }, () => ({ name: 'a' })) }).some((x) => x.includes('1~20')));
+  assert.ok(bad({ cols: 5 }).length && bad({ max: 21 }).length && bad({ layout: 'circle' }).length);
+  assert.ok(bad({ pick: 'link', linkField: '' }).some((x) => x.includes('링크')));
+  assert.ok(bad({ as: '9x' }).length && bad({ map: [{ field: 'name', to: 'Bad' }] }).length);
+  assert.ok(bad({ maps: [...BRANCHES.maps, { field: 'state', how: 'table', codes: [] }] }).some((x) => x.includes('두 번')));
+  assert.ok(bad({ maps: [{ field: 'state', how: 'table', codes: [{ code: '1', label: 'a' }, { code: '1', label: 'b' }] }] }).some((x) => x.includes('두 번 있습니다')));
+  assert.ok(bad({ html: '<div onclick="x">{name}</div>' }).length);
+  assert.ok(bad({ css: '@import url(https://e.test/a.css);' }).length);
+  assert.ok(bad({ title: 'x'.repeat(501) }).length);
+});
+
+test('크기 상한 — 그린 카드 24KB · 보관할 행 16KB 를 넘으면 뒤 항목부터 덜어 낸다(그리지 못한 항목은 누를 수 없다)', () => {
+  const spec = listSpec({ ...BRANCHES, html: '<p>{name}</p>' }, () => []);
+  const rows = listRows(spec, Array.from({ length: 20 }, (_, i) => ({ name: 'x'.repeat(190) + i, price: '1', state: '01', img: 'https://img.example.test/' + 'a'.repeat(1500), url: '' })));
+  const drawn = renderList(spec, rows, {}, 'l1');
+  assert.ok(drawn.rows.length < 20 && drawn.rows.length > 0, String(drawn.rows.length));
+  assert.equal(drawn.cards.length, drawn.rows.length);
+  assert.ok(JSON.stringify(drawn.rows).length <= 16 * 1024 + 2);
+});
+
+test('대화 하나에 쌓이는 그린 결과는 상한을 넘으면 오래된 목록부터 줄인다(기다리는 목록 · 방금 것은 그대로)', () => {
+  const s: Session = newSession('phone', 'live', {});
+  const big = { title: '', layout: 'vertical' as const, cols: 2, fold: 5, pick: 'next' as const, css: '', scope: 'l0', cards: [['x'.repeat(30_000)]], names: ['a'], links: [''] };
+  for (let i = 0; i < 10; i++) s.msgs.push({ who: 'list', items: [{ no: '1' }], chosen: 0, done: true, list: { ...big, scope: `l${i}` } });
+  s.wait = { type: 'list', flow: 'f', node: 'n', m: 9 };
+  compactRich(s);
+  const kept = s.msgs.filter((m) => !m.list?.compacted);
+  assert.ok(JSON.stringify(s.msgs).length < SESSION_RICH_BUDGET + 40_000, String(JSON.stringify(s.msgs).length));
+  assert.ok(s.msgs[0].list?.compacted && !s.msgs[9].list?.compacted, '오래된 것부터, 기다리는 목록은 그대로');
+  assert.ok(kept.length >= 2);
+});
+
+test('미리보기 — 노드 하나를 저장 전 설정으로 그려 본다. 읽기 전용 데모(fetch: false)에서는 이미지 주소를 서명하지 않는다', async () => {
+  const { app } = await serve(null);
+  const node = { id: 'p', type: 'list', title: '미리보기', cfg: { ...BRANCHES, from: 'var', source: 'items', rows: undefined } };
+  const call = (fetch?: boolean) => app.inject({
+    method: 'POST', url: '/internal/preview/node', headers: { 'x-internal-secret': SECRET },
+    payload: { snapshot: { ...snapWith(BRANCHES), release: undefined }, node, vars: { items: BRANCHES.rows }, ...(fetch === undefined ? {} : { fetch }) },
+  });
+  const online = await call();
+  assert.equal(online.statusCode, 200, online.body);
+  const list = (online.json().messages as ViewMessage[]).find((m) => m.type === 'list') as Extract<ViewMessage, { type: 'list' }>;
+  assert.equal(list.cards.length, 4);
+  assert.match(find(list.cards[0], 'img')[0].a!.src, /^\/runtime\/v1\/media/);
+  const offline = await call(false);
+  const shown = (offline.json().messages as ViewMessage[]).find((m) => m.type === 'list') as Extract<ViewMessage, { type: 'list' }>;
+  assert.equal(find(shown.cards[0], 'img')[0].a!.src, undefined, '로그인하지 않은 방문자가 고른 주소를 서버가 가져오지 않게');
+  assert.ok(!shown.css.includes('/runtime/v1/media'));
+  assert.equal((await app.inject({ method: 'POST', url: '/internal/preview/node', headers: { 'x-internal-secret': SECRET }, payload: { snapshot: { ...snapWith(BRANCHES), release: undefined }, node: { type: 'message', cfg: {} } } })).statusCode, 422);
+});
+
+test('기본 틀 3종은 그 자체로 검사를 통과한다', () => {
+  const fields = BRANCHES.fields as { key: string; label: string; type: 'text' | 'number' | 'image' | 'link' }[];
+  for (const layout of ['vertical', 'carousel', 'grid'] as const) {
+    const { html, css } = defaultTemplate(layout, fields);
+    assert.deepEqual([...templateErrors(html), ...cssErrors(css)], [], layout);
+    assert.ok(html.includes('{img}') && html.includes('{name}'), layout);
+  }
+});

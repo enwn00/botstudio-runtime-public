@@ -1,6 +1,7 @@
 // 변수 · 조건 · 검사 · 발화 나누기. 서버(GraphValidator)는 이 중 저장 · 공개를 막는 일부만 다시 본다.
 // 서버가 공개를 막는 것은 여기서도 오류(err)로 보여 준다 — 화면이 「공개는 된다」고 했는데 서버가 거절하는 일이 없게 한다.
 import { ENDABLE, LIST_COLUMNS, listColumnsOf, partById, portTone, portsOf } from './catalog.ts';
+import { listCfgErrors, listSpec, listVars, templateTokens } from './list.ts';
 import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
 import { eulreul, euro, iga } from './josa.ts';
 import { bandOf, entityName, extractEntities, scoreIntents, type Found } from './nlu.ts';
@@ -36,7 +37,7 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
       });
     case 'choice': return c.saveTo ? [{ key: c.saveTo, label: '고른 보기', type: 'choice', options: (c.options || []).map((o: { label: string }) => o.label) }] : [];
     case 'tool': { const p = partById(c.part); return p ? p.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })) : []; }
-    case 'list': return c.saveTo ? [{ key: c.saveTo, label: '고른 항목', type: 'text' }] : [];
+    case 'list': return listVars(listSpec(c, listColumnsOf));
     case 'set': return c.key ? [{ key: c.key, label: '설정한 값', type: 'text' }] : [];
     case 'doc': return [{ key: 'rag_answer', label: '문서 답변', type: 'text' }];
     default: return [];
@@ -51,7 +52,16 @@ export function varsUsed(n: GNode): { key: string; where: string }[] {
     case 'tool': return Object.entries(c.inputs || {}).filter(([, v]) => v).map(([k, v]) => ({ key: v as string, where: `입력 「${k}」` }));
     case 'condition': return (c.branches || []).flatMap((b: { name: string; rows: { target: string }[] }) => b.rows.filter((r) => r.target).map((r) => ({ key: r.target, where: `조건 「${b.name}」` })));
     case 'form': return (c.fields || []).filter((f: { visible?: { target?: string } }) => f.visible && f.visible.target).map((f: { label: string; visible: { target: string } }) => ({ key: f.visible.target, where: `「${f.label}」 보이는 조건` }));
-    case 'list': return c.source ? [{ key: c.source, where: '목록 원본' }] : [];
+    case 'list': {
+      // 원본 변수, 문구의 {변수}, 틀에서 항목 값이 아닌 {자리}(전역 변수로 찾는다)
+      const spec = listSpec(c, listColumnsOf);
+      const own = new Set(['no', '_no', ...spec.fields.map((f) => f.key), ...spec.maps.map((m) => `${m.field}_label`)]);
+      return [
+        ...(spec.from === 'var' && spec.source ? [{ key: spec.source, where: '목록 원본' }] : []),
+        ...[spec.title, spec.emptyText, spec.failText].flatMap((t) => tokensOf(t)).map((k) => ({ key: k, where: '문구' })),
+        ...(spec.legacy ? [] : templateTokens(spec.html).filter((k) => !own.has(k)).map((k) => ({ key: k, where: '항목 틀' }))),
+      ];
+    }
     case 'handoff': return (c.pass || []).map((k: string) => ({ key: k, where: '넘길 값' })).concat(tokensOf(c.message).map((k) => ({ key: k, where: '안내 문구' })));
     case 'message': case 'end': case 'choice': return tokensOf(c.text).map((k) => ({ key: k, where: '문구' }));
     case 'set': return tokensOf(c.value).map((k) => ({ key: k, where: '값' }));
@@ -192,10 +202,15 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         });
         break;
       }
-      case 'list':
-        if (!(c.columns || []).length) out.push({ level: 'err', node: n.id, text: `${T}에 보여 줄 칸이 없습니다` });
-        if (!vars[c.source] || vars[c.source].type !== 'list') out.push({ level: 'err', node: n.id, text: `${T}의 원본 「${c.source || ''}」는 목록 변수가 아닙니다` });
+      case 'list': {
+        // 옛 설정(틀 없음)은 지금까지의 규칙 그대로. 새 설정은 설계 서비스와 같은 규칙(list.ts)
+        const legacy = typeof c.html !== 'string';
+        if (legacy && !(c.columns || []).length) out.push({ level: 'err', node: n.id, text: `${T}에 보여 줄 칸이 없습니다` });
+        if (!legacy && !String(c.html).trim()) out.push({ level: 'err', node: n.id, text: `${T}: 항목 HTML 이 비어 있습니다. 설정 창에서 [기본 틀 넣기]를 눌러 주세요` });
+        if (c.from !== 'manual' && (!vars[c.source] || vars[c.source].type !== 'list')) out.push({ level: 'err', node: n.id, text: `${T}의 원본 「${c.source || ''}」는 목록 변수가 아닙니다` });
+        listCfgErrors(c, T).forEach((text) => out.push({ level: 'err', node: n.id, text }));
         break;
+      }
       case 'choice': if (!(c.options || []).length) out.push({ level: 'err', node: n.id, text: `${T}에 보기가 없습니다` }); break;
       case 'jump': {
         const target = c.flow ? flowById(c.flow) : undefined;

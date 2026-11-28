@@ -23,12 +23,15 @@ const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64url');
 export const mediaAllowed = (url: string): boolean => url.length <= MAX_MEDIA_URL && /^https?:\/\/[^\s"'<>\\]+$/i.test(url);
 
 /**
- * 원래 주소를 대신 받기 주소로 바꾼다(대화 API 기준 경로, 예: /v1/media?u=…&s=…). 받을 수 없는 주소면 빈 값.
- * 화면은 자기 앞단 경로(/runtime)를 붙여 부른다.
+ * 화면이 부를 대신 받기 경로. 두 화면(챗봇 · 관리자)은 /runtime/v1/* 를 실행 서비스의 /v1/* 로 넘긴다(next.config.ts 의 rewrites) —
+ * 관리자 화면은 이 경로 하나만 실행 서비스로 넘긴다(관리자 화면이 실행 서비스에 직접 닿는 유일한 길)
  */
+export const MEDIA_BASE = '/runtime/v1/media';
+
+/** 원래 주소를 대신 받기 주소로 바꾼다(예: /runtime/v1/media?u=…&s=…). 받을 수 없는 주소면 빈 값 */
 export function mediaPath(url: string): string {
   if (!mediaKey || !mediaAllowed(url)) return '';
-  return `/v1/media?u=${b64(url)}&s=${sign(url)}`;
+  return `${MEDIA_BASE}?u=${b64(url)}&s=${sign(url)}`;
 }
 
 /** 대신 받기 주소의 u · s 를 읽어 원래 주소를 돌려준다. 서명이 맞지 않으면 null */

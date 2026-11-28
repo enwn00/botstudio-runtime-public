@@ -1,5 +1,6 @@
 // API 도구 계약 · 노드 종류 · 출구 규칙. 지식 문서는 봇마다 설계 서비스에 있다(지식 화면) — 여기에 두지 않는다.
 import { curBot } from './context.ts';
+import { listPorts } from './list.ts';
 import type { ApiTool, Cfg, Flow, GNode, NodeType } from './types.ts';
 import { newId } from './util.ts';
 
@@ -179,7 +180,7 @@ export const TYPES: Record<NodeType, { label: string; icon: string; cat: 'talk' 
   message: { label: '메시지', icon: '말', cat: 'talk', desc: '봇이 말합니다. {변수}를 넣을 수 있습니다' },
   choice: { label: '버튼 선택', icon: '버', cat: 'talk', desc: '보기를 보여 주고 고른 것에 따라 나뉩니다' },
   form: { label: '입력 폼', icon: '폼', cat: 'talk', desc: '여러 값을 한 번에 받습니다(휴대폰 인증 포함)' },
-  list: { label: '목록', icon: '목', cat: 'talk', desc: '조회한 목록을 보여 주고 하나를 고르게 합니다' },
+  list: { label: '목록', icon: '목', cat: 'talk', desc: '목록 변수나 직접 넣은 항목을 정한 모양(세로 · 가로 · 바둑판)으로 보여 주고, 고르거나 링크를 엽니다' },
   condition: { label: '조건 분기', icon: '분', cat: 'flow', desc: '변수 값에 따라 길을 나눕니다' },
   set: { label: '값 설정', icon: '값', cat: 'flow', desc: '변수에 값을 넣습니다' },
   jump: { label: '다른 흐름으로', icon: '이', cat: 'flow', desc: '다른 시나리오로 넘어갑니다' },
@@ -201,7 +202,7 @@ export const FIELD_TYPES: Record<string, string> = { radio: '선택(버튼)', se
 export const FIELD_HINTS: Record<string, string> = { bizno: '숫자 10자리', date: '내일, 12월 3일', time: '오후 2시, 14:30' };
 
 const OK_PORTS = ['다음', '완료', '성공', '고름', '답함', '연결됨'];
-const WARN_PORTS = ['그 외', '대상 없음', '0건', '근거 없음', '상담 시간 아님', '인증 3회 실패', '나가기', '변경 불가 시간', '예약 불가 시간'];
+const WARN_PORTS = ['그 외', '대상 없음', '0건', '불러오지 못함', '근거 없음', '상담 시간 아님', '인증 3회 실패', '나가기', '변경 불가 시간', '예약 불가 시간'];
 /** 비워 둬도 「확인」을 띄우지 않는 출구 — 여기서 대화가 끝나는 것이 정상이다. */
 export const ENDABLE: Partial<Record<NodeType, string[]>> = { handoff: ['연결됨'], doc: ['답함'] };
 
@@ -231,7 +232,7 @@ export function portsOf(n: GNode, flows?: Flow[]): string[] {
     case 'start': case 'message': case 'set': return ['다음'];
     case 'choice': return (c.options || []).map((o: { label: string }) => o.label).concat(['그 외']);
     case 'form': return ['완료'].concat((c.fields || []).some((f: { type: string }) => f.type === 'phone_verify') ? ['인증 3회 실패'] : []).concat(['나가기']);
-    case 'list': return ['고름', '0건'];
+    case 'list': return listPorts(c);
     case 'condition': return (c.branches || []).map((b: { name: string }) => b.name).concat(['그 외']);
     case 'tool': { const p = partById(c.part); return p ? p.results.slice() : ['성공', '시스템 오류']; }
     case 'doc': return ['답함', '근거 없음'];
@@ -246,7 +247,8 @@ export function defaultCfg(type: NodeType): Cfg {
     case 'message': return { text: '안내 문구를 적어 주세요.' };
     case 'choice': return { text: '무엇을 도와드릴까요?', options: [{ label: '보기 1' }, { label: '보기 2' }], saveTo: newId('choice_') };
     case 'form': return { title: '정보 입력', desc: '', fields: [{ key: newId('field_'), label: '항목', type: 'text', required: true, visible: null }] };
-    case 'list': return { source: 'reservations', title: '골라 주세요', columns: ['when', 'branch'], saveTo: 'selected_reservation_no' };
+    // 새 목록은 틀(html)을 가진다 — 설정 창에서 원본을 고르면 기본 틀을 채운다. 누른 항목의 값은 picked_{칸} 으로 넘긴다
+    case 'list': return { from: 'var', source: '', title: '골라 주세요', layout: 'vertical', cols: 2, max: 0, html: '', css: '', emptyText: '', failText: '', failExit: true, pick: 'next', saveTo: '', as: 'picked', map: [], echo: true };
     case 'condition': return { branches: [{ name: '조건 1', match: 'all', rows: [{ target: '', op: 'eq', value: '' }] }] };
     case 'set': return { key: '', value: '' };
     case 'jump': return { flow: '' };

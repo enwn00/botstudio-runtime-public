@@ -1,6 +1,6 @@
 import mysql, { type Pool, type PoolConnection, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import type { Snapshot } from '../snapshot.ts';
-import { Conflict, type SessionRecord, type Store } from './store.ts';
+import { Conflict, joinRich, splitRich, type SessionRecord, type Store } from './store.ts';
 
 export interface MysqlConfig { host: string; port: number; user: string; password: string; database: string }
 
@@ -49,6 +49,8 @@ const schemaSteps = (t: Tables): string[] => [
   )`,
   // 옛 릴리스를 지울 때 「이 릴리스에 묶인 대화가 있는가」를 찾는다
   `ALTER TABLE ${t.sessions} ADD INDEX sessions_bot_release (bot_id, release_no)`,
+  // 그린 결과(목록 카드 · 행)는 따로 둔다 — 대화 기록 목록 · 통계는 state 만 읽는다(store.ts 의 splitRich)
+  `ALTER TABLE ${t.sessions} ADD COLUMN rich JSON NULL`,
 ];
 
 interface Tables { releases: string; sessions: string; vectors: string; usage: string; migrations: string }
@@ -64,9 +66,10 @@ const fromBlob = (b: Buffer) => new Float32Array(Uint8Array.from(b).buffer);
 /** 세션을 읽을 때의 칸. 시각은 초 단위 숫자로 받는다 — DB · 서버의 시간대 설정에 따라 날짜가 어긋나지 않게 */
 const SESSION_COLUMNS = 'id, bot_id, release_no, rev, state, UNIX_TIMESTAMP(created_at) AS created_s, UNIX_TIMESTAMP(updated_at) AS updated_s';
 const toSessionRecord = (row: RowDataPacket): SessionRecord => ({
-  id: row.id, botId: row.bot_id, release: Number(row.release_no), rev: Number(row.rev), state: row.state as SessionRecord['state'],
+  id: row.id, botId: row.bot_id, release: Number(row.release_no), rev: Number(row.rev), state: joinRich(row.state as SessionRecord['state'], row.rich),
   createdAt: Number(row.created_s) * 1000, updatedAt: Number(row.updated_s) * 1000,
 });
+const jsonOrNull = (v: unknown) => (v === null ? null : JSON.stringify(v));
 
 /** MySQL 저장소. 실행 서비스만 쓰는 DB 를 따로 둔다 — 설계 서비스의 DB 와 테이블을 나누지 않는다. */
 export class MysqlStore implements Store {
@@ -163,19 +166,21 @@ export class MysqlStore implements Store {
   }
 
   async createSession(record: SessionRecord): Promise<void> {
+    const { light, rich } = splitRich(record.state);
     await this.pool.execute(
-      `INSERT INTO ${this.t.sessions} (id, bot_id, release_no, rev, state) VALUES (?, ?, ?, ?, ?)`,
-      [record.id, record.botId, record.release, record.rev, JSON.stringify(record.state)],
+      `INSERT INTO ${this.t.sessions} (id, bot_id, release_no, rev, state, rich) VALUES (?, ?, ?, ?, ?, ?)`,
+      [record.id, record.botId, record.release, record.rev, JSON.stringify(light), jsonOrNull(rich)],
     );
   }
 
   async session(id: string): Promise<SessionRecord | null> {
-    const [rows] = await this.pool.execute<RowDataPacket[]>(`SELECT ${SESSION_COLUMNS} FROM ${this.t.sessions} WHERE id = ?`, [id]);
+    const [rows] = await this.pool.execute<RowDataPacket[]>(`SELECT ${SESSION_COLUMNS}, rich FROM ${this.t.sessions} WHERE id = ?`, [id]);
     return rows.length ? toSessionRecord(rows[0]) : null;
   }
 
   async recentSessions(botId: string, limit: number, sinceMs = 0): Promise<SessionRecord[]> {
-    // 채팅창을 열기만 하고 아무 말도 하지 않은 세션(메시지 0개)은 뺀다
+    // 채팅창을 열기만 하고 아무 말도 하지 않은 세션(메시지 0개)은 뺀다.
+    // 그린 결과(rich)는 읽지 않는다 — 목록 · 통계는 메시지의 종류 · 글과 실행 기록만 본다(대화마다 수십 KB 가 될 수 있다)
     const [rows] = await this.pool.query<RowDataPacket[]>(
       `SELECT ${SESSION_COLUMNS} FROM ${this.t.sessions}
        WHERE bot_id = ? AND JSON_LENGTH(state, '$.msgs') > 0 AND updated_at >= FROM_UNIXTIME(?)
@@ -186,9 +191,10 @@ export class MysqlStore implements Store {
   }
 
   async saveSession(record: SessionRecord): Promise<void> {
+    const { light, rich } = splitRich(record.state);
     const [result] = await this.pool.execute<ResultSetHeader>(
-      `UPDATE ${this.t.sessions} SET state = ?, rev = rev + 1 WHERE id = ? AND rev = ?`,
-      [JSON.stringify(record.state), record.id, record.rev],
+      `UPDATE ${this.t.sessions} SET state = ?, rich = ?, rev = rev + 1 WHERE id = ? AND rev = ?`,
+      [JSON.stringify(light), jsonOrNull(rich), record.id, record.rev],
     );
     if (result.affectedRows !== 1) throw new Conflict('다른 요청이 먼저 이 대화를 바꿨습니다.');
   }

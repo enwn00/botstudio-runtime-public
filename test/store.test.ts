@@ -181,6 +181,26 @@ for (const { name, open, age, ageVectors } of subjects) {
     await store.close();
   });
 
+  test(`${name} 저장소: 그린 결과(목록 카드 · 행)는 대화 하나를 읽을 때 함께 오고, 저장 · 다시 저장해도 그대로다`, async () => {
+    const store = await open();
+    const botId = 't' + randomUUID().replaceAll('-', '').slice(0, 12);
+    const record = newRecord(botId);
+    const list = { title: '고르기', layout: 'grid' as const, cols: 3, fold: 9, pick: 'next' as const, css: '[data-lst="l1"] .a { color: red }', scope: 'l1', cards: [[{ t: 'b', c: ['강남점'] }]], names: ['강남점'], links: [''] };
+    record.state.msgs.push({ who: 'me', text: '지점' }, { who: 'list', flow: 'f', node: 'n', items: [{ name: '강남점', no: '1' }], chosen: null, done: false, list });
+    await store.createSession(record);
+    const read = (await store.session(record.id))!;
+    assert.deepEqual(read.state.msgs[1].list, list);
+    assert.deepEqual(read.state.msgs[1].items, [{ name: '강남점', no: '1' }]);
+    read.state.msgs[1].chosen = 0;
+    await store.saveSession(read);
+    const again = (await store.session(record.id))!;
+    assert.equal(again.state.msgs[1].chosen, 0);
+    assert.deepEqual(again.state.msgs[1].list, list);
+    const [recent] = await store.recentSessions(botId, 10);
+    assert.equal(recent.state.msgs[1].who, 'list', '목록 · 통계용으로 읽을 때도 메시지는 그대로 있다(그린 결과는 저장소에 따라 빠질 수 있다)');
+    await store.close();
+  });
+
   test(`${name} 저장소: 같은 대화를 둘이 동시에 바꾸면 늦은 쪽을 거절한다`, async () => {
     const store = await open();
     const record = newRecord();
