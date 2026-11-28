@@ -1,6 +1,6 @@
 // 대화 실행 엔진. botstudio-runtime(대화 실행 서비스)과 botstudio-admin(테스트 탭)에 같은 사본이 있다 — 고칠 때는 두 곳을 같이 고친다.
 // 시나리오 중간에 온 질문은 문서로 답하고 하던 단계로 돌아온다.
-import { ENDABLE, partById, type Reservation } from './catalog.ts';
+import { ENDABLE, LIST_COLUMNS, partById, type ListItem } from './catalog.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
@@ -19,6 +19,8 @@ export interface Msg {
   srcs?: string[];
   tone?: 'warn' | 'err';
   replies?: string[];
+  /** 링크 버튼(메시지 노드의 cfg.links — 라벨과 주소에 {변수}를 넣을 수 있다) */
+  links?: { label: string; url: string }[];
   flow?: string;
   node?: string;
   values?: Record<string, string>;
@@ -29,7 +31,7 @@ export interface Msg {
    * shown 은 화면에 보여 줄 인증번호 원문 — 문자를 보내지 않는 시험 방식(CODE_DELIVERY 'screen')에서만, 인증을 마치기 전까지만 둔다.
    */
   verify?: Record<string, { sent?: boolean; ok?: boolean; tries?: number; code?: string; to?: string; until?: number; sends?: number; shown?: string }>;
-  items?: Reservation[];
+  items?: ListItem[];
   chosen?: number | null;
   done?: boolean;
   abandoned?: boolean;
@@ -170,7 +172,13 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
   const via = `${flow.name} › ${n.title}`;
   switch (n.type) {
     case 'start': return { port: '다음' };
-    case 'message': say(s, 'bot', fill(s, c.text), { via }); return { port: '다음' };
+    case 'message': {
+      // 링크 버튼: 주소가 http(s) 로 시작하는 것만 남긴다(변수가 비어 주소가 깨지면 버튼을 빼고 말만 한다)
+      const links = (Array.isArray(c.links) ? c.links : [])
+        .map((l: { label?: unknown; url?: unknown }) => ({ label: fill(s, l.label).trim(), url: fill(s, l.url).trim() }))
+        .filter((l: { label: string; url: string }) => l.label && /^https?:\/\/\S+$/.test(l.url));
+      say(s, 'bot', fill(s, c.text), { via, ...(links.length ? { links } : {}) }); return { port: '다음' };
+    }
     case 'choice':
       say(s, 'bot', fill(s, c.text), { via, replies: (c.options || []).map((o: { label: string }) => o.label) });
       s.wait = { type: 'choice', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
@@ -190,8 +198,16 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       if (!part) { say(s, 'sys', `「${n.title}」에 도구가 없어 실행할 수 없어요.`, { tone: 'err' }); return { end: true }; }
       const miss = part.inputs.find((i) => i.req && !(c.inputs || {})[i.label]);
       if (miss) { say(s, 'sys', `「${n.title}」의 입력 「${miss.label}」${iga(miss.label)} 연결되지 않아 부를 수 없어요(검사 오류).`, { tone: 'err' }); return { end: true }; }
-      const res = s.toolResults[part.id] || '성공';
       const sent = part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => `${i.label}=${s.vars[c.inputs[i.label]] ?? '(없음)'}`).join(', ');
+      // 실제로 부르는 도구(상품 조회 등)는 결과를 그대로 쓴다. 관리자 테스트에서 결과를 골라 두었으면(toolResults) 그것이 먼저다
+      if (part.call && !s.toolResults[part.id]) {
+        const inputs = Object.fromEntries(part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => [i.label, String(s.vars[c.inputs[i.label]] ?? '')]));
+        const out = await part.call(inputs).catch(() => ({ result: '시스템 오류', vars: {} }));
+        Object.assign(s.vars, out.vars);
+        tr(s, '도구', `${part.name}(${sent}) → ${out.result}`);
+        return { port: out.result };
+      }
+      const res = s.toolResults[part.id] || '성공';
       tr(s, '도구', `${part.name}(${sent}) → ${res}`);
       if (res === '성공') Object.assign(s.vars, part.mock(s.vars));
       else if (part.id === 'reservation_list' && res === '대상 없음') Object.assign(s.vars, { reservations: [], reservation_count: 0 });
@@ -200,7 +216,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
     case 'list': {
       const data = s.vars[c.source];
       if (!Array.isArray(data) || !data.length) return { port: '0건' };
-      s.msgs.push({ who: 'list', flow: flow.id, node: n.id, items: data as Reservation[], chosen: null, done: false });
+      s.msgs.push({ who: 'list', flow: flow.id, node: n.id, items: data as ListItem[], chosen: null, done: false });
       s.wait = { type: 'list', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
     }
     case 'doc': {
@@ -558,7 +574,9 @@ export async function pickItem(s: Session, mi: number, j: number) {
   const n = gOf(s, flowById(m.flow!)!).nodes.find((x) => x.id === m.node)!;
   m.chosen = j; m.done = true;
   if (n.cfg.saveTo) s.vars[n.cfg.saveTo] = it.no;
-  say(s, 'me', `${it.branch} ${it.room} · ${it.when}`);
+  // 고른 것을 「나」의 말풍선으로 남긴다 — 예약은 지점 · 회의실 · 일시, 그 밖의 목록은 첫 칸(예: 상품명)
+  const first = (LIST_COLUMNS[n.cfg.source] || [])[0]?.[0];
+  say(s, 'me', n.cfg.source === 'reservations' ? `${it.branch} ${it.room} · ${it.when}` : String((first && it[first]) || it.no));
   s.wait = null;
   await follow(s, m.flow!, m.node!, '고름');
 }
