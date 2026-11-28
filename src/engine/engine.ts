@@ -6,6 +6,7 @@ import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, evalRow, type Branch } from './rules.ts';
 import { curBot, curKnowledge, flowById, phoneKey } from './context.ts';
+import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
 import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
 
 export interface Msg {
@@ -63,7 +64,7 @@ const fill = (s: Session, t: unknown) => String(t || '').replace(/\{([a-z_][a-z0
 
 /** 대화를 비운다(변수 · 기다리던 것 · 모듈 자리까지). 인사 흐름 없이 빈 대화로 시작할 때도 쓴다. */
 export function resetSession(s: Session) {
-  Object.assign(s, { msgs: [], vars: { sys_channel: '웹 채팅', sys_today: new Date().toISOString().slice(0, 10) }, wait: null, at: null, stack: [], trace: [], ended: false });
+  Object.assign(s, { msgs: [], vars: { sys_channel: '웹 채팅', sys_today: isoDay(kstDay()) }, wait: null, at: null, stack: [], trace: [], ended: false });
 }
 
 export async function sessStart(s: Session, flowId: string | null) {
@@ -478,6 +479,16 @@ export async function submitForm(s: Session, mi: number) {
     if (f.required && !v) { m.errors![f.key] = PICK_TYPES.includes(f.type) ? '하나를 골라 주세요.' : `${f.label}${eulreul(f.label)} 입력해 주세요.`; return; }
     if (f.type === 'bizno' && v && !/^\d{10}$/.test(v.replace(/-/g, ''))) m.errors![f.key] = '숫자 10자리로 입력해 주세요.';
     if (f.type === 'number' && v && !/^\d+$/.test(v)) m.errors![f.key] = '숫자만 입력해 주세요.';
+    if (f.type === 'date' && v) {
+      const day = readDate(v);
+      if (!day) m.errors![f.key] = '날짜를 알아볼 수 없어요. 「내일」 · 「12월 3일」처럼 적어 주세요.';
+      else if (day < kstDay()) m.errors![f.key] = '지난 날짜예요. 오늘이나 그 뒤로 적어 주세요.';
+    }
+    if (f.type === 'time' && v) {
+      const read = readTime(v);
+      if (read === null) m.errors![f.key] = '시간을 알아볼 수 없어요. 「오후 2시」 · 「14:30」처럼 적어 주세요.';
+      else if (read === 'ampm') m.errors![f.key] = '오전인지 오후인지 함께 적어 주세요. 예: 오후 2시';
+    }
   });
   if (Object.keys(m.errors).length) return;
   const shown: string[] = [];
@@ -485,6 +496,9 @@ export async function submitForm(s: Session, mi: number) {
     let v = String(m.values![f.key] || '').trim();
     if (f.type === 'phone_verify') { v = maskPhone(v); s.vars[f.key + '_verified'] = '예'; }
     if (f.type === 'bizno') v = maskBiz(v);
+    // 날짜 · 시간은 적은 말(「내일」 · 「오후 2시」)이 아니라 읽은 값(「11/29(일)」 · 「14:00」)으로 남긴다 — 뒤의 도구와 안내가 같은 값을 쓰고, 고객도 어떻게 읽혔는지 본다
+    if (f.type === 'date' && v) v = m.values![f.key] = dayText(readDate(v)!);
+    if (f.type === 'time' && v) v = m.values![f.key] = clockText(readTime(v) as number);
     s.vars[f.key] = v; shown.push(v);
   });
   tr(s, '저장', vis.map((f) => f.key).join(', ') + ' (개인정보는 가려서 저장)');

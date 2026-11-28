@@ -8,6 +8,7 @@ import type { IntentPicker } from '../src/llm/intent.ts';
 import type { QueryRewriter } from '../src/llm/rewrite.ts';
 import type { Input, View, ViewMessage } from '../src/conversation.ts';
 import type { Snapshot } from '../src/snapshot.ts';
+import { dayText, kstDay } from '../src/engine/when.ts';
 import { MemoryStore } from '../src/store/memory.ts';
 
 export const SECRET = 'test-secret-0123456789';
@@ -61,6 +62,9 @@ export async function passMemberForm(t: Awaited<ReturnType<typeof talk>>) {
   await t.send({ type: 'check_code', field: 'phone', code: '123456' });
   return t.send({ type: 'form', values: { member_type: '개인', member_name_input: '홍길동', phone: '01012345678' } });
 }
+
+/** 오늘에서 days 일 뒤의 날짜를 폼이 남기는 꼴(「11/29(일)」)로 — 날짜 항목은 「내일」을 이 꼴로 바꿔 남긴다 */
+export const dayAfter = (days: number): string => { const today = kstDay(); return dayText(new Date(today.getTime() + days * 86_400_000), today); };
 
 /** 「예약 정보」 폼을 낸다 — 미리 채워진 값은 그대로 두고, 날짜와 시간만 더한다(화면이 채워진 값을 그대로 다시 보내는 것과 같다). */
 export async function passBookingForm(t: Awaited<ReturnType<typeof talk>>, more: Record<string, string> = { want_date: '내일', want_time: '오후 2시' }) {

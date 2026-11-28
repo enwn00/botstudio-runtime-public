@@ -188,7 +188,7 @@ export const openapi = {
             items: {
               type: 'object', required: ['key', 'label', 'type'],
               properties: {
-                key: text, label: text, type: { ...text, description: 'text · radio · select · phone_verify · bizno …' }, required: { type: 'boolean' },
+                key: text, label: text, type: { ...text, description: 'text · number · radio · select · date · time · phone_verify · bizno. date · time 은 고객이 말로 적으면(「내일」 · 「오후 2시」) 서버가 읽어 「11/29(일)」 · 「14:00」으로 남긴다' }, required: { type: 'boolean' },
                 options: { type: 'array', items: text },
                 visible: { description: '다른 항목의 값에 따라 보일 때의 조건', oneOf: [{ type: 'null' }, { type: 'object', required: ['target', 'op', 'value'], properties: { target: text, op: text, value: text } }] },
               },

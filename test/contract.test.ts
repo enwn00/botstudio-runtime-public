@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { snapshotErrors, type Snapshot } from '../src/snapshot.ts';
-import { passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
+import { dayAfter, passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
 
 const fromDesignService = (): Snapshot => JSON.parse(readFileSync(new URL('./fixtures/snapshot-from-design-service.json', import.meta.url), 'utf8')) as Snapshot;
 
@@ -77,6 +77,6 @@ test('설계 서비스가 만든 스냅샷으로 새 예약을 끝까지 한다 
   assert.deepEqual(form.type === 'form' && form.values, { branch: '강남점', room_type: '중회의실', want_date: '내일', want_time: '오후 2시' }, '네 값을 모두 말했으면 폼이 다 채워져 있다');
   const done = await passBookingForm(t, {});
 
-  assert.equal(t.botTexts().at(-2), '홍길동님, 예약을 접수했어요.\n강남점 중회의실 · 내일 오후 2시\n예약번호: R-2411-0112');
+  assert.equal(t.botTexts().at(-2), `홍길동님, 예약을 접수했어요.\n강남점 중회의실 · ${dayAfter(1)} 14:00\n예약번호: R-2411-0112`, '적은 말(내일 · 오후 2시)이 읽은 값으로 나간다');
   assert.equal(done.closed, true);
 });

@@ -1,7 +1,7 @@
 {
     "botId": "b1",
     "release": 5,
-    "createdAt": "2026-11-28T09:40:19+09:00",
+    "createdAt": "2026-11-28T09:53:57+09:00",
     "reason": "demo_reset",
     "name": "공유오피스 고객센터",
     "channels": [
@@ -891,7 +891,7 @@
                         "title": "예약 정보",
                         "cfg": {
                             "title": "예약 정보",
-                            "desc": "말씀하신 내용은 미리 채워 두었어요. 날짜와 시간은 「내일」 · 「오후 2시」처럼 적어 주세요.",
+                            "desc": "말씀하신 내용은 미리 채워 두었어요. 빈 곳만 채우고, 틀린 곳은 고쳐 주세요.",
                             "fields": [
                                 {
                                     "key": "branch",
@@ -921,14 +921,14 @@
                                 {
                                     "key": "want_date",
                                     "label": "이용일",
-                                    "type": "text",
+                                    "type": "date",
                                     "required": true,
                                     "visible": null
                                 },
                                 {
                                     "key": "want_time",
                                     "label": "시작 시간",
-                                    "type": "text",
+                                    "type": "time",
                                     "required": true,
                                     "visible": null
                                 }
