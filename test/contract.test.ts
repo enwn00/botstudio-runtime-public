@@ -1,6 +1,8 @@
 // 계약 테스트 — 설계 서비스(botstudio-api)가 실제로 만든 스냅샷을 그대로 받아 대화할 수 있는지 본다.
 // test/fixtures/snapshot-from-design-service.json 은 설계 서비스의 bot_releases 테이블에서 꺼낸 것이다(처음 데이터 상태).
-// 설계 서비스가 스냅샷의 모양을 바꾸면 이 파일을 다시 꺼내 넣고, 여기서 깨지는지 본다.
+// 설계 서비스가 스냅샷의 모양이나 처음 데이터를 바꾸면 이 파일을 다시 꺼내 넣고, 여기서 깨지는지 본다.
+// 다시 꺼내는 법: botstudio-api 에 임시 테스트를 하나 두고(RefreshDatabase — 테스트 DB 는 메모리 sqlite 라 개발용 DB 를 건드리지 않는다)
+// PrototypeSeeder 를 돌린 뒤 ReleaseSnapshot::build($bot, 5, 'demo_reset', ReleaseSnapshot::content($bot)) 를 JSON 으로 적는다. 다 쓰면 임시 테스트는 지운다.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
