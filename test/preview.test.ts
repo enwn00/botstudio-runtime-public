@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import type { ClassifyResult, Input, PreviewView } from '../src/conversation.ts';
 import type { Snapshot } from '../src/snapshot.ts';
-import { SECRET, dayAfter, fixture, serve } from './helpers.ts';
+import { SECRET, dayAfter, fixture, serve, shownCode } from './helpers.ts';
 
 const headers = { 'x-internal-secret': SECRET };
 
@@ -51,8 +51,8 @@ test('시험 상황(도구 결과)을 바꾸면 다음 입력부터 쓴다', asy
   const { app } = await serve();
   const { send } = await startPreview(app, { snapshot: draft(), from: 'f_change', toolResults: {} });
 
-  await send({ type: 'send_code', field: 'phone', phone: '01012345678' });
-  await send({ type: 'check_code', field: 'phone', code: '123456' });
+  // 미리보기도 고객 대화와 같다 — 인증번호를 새로 만들어 폼에 실어 주고, 테스트 탭이 그것을 보여 준다
+  await send({ type: 'check_code', field: 'phone', code: shownCode(await send({ type: 'send_code', field: 'phone', phone: '01012345678' }))! });
   const failed = await send({ type: 'form', values: { member_type: '개인', member_name_input: '홍길동', phone: '01012345678' } }, { member_find: '대상 없음' });
 
   assert.equal(failed.debug.toolResults.member_find, '대상 없음');
@@ -62,8 +62,8 @@ test('시험 상황(도구 결과)을 바꾸면 다음 입력부터 쓴다', asy
 test('새 예약이 「예약 불가 시간」으로 돌아오면 안내하고, 낸 값이 채워진 폼으로 돌아간다', async () => {
   const { app } = await serve();
   const { send } = await startPreview(app, { snapshot: draft(), from: 'f_booking', toolResults: { reservation_create: '예약 불가 시간' } });
-  await send({ type: 'send_code', field: 'phone', phone: '01012345678' });
-  await send({ type: 'check_code', field: 'phone', code: '123456' });
+  // 미리보기도 고객 대화와 같다 — 인증번호를 새로 만들어 폼에 실어 주고, 테스트 탭이 그것을 보여 준다
+  await send({ type: 'check_code', field: 'phone', code: shownCode(await send({ type: 'send_code', field: 'phone', phone: '01012345678' }))! });
   await send({ type: 'form', values: { member_type: '개인', member_name_input: '홍길동', phone: '01012345678' } });
   const given = { branch: '강남점', room_type: '소회의실', want_date: '모레', want_time: '오전 10시' };
 

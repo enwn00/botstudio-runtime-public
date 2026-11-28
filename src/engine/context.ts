@@ -2,7 +2,7 @@
 // 엔진은 문서 검색 · 언어 모델처럼 기다려야 하는 일을 하므로 입력 하나를 처리하는 중간에 await 가 있다.
 // 그래서 「지금 봇」을 모듈 전역 변수가 아니라 AsyncLocalStorage 에 둔다 — 동시에 들어온 다른 요청과 섞이지 않는다.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import type { Bot } from './types.ts';
 
 /**
@@ -62,3 +62,25 @@ export const setHashKey = (key: string) => { hashKey = key; };
  * 열쇠가 있어야 만들 수 있는 값(HMAC)이라, 저장된 값만으로 번호를 하나씩 넣어 보며 찾아낼 수 없다.
  */
 export const phoneKey = (digits: string) => createHmac('sha256', hashKey).update(digits).digest('hex').slice(0, 32);
+
+// ── 휴대폰 인증번호 ──
+// 문자를 실제로 보내는 곳(발송기)이 아직 없다. 그래서 만든 인증번호를 고객 화면에 그대로 보여 준다 — 보여 주지 않으면 인증을 마칠 길이 없다.
+// 번호는 인증할 때마다 새로 만들고, 대화 상태에는 대조 값(HMAC)과 만료 시각을 둔다. 화면에 보여 줄 원문은 인증을 마치거나 만료되면 지운다.
+// 발송기를 붙일 때 고칠 곳은 여기 하나다: CODE_DELIVERY 를 'sms' 로 바꾸고 engine.ts 의 sendCode 에서 보내면, 원문은 상태에도 응답에도 남지 않는다.
+
+/** 인증번호를 고객에게 전하는 길. 'screen' 은 문자를 보내지 않고 화면에 보여 주는 시험 방식이다 */
+export const CODE_DELIVERY: 'screen' | 'sms' = 'screen';
+/** 인증번호가 살아 있는 시간 */
+export const CODE_TTL_MS = 3 * 60_000;
+/** 폼 하나에서 인증번호를 받을 수 있는 횟수 — 실제 발송이면 한 번에 문자 한 통이다 */
+export const CODE_MAX_SENDS = 5;
+
+/** 새 인증번호(6자리). 암호용 난수로 만든다 */
+export const newCode = (): string => String(randomInt(0, 1_000_000)).padStart(6, '0');
+/** 인증번호의 대조 값. 번호(phoneKey)와 묶어서, 다른 번호로 받은 인증번호로는 통과할 수 없다 */
+export const codeKey = (to: string, code: string) => createHmac('sha256', hashKey).update(`code:${to}:${code}`).digest('hex').slice(0, 32);
+/** 낸 인증번호가 맞는가 — 걸린 시간으로 값을 짐작할 수 없게 견준다 */
+export const codeMatches = (to: string, code: string, expected: string): boolean => {
+  const given = Buffer.from(codeKey(to, code)), want = Buffer.from(expected);
+  return given.length === want.length && timingSafeEqual(given, want);
+};

@@ -27,7 +27,7 @@ export type ViewMessage =
   | { index: number; type: 'user'; text: string }
   | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; via?: string }
   | { index: number; type: 'notice'; text: string; tone?: 'warn' | 'err' }
-  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number }>; done: boolean; abandoned: boolean }
+  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string }>; done: boolean; abandoned: boolean }
   | { index: number; type: 'list'; title: string; columns: { key: string; label: string }[]; items: Reservation[]; chosen: number | null; done: boolean };
 
 export interface View {
@@ -167,7 +167,8 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
       const node = formNodeOf(s, m);
       if (!node) return;
       if (m.who === 'form') {
-        const verify = Object.fromEntries(Object.entries(m.verify || {}).map(([k, v]) => [k, { sent: !!v.sent, ok: !!v.ok, ...(debug ? { tries: v.tries || 0 } : {}) }]));
+        // testCode — 문자를 보내지 않는 시험 방식에서 화면에 보여 줄 인증번호. 인증을 마쳤거나 만료됐으면 없다
+        const verify = Object.fromEntries(Object.entries(m.verify || {}).map(([k, v]) => [k, { sent: !!v.sent, ok: !!v.ok, ...(v.shown && !v.ok && (v.until || 0) >= Date.now() ? { testCode: v.shown } : {}), ...(debug ? { tries: v.tries || 0 } : {}) }]));
         messages.push({ index, type: 'form', title: String(node.cfg.title || ''), desc: String(node.cfg.desc || ''), fields: (node.cfg.fields || []) as FieldSpec[], values: m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned });
         return;
       }

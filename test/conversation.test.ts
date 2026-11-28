@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mockReservations } from '../src/engine/catalog.ts';
-import { dayAfter, fixture, passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
+import { dayAfter, fixture, passBookingForm, passMemberForm, serve, shownCode, talk, verifyPhone, wrongCode } from './helpers.ts';
 
 test('인트로를 쓰는 봇은 빈 대화로 시작한다', async () => {
   const { app } = await serve();
@@ -237,14 +237,69 @@ test('휴대폰 번호는 가려서 보여 주고 가려서 저장한다', async
   const t = await talk(app);
   await t.say('판교점 대회의실 예약할래요');
 
-  await passMemberForm(t);
+  const { code } = await verifyPhone(t);
+  await t.send({ type: 'form', values: { member_type: '개인', member_name_input: '홍길동', phone: '01012345678' } });
 
   const mine = t.view().messages.filter((m) => m.type === 'user').at(-1)!;
   assert.equal(mine.type === 'user' && mine.text, '개인 · 홍길동 · 010-****-5678');
   const saved = (await store.session(t.id))!.state;
   assert.equal(saved.vars.phone, '010-****-5678');
-  assert.doesNotMatch(JSON.stringify(saved), /01012345678|1234-?5678|123456/, '대화 상태에 번호 원문도 인증번호도 남지 않는다');
-  assert.doesNotMatch(t.raw(), /01012345678|1234-?5678|123456/, '응답에도 내려가지 않는다');
+  const secrets = new RegExp(`01012345678|1234-?5678|${code}`);
+  assert.doesNotMatch(JSON.stringify(saved), secrets, '인증을 마친 뒤에는 대화 상태에 번호 원문도 인증번호도 남지 않는다');
+  assert.doesNotMatch(t.raw(), secrets, '응답에도 내려가지 않는다');
+});
+
+test('인증번호는 받을 때마다 새로 만들고, 문자를 보내지 않는 동안은 화면에 보여 준 그 번호로만 통과한다', async () => {
+  const { app, store } = await serve();
+  const t = await talk(app);
+  await t.say('예약 변경할게요');
+
+  const first = shownCode(await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' }));
+  assert.match(first!, /^\d{6}$/, '응답의 폼에 인증번호가 실려 온다 — 고객 화면이 이것을 보여 준다');
+  const state = () => store.session(t.id).then((row) => row!.state);
+  const kept = (await state()).msgs.findLast((m) => m.who === 'form')!.verify!.phone;
+  assert.equal(kept.shown, first, '보여 줄 원문은 인증을 마칠 때까지만 대화 상태에 둔다');
+  assert.match(kept.code!, /^[0-9a-f]{32}$/, '견줄 때는 대조 값(HMAC)을 쓴다');
+  assert.ok((await state()).trace.every((line) => !line.text.includes(first!)), '실행 기록(관리자의 대화 기록으로 나감)에는 인증번호를 적지 않는다');
+
+  // 예전에는 늘 123456 이면 통과했다 — 이제 지금 만든 번호가 아니면 틀린 것이다
+  const wrong = await t.send({ type: 'check_code', field: 'phone', code: first === '123456' ? '654321' : '123456' });
+  const failed = wrong.messages.at(-1)!;
+  assert.equal(failed.type === 'form' && failed.errors.phone, '인증번호가 맞지 않아요.');
+
+  // 다시 받으면 앞의 번호는 못 쓴다
+  const second = shownCode(await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' }))!;
+  if (second !== first) {
+    const stale = await t.send({ type: 'check_code', field: 'phone', code: first! });
+    const form = stale.messages.at(-1)!;
+    assert.equal(form.type === 'form' && form.errors.phone, '인증번호가 맞지 않아요.');
+  }
+  const passed = await t.send({ type: 'check_code', field: 'phone', code: shownCode(t.view())! });
+
+  const done = passed.messages.at(-1)!;
+  assert.deepEqual(done.type === 'form' && done.verify.phone, { sent: true, ok: true }, '인증을 마치면 인증번호는 더 내려오지 않는다');
+  const after = (await state()).msgs.findLast((m) => m.who === 'form')!.verify!.phone;
+  assert.deepEqual([after.shown, after.code, after.until], [undefined, undefined, undefined]);
+});
+
+test('인증번호는 3분 뒤에 만료되고, 다섯 번까지만 받을 수 있다', async (context) => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('예약 변경할게요');
+  context.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-28T03:00:00Z') });
+
+  const code = shownCode(await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' }))!;
+  context.mock.timers.tick(3 * 60_000 + 1000);
+  const late = await t.send({ type: 'check_code', field: 'phone', code });
+
+  const expired = late.messages.at(-1)!;
+  assert.equal(expired.type === 'form' && expired.errors.phone, '인증번호가 만료됐어요. 다시 받아 주세요.');
+  assert.equal(shownCode(late), undefined, '만료된 인증번호는 화면에서도 내린다');
+
+  for (let i = 0; i < 4; i++) await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' });
+  const sixth = await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' });
+  const limited = sixth.messages.at(-1)!;
+  assert.match(limited.type === 'form' ? limited.errors.phone : '', /^인증번호는 5번까지 받을 수 있어요/);
 });
 
 test('말로 한 휴대폰 번호도 입력 폼과 같은 모양으로 가려서 넣는다', async () => {
@@ -269,7 +324,7 @@ test('인증번호만 받고 그만둔 폼에도 번호 원문이 남지 않는�
 
   const form = sent.messages.at(-1)!;
   assert.equal(form.type === 'form' && form.values.phone, '010-****-5678');
-  assert.deepEqual(form.type === 'form' && form.verify.phone, { sent: true, ok: false });
+  assert.deepEqual(form.type === 'form' && form.verify.phone, { sent: true, ok: false, testCode: shownCode(sent) });
   assert.doesNotMatch(JSON.stringify((await store.session(t.id))!.state), /01012345678|1234-?5678/);
 });
 
@@ -277,8 +332,7 @@ test('인증번호를 받은 번호와 다른 번호를 내면 통과시키지 �
   const { app } = await serve();
   const t = await talk(app);
   await t.say('예약 변경할게요');
-  await t.send({ type: 'send_code', field: 'phone', phone: '01011112222' });
-  await t.send({ type: 'check_code', field: 'phone', code: '123456' });
+  await verifyPhone(t, '01011112222');
 
   const rejected = await t.send({ type: 'form', values: { member_type: '개인', member_name_input: '김철수', phone: '01099998888' } });
 
@@ -292,8 +346,7 @@ test('인증하지 않은 번호 칸에 아무 글자나 내도 통과하지 않
   const { app } = await serve();
   const t = await talk(app);
   await t.say('예약 변경할게요');
-  await t.send({ type: 'send_code', field: 'phone', phone: '01011112222' });
-  await t.send({ type: 'check_code', field: 'phone', code: '123456' });
+  await verifyPhone(t, '01011112222');
 
   const rejected = await t.send({ type: 'form', values: { member_type: '개인', member_name_input: '김철수', phone: '아무거나-글자' } });
 
@@ -382,11 +435,11 @@ test('인증번호를 세 번 틀리면 상담사 연결로 넘어간다', async
   const { app } = await serve();
   const t = await talk(app);
   await t.say('예약 변경할게요');
-  await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' });
+  const wrong = wrongCode(shownCode(await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' })));
 
-  await t.send({ type: 'check_code', field: 'phone', code: '000000' });
-  await t.send({ type: 'check_code', field: 'phone', code: '000000' });
-  const third = await t.send({ type: 'check_code', field: 'phone', code: '000000' });
+  await t.send({ type: 'check_code', field: 'phone', code: wrong });
+  await t.send({ type: 'check_code', field: 'phone', code: wrong });
+  const third = await t.send({ type: 'check_code', field: 'phone', code: wrong });
 
   assert.equal(t.botTexts().at(-1), '상담사에게 연결할게요. 입력하신 내용을 함께 넘겨 드려요.');
   assert.notEqual(third.wait?.type, 'form');

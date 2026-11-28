@@ -56,10 +56,28 @@ export async function talk(app: FastifyInstance, botId = 'b1') {
   };
 }
 
-/** 「회원 확인」 폼을 개인 회원으로 채워 낸다(휴대폰 인증 포함). 시험 인증번호는 123456 이다. */
+/**
+ * 화면에 보여 준 인증번호 — 문자를 보내지 않는 시험 방식에서는 응답의 폼에 인증번호가 실려 온다(고객 화면이 그것을 보여 준다).
+ * 인증을 마쳤거나 만료됐으면 없다.
+ */
+export function shownCode(view: { messages: ViewMessage[] }, field = 'phone'): string | undefined {
+  const form = view.messages.findLast((m) => m.type === 'form');
+  return form?.type === 'form' ? form.verify[field]?.testCode : undefined;
+}
+
+/** 맞지 않는 인증번호 하나 — 인증번호는 매번 새로 만들어지므로, 지금 것과 다른 값을 고른다 */
+export const wrongCode = (right: string | undefined): string => (right === '000000' ? '111111' : '000000');
+
+/** 휴대폰 인증을 마친다 — 인증번호를 받고, 화면에 보여 준 그 번호를 낸다. 쓴 인증번호를 함께 돌려준다 */
+export async function verifyPhone(t: Awaited<ReturnType<typeof talk>>, phone = '01012345678', field = 'phone') {
+  const code = shownCode(await t.send({ type: 'send_code', field, phone }), field);
+  if (!code) throw new Error('응답에 인증번호가 없다');
+  return { code, view: await t.send({ type: 'check_code', field, code }) };
+}
+
+/** 「회원 확인」 폼을 개인 회원으로 채워 낸다(휴대폰 인증 포함). */
 export async function passMemberForm(t: Awaited<ReturnType<typeof talk>>) {
-  await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' });
-  await t.send({ type: 'check_code', field: 'phone', code: '123456' });
+  await verifyPhone(t);
   return t.send({ type: 'form', values: { member_type: '개인', member_name_input: '홍길동', phone: '01012345678' } });
 }
 

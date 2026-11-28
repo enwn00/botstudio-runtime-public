@@ -74,8 +74,11 @@ test('대화 하나를 처음부터 끝까지 — 모든 응답이 문서와 같
   await send({ type: 'text', text: '요금이 얼마예요' });
   const form = await send({ type: 'text', text: '예약 변경할게요' });
   assert.equal(form.json().wait.type, 'form');
-  await send({ type: 'send_code', field: 'phone', phone: '01012345678' });
-  await send({ type: 'check_code', field: 'phone', code: '123456' });
+  const sent = await send({ type: 'send_code', field: 'phone', phone: '01012345678' });
+  // 인증번호가 실린 응답도 문서의 모양과 같아야 한다(send 가 검사한다)
+  const code = sent.json().messages.findLast((m: { type: string }) => m.type === 'form').verify.phone.testCode as string;
+  assert.match(code, /^\d{6}$/);
+  await send({ type: 'check_code', field: 'phone', code });
   const list = await send({ type: 'form', values: { member_type: '개인', member_name_input: '홍길동', phone: '01012345678' } });
   assert.equal(list.json().wait.type, 'list');
   await send({ type: 'pick', index: 0 });
