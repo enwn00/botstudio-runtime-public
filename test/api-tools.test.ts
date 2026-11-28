@@ -141,7 +141,7 @@ test('API 가 실패하면 「시스템 오류」 출구로 간다', async () =>
 test('링크 주소가 비거나 http(s)가 아니면 버튼을 빼고 말만 한다', async () => {
   const snap = productSnapshot();
   const node = (snap.flows[1] as unknown as { graph: { nodes: { id: string; cfg: Record<string, unknown> }[] } }).graph.nodes.find((n) => n.id === 'p6')!;
-  node.cfg.links = [{ label: '열기', url: '{nothing}' }, { label: '스크립트', url: 'javascript:alert(1)' }];
+  node.cfg.links = [{ label: '열기', url: '{nothing}' }, { label: '스크립트', url: 'javascript:alert(1)' }, { label: '따옴표', url: 'https://e.test/"onmouseover=x' }, { label: '긴 주소', url: 'https://e.test/' + 'a'.repeat(2100) }];
   const { app } = await serve(snap);
   allowLocal();
   const t = await talk(app);
