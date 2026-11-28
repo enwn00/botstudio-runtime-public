@@ -11,7 +11,7 @@ let mediaKey = '';
 export const setMediaKey = (key: string) => { mediaKey = key; };
 
 /** 대신 받는 주소의 최대 길이 */
-export const MAX_MEDIA_URL = 2000;
+export const MAX_MEDIA_URL = 1000;
 /** 받을 이미지 종류 — SVG 는 받지 않는다(스크립트를 품을 수 있다) */
 export const MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif'];
 const MEDIA_POLICY = { hosts: 'any' as const, connectTimeoutMs: 3000, timeoutMs: 5000, maxBytes: 3 * 1024 * 1024, types: (type: string) => MEDIA_TYPES.includes(type), headers: { accept: MEDIA_TYPES.join(', ') } };

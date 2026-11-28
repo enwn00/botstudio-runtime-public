@@ -48,7 +48,7 @@ export interface ListSpec {
 
 export const LIST_LIMITS = {
   fields: 10, rows: 20, items: 20, maps: 10, codes: 100, code: 50, label: 100, suffix: 10, fieldLabel: 40,
-  text: 500, html: 4000, css: 8000, value: 200, url: 2000, map: 10, cfgBytes: 60 * 1024,
+  text: 500, html: 4000, css: 8000, value: 200, url: 1000, map: 10, cfgBytes: 60 * 1024,
 } as const;
 export const LIST_LAYOUTS: ListLayout[] = ['vertical', 'carousel', 'grid'];
 export const LAYOUT_LABELS: Record<ListLayout, string> = { vertical: '세로 목록', carousel: '가로로 넘기기', grid: '바둑판' };
@@ -69,7 +69,7 @@ export function fieldKeyOf(raw: string): string {
   return key.slice(0, 30);
 }
 
-/** 주소 값으로 받을 수 있는가 — http(s) 절대 주소, 2,000자까지, 공백 · 따옴표 · 꺾쇠 · 역슬래시 없음. 메시지 링크 버튼 · 목록 링크 · 웹 콘텐츠 원문 보기가 같은 규칙을 쓴다 */
+/** 주소 값으로 받을 수 있는가 — http(s) 절대 주소, 1,000자까지, 공백 · 따옴표 · 꺾쇠 · 역슬래시 없음. 메시지 링크 버튼 · 목록 링크 · 웹 콘텐츠 원문 보기가 같은 규칙을 쓴다 */
 export const safeLink = (url: string): boolean => url.length <= LIST_LIMITS.url && /^https?:\/\/[^\s"'<>\\`]+$/i.test(url);
 
 /** 옛 모양 — 앞 두 칸을 「 · 」로 이어 굵게, 나머지는 「이름 값」을 이어 작게(지금까지 고객 화면이 그리던 모양) */
@@ -330,12 +330,29 @@ export function parseCss(css: string, depth = 0): CssBlock[] | string {
   return blocks;
 }
 
+/**
+ * 상자 선택자(.lst 로 시작)에서 상자 자신을 가리키는 첫 덩어리가 끝난 뒤의 결합자. 괄호 · 대괄호의 깊이를 세어
+ * :not(.a .b) · :is(.x, .y) 처럼 가짜 클래스 인자 안의 공백 · 쉼표 · 결합자를 덩어리의 끝으로 보지 않는다
+ */
+export function boxCombinator(sel: string): string | null {
+  if (!/^\.lst(?![A-Za-z0-9_-])/.test(sel)) return null;
+  let depth = 0, i = 4;
+  for (; i < sel.length; i++) {
+    const ch = sel[i];
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && (/\s/.test(ch) || ch === '>' || ch === '+' || ch === '~')) break;
+  }
+  const rest = sel.slice(i).trimStart();
+  return rest ? rest[0] : null;
+}
+
 /** 선택자 하나의 오류 — 상자 밖을 가리키는 선택자(+ · ~ 로 상자의 이웃, 앞에 붙은 결합자)는 받지 않는다 */
 function selectorError(sel: string): string | null {
   if (!sel) return '빈 선택자가 있습니다';
   if (/^[>+~]/.test(sel)) return `선택자 「${sel}」 앞에 결합자(> + ~)를 쓸 수 없습니다`;
-  const box = /^\.lst(?![A-Za-z0-9_-])((?:[.#:[][^\s>+~]*)*)\s*([>+~])?/.exec(sel);
-  if (box && (box[2] === '+' || box[2] === '~')) return `선택자 「${sel}」는 목록 상자 밖(이웃)을 가리킵니다`;
+  const next = boxCombinator(sel);
+  if (next === '+' || next === '~') return `선택자 「${sel}」는 목록 상자 밖(이웃)을 가리킵니다`;
   return null;
 }
 

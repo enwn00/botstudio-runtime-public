@@ -30,7 +30,7 @@ export function signRich(nodes: Rich[], offline: boolean): Rich[] {
 
 /** CSS 안의 url(https://…) 을 대신 받기 주소로. offline 이면 none 으로 */
 export const signCss = (css: string, offline: boolean): string =>
-  css.replace(/url\(\s*(['"]?)(https:\/\/[^\s"'()<>]+)\1\s*\)/gi, (_m, _q, url: string) => {
+  css.replace(/url\s*\(\s*(['"]?)(https:\/\/[^\s"'()<>]+)\1\s*\)/gi, (_m, _q, url: string) => {
     const signed = offline ? '' : mediaPath(url);
     return signed ? `url("${signed}")` : 'none';
   });

@@ -273,6 +273,9 @@ test('관리자 CSS 우회 사례 — 주석 사이 · 대소문자 · 공백 ·
     ['body { color: red', '닫히지 않은 덩어리'],
     ['.a { behavior: url(https://e.test/x.htc) }', 'behavior'],
     ['color: red;', '덩어리 밖 문장'],
+    ['.lst:not(.a .b) ~ * { display: none }', '가짜 클래스 인자 안의 공백 뒤 이웃(~)'],
+    ['.lst:is(.lst, .x .y) + * { color: red }', '가짜 클래스 인자 안의 쉼표 · 공백 뒤 이웃(+)'],
+    ['.lst[data-x="a b"]~p { color: red }', '대괄호 안의 공백 뒤 이웃'],
   ];
   for (const [css, why] of cases) assert.ok(cssErrors(css).length > 0, why);
   const fine = '/* 설명 */ .lst { gap: 4px }\n.lst > .item:hover, .item.on { color: #f00; background: url("https://img.example.test/bg.png") }\n@media (max-width: 400px) { .item { font-size: 12px } }\n.a ~ .b { margin: 0 }';
@@ -379,4 +382,19 @@ test('옛 설정을 같은 모양의 새 설정으로 옮긴 것(관리자 설�
   const migrated = { from: 'var', source: spec.source, title: spec.title, fields: spec.fields, layout: 'vertical', cols: 2, max: 0, html: spec.html, css: LEGACY_CSS, emptyText: '', failText: '', failExit: false, pick: 'next', saveTo: spec.saveTo, as: '', map: [], echo: true, echoField: spec.echoField };
   assert.deepEqual(listCfgErrors(migrated, '「예약 내역」'), []);
   assert.deepEqual(listCfgErrors({ ...migrated, fields: [...spec.fields, { key: 'x_label', label: 'x', type: 'text' }] }, '「예약 내역」').length, 1, '_label 로 끝나는 이름은 예약');
+});
+
+test('주소 상한은 1,000자 — 그보다 길면 링크 · 이미지로 쓰지 않는다', async () => {
+  const { safeLink } = await import('../src/engine/list.ts');
+  const base = 'https://a.test/';
+  assert.equal(safeLink(base + 'a'.repeat(1000 - base.length)), true);
+  assert.equal(safeLink(base + 'a'.repeat(1001 - base.length)), false);
+});
+
+test('CSS 의 url (공백) https 도 대신 받기 주소로 바꾼다(검사와 바꾸기가 같은 모양을 본다)', async () => {
+  const { setMediaKey } = await import('../src/fetch/media.ts');
+  const { signCss } = await import('../src/render/rich.ts');
+  setMediaKey('media-key:test');
+  assert.match(signCss('.a { background: url (https://img.example.test/a.png) }', false), /url\("\/runtime\/v1\/media\?u=/);
+  assert.equal(signCss('.a { background: url(https://img.example.test/a.png) }', true), '.a { background: none }');
 });
