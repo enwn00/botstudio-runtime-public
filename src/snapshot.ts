@@ -84,9 +84,14 @@ const HASH = /^[0-9a-f]{64}$/;
  * 여기서는 설계 서비스보다 엄하지 않게 크기와 모양만 본다(설계 서비스가 받은 릴리스를 여기서 영영 거절하는 일이 없게)
  */
 function nodeCfgErrors(flow: string, n: unknown): string[] {
-  if (!isObject(n) || n.type !== 'list' || !isObject(n.cfg)) return [];
-  const c = n.cfg, name = `흐름 「${flow}」의 목록 「${String(n.title ?? n.id)}」`;
+  if (!isObject(n) || (n.type !== 'list' && n.type !== 'web') || !isObject(n.cfg)) return [];
+  const c = n.cfg, name = `흐름 「${flow}」의 ${n.type === 'web' ? '웹 콘텐츠' : '목록'} 「${String(n.title ?? n.id)}」`;
   const errors: string[] = [];
+  if (n.type === 'web') {
+    for (const key of ['url', 'html', 'selector', 'title', 'desc', 'failText'] as const) if (c[key] !== undefined && !isText(c[key])) errors.push(`${name}: ${key} 는 글자여야 합니다.`);
+    if (Buffer.byteLength(JSON.stringify(c)) > 64 * 1024) errors.push(`${name}: 설정이 64KB 를 넘습니다.`);
+    return errors;
+  }
   if (c.html !== undefined && !isText(c.html)) errors.push(`${name}: html 은 글자여야 합니다.`);
   if (c.css !== undefined && !isText(c.css)) errors.push(`${name}: css 는 글자여야 합니다.`);
   for (const key of ['fields', 'rows', 'maps', 'map'] as const) if (c[key] !== undefined && !Array.isArray(c[key])) errors.push(`${name}: ${key} 는 배열이어야 합니다.`);

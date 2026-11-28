@@ -4,6 +4,10 @@ import { ENDABLE, listColumnsOf, partById, type ListItem } from './catalog.ts';
 import { foldOf, listRows, listSpec, pickValues, safeLink, type ListLayout, type ListPick } from './list.ts';
 import { renderList } from '../render/list.ts';
 import { richBytes, type Rich } from '../render/rich.ts';
+import { DEFAULT_FAIL_TEXT, webSpec, webUrlError } from './web.ts';
+import { cleanRegion, readPage, richTextOf, youtubeIdOf } from '../render/web.ts';
+import { fetchPage } from '../fetch/page.ts';
+import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
@@ -14,7 +18,7 @@ import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.t
 import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
 
 export interface Msg {
-  who: 'me' | 'bot' | 'sys' | 'form' | 'list';
+  who: 'me' | 'bot' | 'sys' | 'form' | 'list' | 'web';
   text?: string;
   via?: string;
   /** 대표 근거(관리자 화면에는 근거 점수까지 — 임베딩이 있으면 유사도, 낱말로만 찾았으면 낱말 겹침) */
@@ -42,6 +46,14 @@ export interface Msg {
   abandoned?: boolean;
   /** 목록: 그린 결과 — 나중에 그래프를 고쳐도 대화 기록이 그때 모습 그대로 보이게 그린 것을 저장한다 */
   list?: { title: string; layout: ListLayout; cols: number; fold: number; pick: ListPick; css: string; scope: string; cards: Rich[][]; names: string[]; links: string[]; compacted?: boolean };
+  /** 웹 콘텐츠: 노드가 실행될 때 한 번 가져와 정리한 결과(캐시 없음). 이미지 주소는 원래 주소 — 볼 때 서명한다 */
+  web?: WebShown;
+}
+
+/** 웹 콘텐츠 메시지에 담는 것. ok 가 거짓이면 「불러오지 못했어요」 카드(failText · 원문 링크) */
+export interface WebShown {
+  ok: boolean; title: string; desc: string; site: string; url: string; body: Rich[]; truncated: boolean;
+  fold: boolean; display: 'card' | 'sheet'; open: 'button' | 'auto'; cover: string; lead: string; failText: string; compacted?: boolean;
 }
 
 export interface Session {
@@ -261,6 +273,63 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       compactRich(s);
       if (spec.pick !== 'next') return { port: '다음' };
       s.wait = { type: 'list', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
+    }
+    case 'web': {
+      const spec = webSpec(c);
+      const plain = (t: string) => fill(s, t).replace(/\(값 없음\)/g, '').trim();
+      const shown: WebShown = { ok: false, title: plain(spec.title), desc: plain(spec.desc), site: '', url: '', body: [], truncated: false, fold: spec.fold, display: spec.display, open: spec.open, cover: '', lead: '', failText: spec.failText || DEFAULT_FAIL_TEXT };
+      const failed = (why: string): StepResult => {
+        tr(s, '웹', `가져오지 못함 — ${why}`);
+        s.msgs.push({ who: 'web', flow: flow.id, node: n.id, web: { ...shown, display: 'card', title: shown.title || '웹 콘텐츠', ...(spec.showSource ? {} : { site: '', url: '' }) } });
+        return { port: '가져오지 못함', quiet: true };
+      };
+      let html = spec.html, base: string | undefined;
+      if (spec.from === 'url') {
+        const bad = webUrlError(spec.url);
+        if (bad) return failed(bad);
+        // {변수}는 경로 · 질의에만 — 값은 주소에 맞게 인코딩하고, 가려 둔 개인정보 값은 주소에 넣지 않는다
+        let masked = '';
+        const url = spec.url.replace(/\{([a-z_][a-z0-9_]*)\}/g, (_m, k: string) => {
+          const v = s.vars[k];
+          const text = v === null || v === undefined || typeof v === 'object' ? '' : String(v);
+          // 가려 둔 값(****)이거나 휴대폰 번호 · 사업자번호 · 이메일처럼 가려야 할 값이면 넣지 않는다
+          if (text && (/\*{2,}/.test(text) || maskForModel(text) !== text)) masked = k;
+          return encodeURIComponent(text);
+        });
+        if (masked) return failed(`주소에 넣을 변수 「${masked}」가 가려 둔 개인정보 값이라 넣지 않음`);
+        if (!safeLink(url)) return failed('값을 넣은 주소가 http(s) 주소가 아님');
+        if (s.offline) return failed('읽기 전용 데모의 미리보기에서는 바깥 페이지를 가져오지 않음');
+        shown.url = spec.showSource ? url : '';
+        try { shown.site = new URL(url).hostname; } catch { /* 위에서 걸렀다 */ }
+        const yt = youtubeIdOf(url);
+        if (yt) {
+          Object.assign(shown, { ok: true, body: [{ t: 'yt', a: { id: yt, thumb: `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` } }], cover: `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`, title: shown.title || '동영상' });
+        } else {
+          try {
+            const page = await fetchPage(url);
+            if (page.kind === 'image') Object.assign(shown, { ok: true, body: spec.images ? [{ t: 'img', a: { src: page.url, alt: shown.title } }] : [], cover: page.url, title: shown.title || shown.site });
+            else { html = page.html; base = page.url; }
+          } catch (error) {
+            return failed(error instanceof FetchError ? error.message : '페이지를 가져오지 못함');
+          }
+        }
+      }
+      if (!shown.ok) {
+        const page = readPage(html, spec.selector, base);
+        if (!page.region) return failed('보여 줄 영역을 찾지 못함');
+        const title = shown.title || page.title || shown.site || '웹 콘텐츠';
+        const cleaned = cleanRegion(page.region, { base, images: spec.images, title });
+        if (!cleaned.body.length) return failed(page.usedFallback ? `영역 「${spec.selector}」을 찾지 못했고, 본문에도 내용이 없음` : '정리하고 나니 보여 줄 내용이 없음');
+        const firstImg = (function find(nodes: Rich[]): string { for (const x of nodes) { if (typeof x === 'string') continue; if (x.t === 'img' && x.a?.src) return x.a.src; const d = find(x.c ?? []); if (d) return d; } return ''; })(cleaned.body);
+        Object.assign(shown, { ok: true, title, body: cleaned.body, truncated: cleaned.truncated, cover: spec.images ? page.image || firstImg : '' });
+        if (page.usedFallback) tr(s, '웹', `영역 「${spec.selector}」이 없어 본문(main · article · body)에서 가져옴`);
+      }
+      shown.lead = richTextOf(shown.body).slice(0, 160);
+      if (!spec.showSource) shown.site = '';
+      tr(s, '웹', `${spec.from === 'url' ? '가져옴' : '붙여 넣은 HTML'} · 글 ${richTextOf(shown.body).length}자${shown.truncated ? ' · 일부만' : ''}`);
+      s.msgs.push({ who: 'web', flow: flow.id, node: n.id, web: shown });
+      compactRich(s);
+      return { port: '성공' };
     }
     case 'doc': {
       // 기준(minScore)을 비워 두면 봇의 기본 기준을 쓴다. 예전 그래프의 threshold 는 낱말 흉내 검색의 고정 점수 기준이라 쓰지 않는다
@@ -636,15 +705,20 @@ export async function pickItem(s: Session, mi: number, j: number) {
  */
 export const SESSION_RICH_BUDGET = 192 * 1024;
 export function compactRich(s: Session): void {
-  const sizeOf = (m: Msg) => (m.list ? richBytes(m.list.cards) + m.list.css.length + richBytes(m.items ?? []) : 0);
+  const sizeOf = (m: Msg) => (m.list ? richBytes(m.list.cards) + m.list.css.length + richBytes(m.items ?? []) : 0) + (m.web ? richBytes(m.web.body) : 0);
   let total = s.msgs.reduce((sum, m) => sum + sizeOf(m), 0);
   for (const [i, m] of s.msgs.entries()) {
     if (total <= SESSION_RICH_BUDGET) break;
     // 지금 기다리는 목록과 방금 그린 것은 줄이지 않는다
-    if (!m.list || m.list.compacted || s.wait?.m === i || i === s.msgs.length - 1) continue;
+    if (s.wait?.m === i || i === s.msgs.length - 1) continue;
     const before = sizeOf(m);
-    m.list = { ...m.list, cards: [], names: [], links: [], css: '', compacted: true };
-    if (m.done) m.items = [];
+    if (m.list && !m.list.compacted) {
+      m.list = { ...m.list, cards: [], names: [], links: [], css: '', compacted: true };
+      if (m.done) m.items = [];
+    } else if (m.web && !m.web.compacted && m.web.body.length) {
+      // 웹 본문은 입구(제목 · 앞부분 · 원문 링크)만 남긴다
+      m.web = { ...m.web, body: [], compacted: true };
+    } else continue;
     total -= before - sizeOf(m);
   }
 }

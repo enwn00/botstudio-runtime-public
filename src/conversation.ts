@@ -4,6 +4,7 @@ import { listColumnsOf } from './engine/catalog.ts';
 import { foldOf, listRows, listSpec, type ListLayout, type ListPick } from './engine/list.ts';
 import { renderList } from './render/list.ts';
 import { signCss, signRich, type Rich } from './render/rich.ts';
+import { mediaPath } from './fetch/media.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
 import { checkCode, choose, exitForm, formNodeOf, maskBiz, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, submitForm, userText, type Msg, type Session } from './engine/engine.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
@@ -36,6 +37,11 @@ export type ViewMessage =
    * fold 는 처음에 보일 개수이자 「더보기」로 더 펼칠 개수(0 이면 접지 않음), names 는 항목마다 읽히는 이름, links 는 pick 이 link 일 때 항목마다 열 주소(없으면 빈 값).
    * compacted 는 대화가 길어 지난 목록의 카드를 줄여 둔 것이다
    */
+  /**
+   * 웹 콘텐츠 — 노드가 실행될 때 한 번 가져와 정리한 본문(정리된 나무). ok 가 거짓이면 「불러오지 못했어요」 카드(failText · 원문 링크).
+   * display 가 sheet 면 화면은 입구 카드(site · title · lead · cover · [자세히 보기])를 남기고 본문은 전체 화면 시트로 연다(open 이 auto 면 새로 온 것만 바로)
+   */
+  | { index: number; type: 'web'; ok: boolean; title: string; desc?: string; site?: string; url?: string; body: Rich[]; truncated: boolean; fold: boolean; display: 'card' | 'sheet'; open: 'button' | 'auto'; cover?: string; lead: string; failText?: string; compacted?: boolean }
   | { index: number; type: 'list'; title: string; layout: ListLayout; cols: number; fold: number; pick: ListPick; scope: string; css: string; cards: Rich[][]; names: string[]; links?: string[]; chosen: number | null; done: boolean; compacted?: boolean };
 
 export interface View {
@@ -191,6 +197,18 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
         const waitingHere = !!w && w.m === index && (w.type === 'choice' || w.type === 'confirm');
         const source = m.src ? (debug ? m.src : m.src.replace(/ · 근거 점수.*$/, '')) : '';
         messages.push({ index, type: 'bot', text: m.text || '', ...(source ? { source } : {}), ...(m.srcs?.length ? { sources: m.srcs } : {}), ...(waitingHere && m.replies ? { replies: m.replies } : {}), ...(m.links?.length ? { links: m.links } : {}), ...(debug && m.via ? { via: m.via } : {}) });
+        return;
+      }
+      if (m.who === 'web') {
+        const w = m.web;
+        if (!w) return;
+        const offline = !!s.offline;
+        const cover = w.cover && !offline ? mediaPath(w.cover) : '';
+        messages.push({
+          index, type: 'web', ok: w.ok, title: w.title, ...(w.desc ? { desc: w.desc } : {}), ...(w.site ? { site: w.site } : {}), ...(w.url ? { url: w.url } : {}),
+          body: signRich(w.body, offline), truncated: w.truncated, fold: w.fold, display: w.display, open: w.open, ...(cover ? { cover } : {}), lead: w.lead,
+          ...(w.ok ? {} : { failText: w.failText }), ...(w.compacted ? { compacted: true } : {}),
+        });
         return;
       }
       const node = formNodeOf(s, m);
