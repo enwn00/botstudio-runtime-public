@@ -63,6 +63,14 @@ export const PARTS: Part[] = [
     dev: ['POST https://api.example.test/reservations/{no}/change', '입력 위치: path (no), body (startAt)', 'changed_reservation_no ← $.data.reservationNo', '0000 성공 · 0409 변경 불가 시간'],
     mock: () => ({ changed_reservation_no: 'R-2411-0099' }),
   },
+  {
+    id: 'reservation_create', name: '회의실 예약 등록', desc: '지점 · 회의실 종류 · 날짜 · 시간으로 새 예약을 넣습니다.',
+    inputs: [{ label: '회원번호', req: true }, { label: '지점', req: true }, { label: '회의실 종류', req: true }, { label: '이용일', req: true }, { label: '시작 시간', req: true }],
+    outputs: [{ key: 'new_reservation_no', label: '새 예약번호', type: 'text' }],
+    results: ['성공', '예약 불가 시간', '시스템 오류'],
+    dev: ['POST https://api.example.test/reservations', '입력 위치: body (memberNo, branch, roomType, date, startAt)', 'new_reservation_no ← $.data.reservationNo', '0000 성공 · 0409 예약 불가 시간'],
+    mock: () => ({ new_reservation_no: 'R-2411-0112' }),
+  },
 ];
 
 export const BASIC_PARTS = [
@@ -98,7 +106,7 @@ export const PALETTE: [string, NodeType[]][] = [
 export const FIELD_TYPES: Record<string, string> = { radio: '선택(버튼)', select: '선택(목록)', text: '글자', number: '숫자', phone_verify: '휴대폰 인증', bizno: '사업자등록번호' };
 
 const OK_PORTS = ['다음', '완료', '성공', '고름', '답함', '연결됨'];
-const WARN_PORTS = ['그 외', '대상 없음', '0건', '근거 없음', '상담 시간 아님', '인증 3회 실패', '나가기', '변경 불가 시간'];
+const WARN_PORTS = ['그 외', '대상 없음', '0건', '근거 없음', '상담 시간 아님', '인증 3회 실패', '나가기', '변경 불가 시간', '예약 불가 시간'];
 /** 비워 둬도 「확인」을 띄우지 않는 출구 — 여기서 대화가 끝나는 것이 정상이다. */
 export const ENDABLE: Partial<Record<NodeType, string[]>> = { handoff: ['연결됨'], doc: ['답함'] };
 
