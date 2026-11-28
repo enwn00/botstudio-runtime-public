@@ -59,6 +59,24 @@ test('시험 상황(도구 결과)을 바꾸면 다음 입력부터 쓴다', asy
   assert.ok(failed.debug.trace.some((t) => t.kind === '출구' && t.text.includes('대상 없음')), '회원 찾기가 「대상 없음」 출구로 나간다');
 });
 
+test('새 예약이 「예약 불가 시간」으로 돌아오면 안내하고, 낸 값이 채워진 폼으로 돌아간다', async () => {
+  const { app } = await serve();
+  const { send } = await startPreview(app, { snapshot: draft(), from: 'f_booking', toolResults: { reservation_create: '예약 불가 시간' } });
+  await send({ type: 'send_code', field: 'phone', phone: '01012345678' });
+  await send({ type: 'check_code', field: 'phone', code: '123456' });
+  await send({ type: 'form', values: { member_type: '개인', member_name_input: '홍길동', phone: '01012345678' } });
+  const given = { branch: '강남점', room_type: '소회의실', want_date: '12월 3일', want_time: '오전 10시' };
+
+  const full = await send({ type: 'form', values: given });
+
+  const bot = full.messages.filter((m) => m.type === 'bot').at(-1)!;
+  assert.equal(bot.type === 'bot' && bot.text, '그 시간은 이미 찼어요. 다른 날짜나 시간으로 다시 적어 주세요.');
+  const form = full.messages.at(-1)!;
+  assert.equal(form.type === 'form' && form.title, '예약 정보');
+  assert.deepEqual(form.type === 'form' && form.values, given, '지점과 회의실을 다시 고르게 하지 않는다');
+  assert.equal(full.debug.vars.new_reservation_no, undefined, '예약번호는 생기지 않았다');
+});
+
 test('시나리오를 만든 사람에게 하는 경고를 원문 그대로 보여 준다', async () => {
   const { app } = await serve();
   const noStart = draft((s) => { s.flows.find((f) => f.id === 'f_booking')!.graph.nodes = []; });

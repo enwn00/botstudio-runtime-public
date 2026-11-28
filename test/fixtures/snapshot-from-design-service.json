@@ -1,7 +1,7 @@
 {
     "botId": "b1",
     "release": 5,
-    "createdAt": "2026-11-19T17:04:51+09:00",
+    "createdAt": "2026-11-28T09:40:19+09:00",
     "reason": "demo_reset",
     "name": "공유오피스 고객센터",
     "channels": [
@@ -29,37 +29,37 @@
         "use": true,
         "greeting": "안녕하세요.\n공유오피스 고객센터\n상담 챗봇이에요.",
         "highlight": "공유오피스 고객센터",
-        "sub": "예약 변경부터 이용 안내까지\n제가 도와드릴게요.",
+        "sub": "회의실 예약부터 이용 안내까지\n제가 도와드릴게요.",
         "menus": [
             {
+                "label": "회의실 예약",
+                "say": "회의실 예약하고 싶어요",
+                "icon": "calendar"
+            },
+            {
+                "label": "예약 변경",
                 "say": "예약 바꾸고 싶어요",
-                "icon": "calendar",
-                "label": "예약 변경"
+                "icon": "clock"
             },
             {
+                "label": "이용 안내",
                 "say": "주차 되나요?",
-                "icon": "info",
-                "label": "이용 안내"
+                "icon": "info"
             },
             {
+                "label": "취소 · 환불 규정",
                 "say": "취소 수수료 있어요?",
-                "icon": "receipt",
-                "label": "취소 · 환불 규정"
+                "icon": "receipt"
             },
             {
+                "label": "회의실 요금",
                 "say": "회의실 요금이 얼마예요?",
-                "icon": "price",
-                "label": "회의실 요금"
+                "icon": "price"
             },
             {
-                "say": "운영 시간 알려줘",
-                "icon": "clock",
-                "label": "운영 시간"
-            },
-            {
+                "label": "상담사 연결",
                 "say": "상담사 연결해 주세요",
-                "icon": "headset",
-                "label": "상담사 연결"
+                "icon": "headset"
             }
         ]
     },
@@ -137,7 +137,7 @@
                     "entity": "sys.time"
                 }
             ],
-            "answer": "새 예약은 이 챗봇에서 아직 받지 않아요. 앱이나 웹에서 예약하실 수 있어요. 요금은 「회의실 요금」, 이미 한 예약을 바꾸려면 「예약 변경」이라고 입력해 주세요."
+            "answer": "지금은 챗봇에서 새 예약을 받지 않아요. 앱이나 웹에서 예약하실 수 있어요. 요금은 「회의실 요금」, 이미 한 예약을 바꾸려면 「예약 변경」이라고 입력해 주세요."
         },
         {
             "name": "이용 요금 문의",
@@ -164,7 +164,7 @@
                 "반가워요"
             ],
             "slots": [],
-            "answer": "안녕하세요! 예약 변경 · 환불 · 이용 안내를 도와드려요."
+            "answer": "안녕하세요! 회의실 예약 · 예약 변경 · 환불 · 이용 안내를 도와드려요."
         },
         {
             "name": "감사 인사",
@@ -331,90 +331,33 @@
             "kind": "시작",
             "ver": 3,
             "graph": {
-                "edges": [
-                    {
-                        "id": "e31",
-                        "to": "n2u",
-                        "from": "n2t",
-                        "port": "다음"
-                    },
-                    {
-                        "id": "e32",
-                        "to": "n2v",
-                        "from": "n2u",
-                        "port": "다음"
-                    },
-                    {
-                        "id": "e33",
-                        "to": "n2w",
-                        "from": "n2v",
-                        "port": "예약 변경"
-                    },
-                    {
-                        "id": "e34",
-                        "to": "n2x",
-                        "from": "n2v",
-                        "port": "환불 문의"
-                    },
-                    {
-                        "id": "e35",
-                        "to": "n2y",
-                        "from": "n2v",
-                        "port": "이용 안내"
-                    },
-                    {
-                        "id": "e36",
-                        "to": "n2z",
-                        "from": "n2v",
-                        "port": "그 외"
-                    },
-                    {
-                        "id": "e37",
-                        "to": "n30",
-                        "from": "n2y",
-                        "port": "다음"
-                    },
-                    {
-                        "id": "e38",
-                        "to": "n30",
-                        "from": "n2z",
-                        "port": "다음"
-                    },
-                    {
-                        "id": "e3x",
-                        "to": "n30",
-                        "from": "n2x",
-                        "port": "다음"
-                    }
-                ],
                 "nodes": [
                     {
-                        "x": 40,
-                        "y": 60,
                         "id": "n2t",
+                        "type": "start",
+                        "title": "대화 시작",
                         "cfg": {
                             "event": "대화방이 열릴 때"
                         },
-                        "type": "start",
-                        "title": "대화 시작"
+                        "x": 40,
+                        "y": 60
                     },
                     {
-                        "x": 300,
-                        "y": 40,
                         "id": "n2u",
+                        "type": "message",
+                        "title": "인사",
                         "cfg": {
                             "text": "안녕하세요, 공유오피스 고객센터예요.\n예약 변경·환불·이용 안내를 도와드려요."
                         },
-                        "type": "message",
-                        "title": "인사"
+                        "x": 300,
+                        "y": 40
                     },
                     {
-                        "x": 580,
-                        "y": 40,
                         "id": "n2v",
+                        "type": "choice",
+                        "title": "메뉴",
                         "cfg": {
                             "text": "무엇을 도와드릴까요?",
-                            "saveTo": "menu",
                             "options": [
                                 {
                                     "label": "예약 변경"
@@ -425,60 +368,117 @@
                                 {
                                     "label": "이용 안내"
                                 }
-                            ]
+                            ],
+                            "saveTo": "menu"
                         },
-                        "type": "choice",
-                        "title": "메뉴"
+                        "x": 580,
+                        "y": 40
                     },
                     {
-                        "x": 880,
-                        "y": 0,
                         "id": "n2w",
+                        "type": "jump",
+                        "title": "예약 변경으로",
                         "cfg": {
                             "flow": "f_change"
                         },
-                        "type": "jump",
-                        "title": "예약 변경으로"
+                        "x": 880,
+                        "y": 0
                     },
                     {
-                        "x": 880,
-                        "y": 130,
                         "id": "n2x",
+                        "type": "message",
+                        "title": "환불 안내",
                         "cfg": {
                             "text": "환불은 규정에 맞춰 도와드려요. 「환불 규정 알려 주세요」처럼 물어보시거나 「상담사」라고 말씀해 주세요."
                         },
-                        "type": "message",
-                        "title": "환불 안내"
+                        "x": 880,
+                        "y": 130
                     },
                     {
-                        "x": 880,
-                        "y": 260,
                         "id": "n2y",
+                        "type": "message",
+                        "title": "이용 안내",
                         "cfg": {
                             "text": "궁금한 점을 편하게 물어보세요. 이용 안내·요금·환불 규정 문서에서 찾아 드릴게요."
                         },
-                        "type": "message",
-                        "title": "이용 안내"
+                        "x": 880,
+                        "y": 260
                     },
                     {
-                        "x": 880,
-                        "y": 400,
                         "id": "n2z",
+                        "type": "message",
+                        "title": "다시 묻기",
                         "cfg": {
                             "text": "보기에서 골라 주시거나 궁금한 점을 말씀해 주세요."
                         },
-                        "type": "message",
-                        "title": "다시 묻기"
+                        "x": 880,
+                        "y": 400
                     },
                     {
-                        "x": 1160,
-                        "y": 280,
                         "id": "n30",
+                        "type": "end",
+                        "title": "안내 끝",
                         "cfg": {
                             "text": ""
                         },
-                        "type": "end",
-                        "title": "안내 끝"
+                        "x": 1160,
+                        "y": 280
+                    }
+                ],
+                "edges": [
+                    {
+                        "id": "e31",
+                        "from": "n2t",
+                        "port": "다음",
+                        "to": "n2u"
+                    },
+                    {
+                        "id": "e32",
+                        "from": "n2u",
+                        "port": "다음",
+                        "to": "n2v"
+                    },
+                    {
+                        "id": "e33",
+                        "from": "n2v",
+                        "port": "예약 변경",
+                        "to": "n2w"
+                    },
+                    {
+                        "id": "e34",
+                        "from": "n2v",
+                        "port": "환불 문의",
+                        "to": "n2x"
+                    },
+                    {
+                        "id": "e35",
+                        "from": "n2v",
+                        "port": "이용 안내",
+                        "to": "n2y"
+                    },
+                    {
+                        "id": "e36",
+                        "from": "n2v",
+                        "port": "그 외",
+                        "to": "n2z"
+                    },
+                    {
+                        "id": "e37",
+                        "from": "n2y",
+                        "port": "다음",
+                        "to": "n30"
+                    },
+                    {
+                        "id": "e38",
+                        "from": "n2z",
+                        "port": "다음",
+                        "to": "n30"
+                    },
+                    {
+                        "id": "e3x",
+                        "from": "n2x",
+                        "port": "다음",
+                        "to": "n30"
                     }
                 ]
             }
@@ -489,278 +489,150 @@
             "kind": "일반",
             "ver": 2,
             "graph": {
-                "edges": [
-                    {
-                        "id": "e3p",
-                        "to": "n3b",
-                        "from": "n3a",
-                        "port": "다음"
-                    },
-                    {
-                        "id": "e3q",
-                        "to": "n3c",
-                        "from": "n3b",
-                        "port": "완료"
-                    },
-                    {
-                        "id": "e3r",
-                        "to": "n3j",
-                        "from": "n3b",
-                        "port": "인증 3회 실패"
-                    },
-                    {
-                        "id": "e3s",
-                        "to": "n3l",
-                        "from": "n3b",
-                        "port": "나가기"
-                    },
-                    {
-                        "id": "e3t",
-                        "to": "n3d",
-                        "from": "n3c",
-                        "port": "성공"
-                    },
-                    {
-                        "id": "e3u",
-                        "to": "n3m",
-                        "from": "n3c",
-                        "port": "대상 없음"
-                    },
-                    {
-                        "id": "e3v",
-                        "to": "n3j",
-                        "from": "n3c",
-                        "port": "시스템 오류"
-                    },
-                    {
-                        "id": "e3w",
-                        "to": "n3b",
-                        "from": "n3m",
-                        "port": "다음"
-                    },
-                    {
-                        "id": "e3x",
-                        "to": "n3e",
-                        "from": "n3d",
-                        "port": "성공"
-                    },
-                    {
-                        "id": "e3y",
-                        "to": "n3n",
-                        "from": "n3d",
-                        "port": "대상 없음"
-                    },
-                    {
-                        "id": "e3z",
-                        "to": "n3j",
-                        "from": "n3d",
-                        "port": "시스템 오류"
-                    },
-                    {
-                        "id": "e40",
-                        "to": "n3f",
-                        "from": "n3e",
-                        "port": "고름"
-                    },
-                    {
-                        "id": "e41",
-                        "to": "n3n",
-                        "from": "n3e",
-                        "port": "0건"
-                    },
-                    {
-                        "id": "e42",
-                        "to": "n3g",
-                        "from": "n3f",
-                        "port": "완료"
-                    },
-                    {
-                        "id": "e43",
-                        "to": "n3l",
-                        "from": "n3f",
-                        "port": "나가기"
-                    },
-                    {
-                        "id": "e44",
-                        "to": "n3h",
-                        "from": "n3g",
-                        "port": "성공"
-                    },
-                    {
-                        "id": "e45",
-                        "to": "n3o",
-                        "from": "n3g",
-                        "port": "변경 불가 시간"
-                    },
-                    {
-                        "id": "e46",
-                        "to": "n3j",
-                        "from": "n3g",
-                        "port": "시스템 오류"
-                    },
-                    {
-                        "id": "e47",
-                        "to": "n3f",
-                        "from": "n3o",
-                        "port": "다음"
-                    },
-                    {
-                        "id": "e48",
-                        "to": "n3i",
-                        "from": "n3h",
-                        "port": "다음"
-                    },
-                    {
-                        "id": "e49",
-                        "to": "n3k",
-                        "from": "n3j",
-                        "port": "상담 시간 아님"
-                    }
-                ],
                 "nodes": [
                     {
-                        "x": 40,
-                        "y": 60,
                         "id": "n3a",
+                        "type": "start",
+                        "title": "예약 변경",
                         "cfg": {
                             "intent": "예약 변경"
                         },
-                        "type": "start",
-                        "title": "예약 변경"
+                        "x": 40,
+                        "y": 60
                     },
                     {
-                        "x": 300,
-                        "y": 40,
                         "id": "n3b",
+                        "type": "form",
+                        "title": "회원 확인",
                         "cfg": {
-                            "desc": "본인 확인을 위해 정보를 입력해 주세요.",
                             "title": "회원 확인",
+                            "desc": "본인 확인을 위해 정보를 입력해 주세요.",
                             "fields": [
                                 {
                                     "key": "member_type",
-                                    "type": "radio",
                                     "label": "회원 유형",
+                                    "type": "radio",
                                     "options": [
                                         "개인",
                                         "법인"
                                     ],
-                                    "visible": null,
-                                    "required": true
+                                    "required": true,
+                                    "visible": null
                                 },
                                 {
                                     "key": "member_name_input",
-                                    "type": "text",
                                     "label": "이름",
+                                    "type": "text",
+                                    "required": true,
                                     "visible": {
+                                        "target": "member_type",
                                         "op": "eq",
-                                        "value": "개인",
-                                        "target": "member_type"
-                                    },
-                                    "required": true
+                                        "value": "개인"
+                                    }
                                 },
                                 {
                                     "key": "phone",
-                                    "type": "phone_verify",
                                     "label": "휴대폰 번호",
+                                    "type": "phone_verify",
+                                    "required": true,
                                     "visible": {
+                                        "target": "member_type",
                                         "op": "eq",
-                                        "value": "개인",
-                                        "target": "member_type"
-                                    },
-                                    "required": true
+                                        "value": "개인"
+                                    }
                                 },
                                 {
                                     "key": "biz_no",
-                                    "type": "bizno",
                                     "label": "사업자등록번호",
+                                    "type": "bizno",
+                                    "required": true,
                                     "visible": {
+                                        "target": "member_type",
                                         "op": "eq",
-                                        "value": "법인",
-                                        "target": "member_type"
-                                    },
-                                    "required": true
+                                        "value": "법인"
+                                    }
                                 }
                             ]
                         },
-                        "type": "form",
-                        "title": "회원 확인"
+                        "x": 300,
+                        "y": 40
                     },
                     {
-                        "x": 580,
-                        "y": 40,
                         "id": "n3c",
+                        "type": "tool",
+                        "title": "회원 찾기",
                         "cfg": {
                             "part": "member_find",
                             "inputs": {
-                                "이름": "member_name_input",
                                 "회원 유형": "member_type",
+                                "이름": "member_name_input",
                                 "휴대폰 번호": "phone",
                                 "사업자등록번호": "biz_no"
                             }
                         },
-                        "type": "tool",
-                        "title": "회원 찾기"
+                        "x": 580,
+                        "y": 40
                     },
                     {
-                        "x": 860,
-                        "y": 40,
                         "id": "n3d",
+                        "type": "tool",
+                        "title": "예약 내역 조회",
                         "cfg": {
                             "part": "reservation_list",
                             "inputs": {
                                 "회원번호": "member_no"
                             }
                         },
-                        "type": "tool",
-                        "title": "예약 내역 조회"
+                        "x": 860,
+                        "y": 40
                     },
                     {
-                        "x": 1140,
-                        "y": 40,
                         "id": "n3e",
+                        "type": "list",
+                        "title": "예약 내역",
                         "cfg": {
-                            "title": "바꿀 예약을 골라 주세요",
-                            "saveTo": "selected_reservation_no",
                             "source": "reservations",
+                            "title": "바꿀 예약을 골라 주세요",
                             "columns": [
                                 "when",
                                 "branch",
                                 "room",
                                 "status"
-                            ]
+                            ],
+                            "saveTo": "selected_reservation_no"
                         },
-                        "type": "list",
-                        "title": "예약 내역"
+                        "x": 1140,
+                        "y": 40
                     },
                     {
-                        "x": 1420,
-                        "y": 40,
                         "id": "n3f",
+                        "type": "form",
+                        "title": "바꿀 일시",
                         "cfg": {
-                            "desc": "바꾸실 날짜와 시간을 골라 주세요.",
                             "title": "바꿀 일시",
+                            "desc": "바꾸실 날짜와 시간을 골라 주세요.",
                             "fields": [
                                 {
                                     "key": "new_time",
-                                    "type": "select",
                                     "label": "바꿀 일시",
+                                    "type": "select",
                                     "options": [
                                         "다음 주 월요일 10:00~12:00",
                                         "다음 주 월요일 14:00~16:00",
                                         "다음 주 수요일 10:00~12:00"
                                     ],
-                                    "visible": null,
-                                    "required": true
+                                    "required": true,
+                                    "visible": null
                                 }
                             ]
                         },
-                        "type": "form",
-                        "title": "바꿀 일시"
+                        "x": 1420,
+                        "y": 40
                     },
                     {
-                        "x": 1700,
-                        "y": 40,
                         "id": "n3g",
+                        "type": "tool",
+                        "title": "예약 변경 등록",
                         "cfg": {
                             "part": "reservation_change",
                             "inputs": {
@@ -768,92 +640,460 @@
                                 "바꿀 이용일시": "new_time"
                             }
                         },
-                        "type": "tool",
-                        "title": "예약 변경 등록"
+                        "x": 1700,
+                        "y": 40
                     },
                     {
-                        "x": 1980,
-                        "y": 40,
                         "id": "n3h",
+                        "type": "message",
+                        "title": "변경 완료",
                         "cfg": {
                             "text": "예약 일시를 바꿨어요.\n새 일시: {new_time}\n변경 번호: {changed_reservation_no}"
                         },
-                        "type": "message",
-                        "title": "변경 완료"
+                        "x": 1980,
+                        "y": 40
                     },
                     {
-                        "x": 2260,
-                        "y": 60,
                         "id": "n3i",
+                        "type": "end",
+                        "title": "종료",
                         "cfg": {
                             "text": "이용해 주셔서 감사해요."
                         },
-                        "type": "end",
-                        "title": "종료"
+                        "x": 2260,
+                        "y": 60
                     },
                     {
-                        "x": 860,
-                        "y": 460,
                         "id": "n3j",
+                        "type": "handoff",
+                        "title": "상담사 연결",
                         "cfg": {
+                            "message": "상담사에게 연결할게요. 입력하신 내용을 함께 넘겨 드려요.",
                             "pass": [
                                 "member_no",
                                 "selected_reservation_no"
-                            ],
-                            "message": "상담사에게 연결할게요. 입력하신 내용을 함께 넘겨 드려요."
+                            ]
                         },
-                        "type": "handoff",
-                        "title": "상담사 연결"
+                        "x": 860,
+                        "y": 460
                     },
                     {
-                        "x": 1140,
-                        "y": 520,
                         "id": "n3k",
+                        "type": "end",
+                        "title": "상담 시간 안내",
                         "cfg": {
                             "text": "지금은 상담 시간이 아니에요. 평일 9시부터 18시까지 연결해 드려요."
                         },
-                        "type": "end",
-                        "title": "상담 시간 안내"
+                        "x": 1140,
+                        "y": 520
                     },
                     {
-                        "x": 580,
-                        "y": 600,
                         "id": "n3l",
+                        "type": "end",
+                        "title": "입력 취소",
                         "cfg": {
                             "text": "입력을 취소했어요. 필요하시면 다시 불러 주세요."
                         },
-                        "type": "end",
-                        "title": "입력 취소"
+                        "x": 580,
+                        "y": 600
                     },
                     {
-                        "x": 580,
-                        "y": 330,
                         "id": "n3m",
+                        "type": "message",
+                        "title": "회원 없음 안내",
                         "cfg": {
                             "text": "입력하신 정보로 회원을 찾지 못했어요. 다시 확인해 주세요."
                         },
-                        "type": "message",
-                        "title": "회원 없음 안내"
+                        "x": 580,
+                        "y": 330
                     },
                     {
-                        "x": 1140,
-                        "y": 320,
                         "id": "n3n",
+                        "type": "end",
+                        "title": "예약 없음 안내",
                         "cfg": {
                             "text": "예약 내역이 없어요. 새로 예약하시려면 「회의실 예약」이라고 말씀해 주세요."
                         },
-                        "type": "end",
-                        "title": "예약 없음 안내"
+                        "x": 1140,
+                        "y": 320
                     },
                     {
-                        "x": 1700,
-                        "y": 330,
                         "id": "n3o",
+                        "type": "message",
+                        "title": "시간 마감 안내",
                         "cfg": {
                             "text": "그 시간은 이미 찼어요. 다른 시간을 골라 주세요."
                         },
+                        "x": 1700,
+                        "y": 330
+                    }
+                ],
+                "edges": [
+                    {
+                        "id": "e3p",
+                        "from": "n3a",
+                        "port": "다음",
+                        "to": "n3b"
+                    },
+                    {
+                        "id": "e3q",
+                        "from": "n3b",
+                        "port": "완료",
+                        "to": "n3c"
+                    },
+                    {
+                        "id": "e3r",
+                        "from": "n3b",
+                        "port": "인증 3회 실패",
+                        "to": "n3j"
+                    },
+                    {
+                        "id": "e3s",
+                        "from": "n3b",
+                        "port": "나가기",
+                        "to": "n3l"
+                    },
+                    {
+                        "id": "e3t",
+                        "from": "n3c",
+                        "port": "성공",
+                        "to": "n3d"
+                    },
+                    {
+                        "id": "e3u",
+                        "from": "n3c",
+                        "port": "대상 없음",
+                        "to": "n3m"
+                    },
+                    {
+                        "id": "e3v",
+                        "from": "n3c",
+                        "port": "시스템 오류",
+                        "to": "n3j"
+                    },
+                    {
+                        "id": "e3w",
+                        "from": "n3m",
+                        "port": "다음",
+                        "to": "n3b"
+                    },
+                    {
+                        "id": "e3x",
+                        "from": "n3d",
+                        "port": "성공",
+                        "to": "n3e"
+                    },
+                    {
+                        "id": "e3y",
+                        "from": "n3d",
+                        "port": "대상 없음",
+                        "to": "n3n"
+                    },
+                    {
+                        "id": "e3z",
+                        "from": "n3d",
+                        "port": "시스템 오류",
+                        "to": "n3j"
+                    },
+                    {
+                        "id": "e40",
+                        "from": "n3e",
+                        "port": "고름",
+                        "to": "n3f"
+                    },
+                    {
+                        "id": "e41",
+                        "from": "n3e",
+                        "port": "0건",
+                        "to": "n3n"
+                    },
+                    {
+                        "id": "e42",
+                        "from": "n3f",
+                        "port": "완료",
+                        "to": "n3g"
+                    },
+                    {
+                        "id": "e43",
+                        "from": "n3f",
+                        "port": "나가기",
+                        "to": "n3l"
+                    },
+                    {
+                        "id": "e44",
+                        "from": "n3g",
+                        "port": "성공",
+                        "to": "n3h"
+                    },
+                    {
+                        "id": "e45",
+                        "from": "n3g",
+                        "port": "변경 불가 시간",
+                        "to": "n3o"
+                    },
+                    {
+                        "id": "e46",
+                        "from": "n3g",
+                        "port": "시스템 오류",
+                        "to": "n3j"
+                    },
+                    {
+                        "id": "e47",
+                        "from": "n3o",
+                        "port": "다음",
+                        "to": "n3f"
+                    },
+                    {
+                        "id": "e48",
+                        "from": "n3h",
+                        "port": "다음",
+                        "to": "n3i"
+                    },
+                    {
+                        "id": "e49",
+                        "from": "n3j",
+                        "port": "상담 시간 아님",
+                        "to": "n3k"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "f_booking",
+            "name": "회의실 예약",
+            "kind": "일반",
+            "ver": 1,
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "n4n",
+                        "type": "start",
+                        "title": "회의실 예약",
+                        "cfg": {
+                            "intent": "회의실 예약"
+                        },
+                        "x": 40,
+                        "y": 60
+                    },
+                    {
+                        "id": "n4q",
+                        "type": "module",
+                        "title": "본인 확인",
+                        "cfg": {
+                            "module": "f_verify"
+                        },
+                        "x": 300,
+                        "y": 40
+                    },
+                    {
+                        "id": "n4t",
+                        "type": "form",
+                        "title": "예약 정보",
+                        "cfg": {
+                            "title": "예약 정보",
+                            "desc": "말씀하신 내용은 미리 채워 두었어요. 날짜와 시간은 「내일」 · 「오후 2시」처럼 적어 주세요.",
+                            "fields": [
+                                {
+                                    "key": "branch",
+                                    "label": "지점",
+                                    "type": "select",
+                                    "options": [
+                                        "강남점",
+                                        "판교점",
+                                        "여의도점",
+                                        "성수점"
+                                    ],
+                                    "required": true,
+                                    "visible": null
+                                },
+                                {
+                                    "key": "room_type",
+                                    "label": "회의실 종류",
+                                    "type": "select",
+                                    "options": [
+                                        "소회의실",
+                                        "중회의실",
+                                        "대회의실"
+                                    ],
+                                    "required": true,
+                                    "visible": null
+                                },
+                                {
+                                    "key": "want_date",
+                                    "label": "이용일",
+                                    "type": "text",
+                                    "required": true,
+                                    "visible": null
+                                },
+                                {
+                                    "key": "want_time",
+                                    "label": "시작 시간",
+                                    "type": "text",
+                                    "required": true,
+                                    "visible": null
+                                }
+                            ]
+                        },
+                        "x": 580,
+                        "y": 40
+                    },
+                    {
+                        "id": "n4u",
+                        "type": "tool",
+                        "title": "회의실 예약 등록",
+                        "cfg": {
+                            "part": "reservation_create",
+                            "inputs": {
+                                "회원번호": "member_no",
+                                "지점": "branch",
+                                "회의실 종류": "room_type",
+                                "이용일": "want_date",
+                                "시작 시간": "want_time"
+                            }
+                        },
+                        "x": 860,
+                        "y": 40
+                    },
+                    {
+                        "id": "n4o",
                         "type": "message",
-                        "title": "시간 마감 안내"
+                        "title": "예약 완료",
+                        "cfg": {
+                            "text": "{member_name}님, 예약을 접수했어요.\n{branch} {room_type} · {want_date} {want_time}\n예약번호: {new_reservation_no}"
+                        },
+                        "x": 1140,
+                        "y": 40
+                    },
+                    {
+                        "id": "n4p",
+                        "type": "end",
+                        "title": "종료",
+                        "cfg": {
+                            "text": "이용해 주셔서 감사해요."
+                        },
+                        "x": 1420,
+                        "y": 60
+                    },
+                    {
+                        "id": "n4v",
+                        "type": "message",
+                        "title": "시간 마감 안내",
+                        "cfg": {
+                            "text": "그 시간은 이미 찼어요. 다른 날짜나 시간으로 다시 적어 주세요."
+                        },
+                        "x": 860,
+                        "y": 330
+                    },
+                    {
+                        "id": "n4r",
+                        "type": "handoff",
+                        "title": "상담사 연결",
+                        "cfg": {
+                            "message": "상담사에게 연결할게요. 입력하신 내용을 함께 넘겨 드려요.",
+                            "pass": [
+                                "member_no",
+                                "branch",
+                                "room_type",
+                                "want_date",
+                                "want_time"
+                            ]
+                        },
+                        "x": 1140,
+                        "y": 300
+                    },
+                    {
+                        "id": "n4w",
+                        "type": "end",
+                        "title": "상담 시간 안내",
+                        "cfg": {
+                            "text": "지금은 상담 시간이 아니에요. 평일 9시부터 18시까지 연결해 드려요."
+                        },
+                        "x": 1420,
+                        "y": 320
+                    },
+                    {
+                        "id": "n4s",
+                        "type": "end",
+                        "title": "그만둠",
+                        "cfg": {
+                            "text": "예약을 그만뒀어요. 필요하시면 다시 불러 주세요."
+                        },
+                        "x": 580,
+                        "y": 560
+                    }
+                ],
+                "edges": [
+                    {
+                        "id": "e4a",
+                        "from": "n4n",
+                        "port": "다음",
+                        "to": "n4q"
+                    },
+                    {
+                        "id": "e4b",
+                        "from": "n4q",
+                        "port": "확인됨",
+                        "to": "n4t"
+                    },
+                    {
+                        "id": "e4c",
+                        "from": "n4q",
+                        "port": "확인 실패",
+                        "to": "n4r"
+                    },
+                    {
+                        "id": "e4d",
+                        "from": "n4q",
+                        "port": "그만둠",
+                        "to": "n4s"
+                    },
+                    {
+                        "id": "e4e",
+                        "from": "n4t",
+                        "port": "완료",
+                        "to": "n4u"
+                    },
+                    {
+                        "id": "e4f",
+                        "from": "n4t",
+                        "port": "나가기",
+                        "to": "n4s"
+                    },
+                    {
+                        "id": "e4g",
+                        "from": "n4u",
+                        "port": "성공",
+                        "to": "n4o"
+                    },
+                    {
+                        "id": "e4h",
+                        "from": "n4u",
+                        "port": "예약 불가 시간",
+                        "to": "n4v"
+                    },
+                    {
+                        "id": "e4i",
+                        "from": "n4u",
+                        "port": "시스템 오류",
+                        "to": "n4r"
+                    },
+                    {
+                        "id": "e4j",
+                        "from": "n4v",
+                        "port": "다음",
+                        "to": "n4t"
+                    },
+                    {
+                        "id": "e4k",
+                        "from": "n4o",
+                        "port": "다음",
+                        "to": "n4p"
+                    },
+                    {
+                        "id": "e4l",
+                        "from": "n4r",
+                        "port": "상담 시간 아님",
+                        "to": "n4w"
                     }
                 ]
             }
@@ -864,180 +1104,180 @@
             "kind": "모듈",
             "ver": 1,
             "graph": {
-                "edges": [
-                    {
-                        "id": "ve1",
-                        "to": "v2",
-                        "from": "v1",
-                        "port": "다음"
-                    },
-                    {
-                        "id": "ve2",
-                        "to": "v3",
-                        "from": "v2",
-                        "port": "완료"
-                    },
-                    {
-                        "id": "ve3",
-                        "to": "v6",
-                        "from": "v2",
-                        "port": "인증 3회 실패"
-                    },
-                    {
-                        "id": "ve4",
-                        "to": "v7",
-                        "from": "v2",
-                        "port": "나가기"
-                    },
-                    {
-                        "id": "ve5",
-                        "to": "v5",
-                        "from": "v3",
-                        "port": "성공"
-                    },
-                    {
-                        "id": "ve6",
-                        "to": "v4",
-                        "from": "v3",
-                        "port": "대상 없음"
-                    },
-                    {
-                        "id": "ve7",
-                        "to": "v6",
-                        "from": "v3",
-                        "port": "시스템 오류"
-                    },
-                    {
-                        "id": "ve8",
-                        "to": "v2",
-                        "from": "v4",
-                        "port": "다음"
-                    }
-                ],
                 "nodes": [
                     {
-                        "x": 40,
-                        "y": 60,
                         "id": "v1",
-                        "cfg": {},
                         "type": "start",
-                        "title": "본인 확인"
+                        "title": "본인 확인",
+                        "cfg": {},
+                        "x": 40,
+                        "y": 60
                     },
                     {
-                        "x": 300,
-                        "y": 40,
                         "id": "v2",
+                        "type": "form",
+                        "title": "회원 확인",
                         "cfg": {
-                            "desc": "본인 확인을 위해 정보를 입력해 주세요.",
                             "title": "회원 확인",
+                            "desc": "본인 확인을 위해 정보를 입력해 주세요.",
                             "fields": [
                                 {
                                     "key": "member_type",
-                                    "type": "radio",
                                     "label": "회원 유형",
+                                    "type": "radio",
                                     "options": [
                                         "개인",
                                         "법인"
                                     ],
-                                    "visible": null,
-                                    "required": true
+                                    "required": true,
+                                    "visible": null
                                 },
                                 {
                                     "key": "member_name_input",
-                                    "type": "text",
                                     "label": "이름",
+                                    "type": "text",
+                                    "required": true,
                                     "visible": {
+                                        "target": "member_type",
                                         "op": "eq",
-                                        "value": "개인",
-                                        "target": "member_type"
-                                    },
-                                    "required": true
+                                        "value": "개인"
+                                    }
                                 },
                                 {
                                     "key": "phone",
-                                    "type": "phone_verify",
                                     "label": "휴대폰 번호",
+                                    "type": "phone_verify",
+                                    "required": true,
                                     "visible": {
+                                        "target": "member_type",
                                         "op": "eq",
-                                        "value": "개인",
-                                        "target": "member_type"
-                                    },
-                                    "required": true
+                                        "value": "개인"
+                                    }
                                 },
                                 {
                                     "key": "biz_no",
-                                    "type": "bizno",
                                     "label": "사업자등록번호",
+                                    "type": "bizno",
+                                    "required": true,
                                     "visible": {
+                                        "target": "member_type",
                                         "op": "eq",
-                                        "value": "법인",
-                                        "target": "member_type"
-                                    },
-                                    "required": true
+                                        "value": "법인"
+                                    }
                                 }
                             ]
                         },
-                        "type": "form",
-                        "title": "회원 확인"
+                        "x": 300,
+                        "y": 40
                     },
                     {
-                        "x": 580,
-                        "y": 40,
                         "id": "v3",
+                        "type": "tool",
+                        "title": "회원 찾기",
                         "cfg": {
                             "part": "member_find",
                             "inputs": {
-                                "이름": "member_name_input",
                                 "회원 유형": "member_type",
+                                "이름": "member_name_input",
                                 "휴대폰 번호": "phone",
                                 "사업자등록번호": "biz_no"
                             }
                         },
-                        "type": "tool",
-                        "title": "회원 찾기"
+                        "x": 580,
+                        "y": 40
                     },
                     {
-                        "x": 580,
-                        "y": 330,
                         "id": "v4",
+                        "type": "message",
+                        "title": "회원 없음 안내",
                         "cfg": {
                             "text": "입력하신 정보로 회원을 찾지 못했어요. 다시 확인해 주세요."
                         },
-                        "type": "message",
-                        "title": "회원 없음 안내"
+                        "x": 580,
+                        "y": 330
                     },
                     {
-                        "x": 860,
-                        "y": 60,
                         "id": "v5",
+                        "type": "end",
+                        "title": "확인됨",
                         "cfg": {
                             "text": "",
                             "result": "확인됨"
                         },
-                        "type": "end",
-                        "title": "확인됨"
+                        "x": 860,
+                        "y": 60
                     },
                     {
-                        "x": 860,
-                        "y": 260,
                         "id": "v6",
+                        "type": "end",
+                        "title": "확인 실패",
                         "cfg": {
                             "text": "지금은 회원 확인이 어려워요.",
                             "result": "확인 실패"
                         },
-                        "type": "end",
-                        "title": "확인 실패"
+                        "x": 860,
+                        "y": 260
                     },
                     {
-                        "x": 300,
-                        "y": 520,
                         "id": "v7",
+                        "type": "end",
+                        "title": "그만둠",
                         "cfg": {
                             "text": "입력을 취소했어요.",
                             "result": "그만둠"
                         },
-                        "type": "end",
-                        "title": "그만둠"
+                        "x": 300,
+                        "y": 520
+                    }
+                ],
+                "edges": [
+                    {
+                        "id": "ve1",
+                        "from": "v1",
+                        "port": "다음",
+                        "to": "v2"
+                    },
+                    {
+                        "id": "ve2",
+                        "from": "v2",
+                        "port": "완료",
+                        "to": "v3"
+                    },
+                    {
+                        "id": "ve3",
+                        "from": "v2",
+                        "port": "인증 3회 실패",
+                        "to": "v6"
+                    },
+                    {
+                        "id": "ve4",
+                        "from": "v2",
+                        "port": "나가기",
+                        "to": "v7"
+                    },
+                    {
+                        "id": "ve5",
+                        "from": "v3",
+                        "port": "성공",
+                        "to": "v5"
+                    },
+                    {
+                        "id": "ve6",
+                        "from": "v3",
+                        "port": "대상 없음",
+                        "to": "v4"
+                    },
+                    {
+                        "id": "ve7",
+                        "from": "v3",
+                        "port": "시스템 오류",
+                        "to": "v6"
+                    },
+                    {
+                        "id": "ve8",
+                        "from": "v4",
+                        "port": "다음",
+                        "to": "v2"
                     }
                 ]
             }
@@ -1048,41 +1288,21 @@
             "kind": "폴백",
             "ver": 2,
             "graph": {
-                "edges": [
-                    {
-                        "id": "e4x",
-                        "to": "n4u",
-                        "from": "n4t",
-                        "port": "다음"
-                    },
-                    {
-                        "id": "e4y",
-                        "to": "n4v",
-                        "from": "n4u",
-                        "port": "근거 없음"
-                    },
-                    {
-                        "id": "e4z",
-                        "to": "n4w",
-                        "from": "n4v",
-                        "port": "다음"
-                    }
-                ],
                 "nodes": [
                     {
-                        "x": 40,
-                        "y": 60,
                         "id": "n4t",
+                        "type": "start",
+                        "title": "이해 못 한 발화",
                         "cfg": {
                             "event": "인텐트로 분류되지 않은 발화"
                         },
-                        "type": "start",
-                        "title": "이해 못 한 발화"
+                        "x": 40,
+                        "y": 60
                     },
                     {
-                        "x": 300,
-                        "y": 40,
                         "id": "n4u",
+                        "type": "doc",
+                        "title": "문서에서 찾기",
                         "cfg": {
                             "sources": [
                                 "refund_policy",
@@ -1091,28 +1311,48 @@
                             ],
                             "threshold": 0.75
                         },
-                        "type": "doc",
-                        "title": "문서에서 찾기"
+                        "x": 300,
+                        "y": 40
                     },
                     {
-                        "x": 580,
-                        "y": 160,
                         "id": "n4v",
+                        "type": "message",
+                        "title": "모름 안내",
                         "cfg": {
                             "text": "잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요."
                         },
-                        "type": "message",
-                        "title": "모름 안내"
+                        "x": 580,
+                        "y": 160
                     },
                     {
-                        "x": 860,
-                        "y": 180,
                         "id": "n4w",
+                        "type": "end",
+                        "title": "끝",
                         "cfg": {
                             "text": ""
                         },
-                        "type": "end",
-                        "title": "끝"
+                        "x": 860,
+                        "y": 180
+                    }
+                ],
+                "edges": [
+                    {
+                        "id": "e4x",
+                        "from": "n4t",
+                        "port": "다음",
+                        "to": "n4u"
+                    },
+                    {
+                        "id": "e4y",
+                        "from": "n4u",
+                        "port": "근거 없음",
+                        "to": "n4v"
+                    },
+                    {
+                        "id": "e4z",
+                        "from": "n4v",
+                        "port": "다음",
+                        "to": "n4w"
                     }
                 ]
             }
@@ -1123,51 +1363,51 @@
             "kind": "상담사",
             "ver": 1,
             "graph": {
-                "edges": [
-                    {
-                        "id": "e54",
-                        "to": "n52",
-                        "from": "n51",
-                        "port": "다음"
-                    },
-                    {
-                        "id": "e55",
-                        "to": "n53",
-                        "from": "n52",
-                        "port": "상담 시간 아님"
-                    }
-                ],
                 "nodes": [
                     {
-                        "x": 40,
-                        "y": 60,
                         "id": "n51",
+                        "type": "start",
+                        "title": "상담사 요청",
                         "cfg": {
                             "event": "「상담사」 요청이나 다른 흐름의 연결"
                         },
-                        "type": "start",
-                        "title": "상담사 요청"
+                        "x": 40,
+                        "y": 60
                     },
                     {
-                        "x": 300,
-                        "y": 40,
                         "id": "n52",
-                        "cfg": {
-                            "pass": [],
-                            "message": "상담사에게 연결할게요."
-                        },
                         "type": "handoff",
-                        "title": "상담사 연결"
+                        "title": "상담사 연결",
+                        "cfg": {
+                            "message": "상담사에게 연결할게요.",
+                            "pass": []
+                        },
+                        "x": 300,
+                        "y": 40
                     },
                     {
-                        "x": 580,
-                        "y": 120,
                         "id": "n53",
+                        "type": "end",
+                        "title": "상담 시간 안내",
                         "cfg": {
                             "text": "지금은 상담 시간이 아니에요. 평일 9시부터 18시까지 연결해 드려요."
                         },
-                        "type": "end",
-                        "title": "상담 시간 안내"
+                        "x": 580,
+                        "y": 120
+                    }
+                ],
+                "edges": [
+                    {
+                        "id": "e54",
+                        "from": "n51",
+                        "port": "다음",
+                        "to": "n52"
+                    },
+                    {
+                        "id": "e55",
+                        "from": "n52",
+                        "port": "상담 시간 아님",
+                        "to": "n53"
                     }
                 ]
             }

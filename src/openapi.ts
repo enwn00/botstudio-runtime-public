@@ -194,7 +194,7 @@ export const openapi = {
               },
             },
           },
-          values: { type: 'object', additionalProperties: text, description: '낸 값. 휴대폰 번호 · 사업자등록번호는 가린 값이다' },
+          values: { type: 'object', additionalProperties: text, description: '낸 값. 휴대폰 번호 · 사업자등록번호는 가린 값이다. 아직 내지 않은 폼이면 대화에서 이미 받은 값이 미리 채워져 있을 수 있다 — 화면은 이것을 처음 값으로 쓴다' },
           errors: { type: 'object', additionalProperties: text, description: '항목마다의 오류 문장' },
           verify: {
             type: 'object', description: '휴대폰 인증 상태(항목마다)',

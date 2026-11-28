@@ -61,3 +61,10 @@ export async function passMemberForm(t: Awaited<ReturnType<typeof talk>>) {
   await t.send({ type: 'check_code', field: 'phone', code: '123456' });
   return t.send({ type: 'form', values: { member_type: '개인', member_name_input: '홍길동', phone: '01012345678' } });
 }
+
+/** 「예약 정보」 폼을 낸다 — 미리 채워진 값은 그대로 두고, 날짜와 시간만 더한다(화면이 채워진 값을 그대로 다시 보내는 것과 같다). */
+export async function passBookingForm(t: Awaited<ReturnType<typeof talk>>, more: Record<string, string> = { want_date: '내일', want_time: '오후 2시' }) {
+  const form = t.last();
+  if (form.type !== 'form' || form.title !== '예약 정보') throw new Error(`「예약 정보」 폼이 아니다: ${JSON.stringify(form)}`);
+  return t.send({ type: 'form', values: { ...form.values, ...more } });
+}

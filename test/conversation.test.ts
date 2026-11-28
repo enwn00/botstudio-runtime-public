@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mockReservations } from '../src/engine/catalog.ts';
-import { fixture, passMemberForm, serve, talk } from './helpers.ts';
+import { fixture, passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
 
 test('인트로를 쓰는 봇은 빈 대화로 시작한다', async () => {
   const { app } = await serve();
@@ -159,15 +159,56 @@ test('발화에서 뽑은 값을 슬롯에 넣고, 모듈을 불렀다가 부른
   const form = called.messages.at(-1)!;
   assert.equal(form.type === 'form' && form.title, '회원 확인', '회의실 예약이 부른 「본인 확인」 모듈의 폼이 보여야 한다');
 
-  const finished = await passMemberForm(t);
+  const back = await passMemberForm(t);
+  const booking = back.messages.at(-1)!;
+  assert.equal(booking.type === 'form' && booking.title, '예약 정보', '모듈에서 돌아와, 부른 자리의 다음 노드로 간다');
+  assert.deepEqual(booking.type === 'form' && booking.values, { branch: '판교점', room_type: '대회의실' }, '말한 지점과 회의실은 미리 채워져 있다');
+  assert.deepEqual((await store.session(t.id))!.state.stack, [], '모듈에서 돌아온 뒤에는 돌아갈 자리가 남지 않는다');
 
-  assert.equal(t.botTexts().at(-1), '홍길동님, 회의실 예약은 웹에서 바로 하실 수 있어요. (준비 중인 시나리오)');
+  const finished = await passBookingForm(t);
+
+  assert.deepEqual(t.botTexts().slice(-2), ['홍길동님, 예약을 접수했어요.\n판교점 대회의실 · 내일 오후 2시\n예약번호: R-2411-0112', '이용해 주셔서 감사해요.']);
   assert.equal(finished.ended, true);
   assert.equal(finished.closed, true, '시나리오를 끝까지 마쳤다');
   const saved = (await store.session(t.id))!.state;
   assert.equal(saved.vars.branch, '판교점');
   assert.equal(saved.vars.room_type, '대회의실');
-  assert.deepEqual(saved.stack, [], '모듈에서 돌아온 뒤에는 돌아갈 자리가 남지 않는다');
+  assert.ok(saved.trace.some((line) => line.kind === '도구' && line.text === '회의실 예약 등록(회원번호=M-10023, 지점=판교점, 회의실 종류=대회의실, 이용일=내일, 시작 시간=오후 2시) → 성공'), '슬롯으로 받은 값이 도구의 입력으로 간다');
+});
+
+test('폼을 띄울 때 대화에서 이미 받은 값을 미리 채운다 — 보기 밖의 값과 인증 항목은 채우지 않는다', async () => {
+  const { app, store } = await serve();
+  const t = await talk(app);
+  // 「라운지」는 엔터티(회의실 종류)의 값이지만 이 폼의 보기에는 없다
+  await t.say('여의도점 라운지 내일 오후 2시에 예약하고 싶어요');
+  const verify = t.last();
+  assert.deepEqual(verify.type === 'form' && verify.values, {}, '처음 보는 「회원 확인」 폼은 비어 있다');
+
+  const back = await passMemberForm(t);
+
+  const booking = back.messages.at(-1)!;
+  assert.deepEqual(booking.type === 'form' && booking.values, { branch: '여의도점', want_date: '내일', want_time: '오후 2시' });
+  const trace = (await store.session(t.id))!.state.trace;
+  assert.ok(trace.some((line) => line.kind === '채움' && line.text.startsWith('지점=여의도점, 이용일=내일, 시작 시간=오후 2시')), '무엇을 채웠는지 실행 기록에 남는다');
+
+  // 비워 둔 필수 항목은 그대로 걸린다 — 미리 채움이 검사를 건너뛰게 하지 않는다
+  const rejected = await passBookingForm(t, {});
+  const again = rejected.messages.at(-1)!;
+  assert.deepEqual(again.type === 'form' && again.errors, { room_type: '하나를 골라 주세요.' });
+});
+
+test('같은 대화에서 폼을 다시 만나면 앞서 낸 값은 채우고, 휴대폰 번호는 다시 받는다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('판교점 대회의실 예약할래요');
+  await passMemberForm(t);
+  await passBookingForm(t);
+
+  await t.say('예약 변경할게요');
+
+  const verify = t.last();
+  assert.deepEqual(verify.type === 'form' && verify.values, { member_type: '개인', member_name_input: '홍길동' }, '가려서 저장한 휴대폰 번호는 채우지 않는다');
+  assert.deepEqual(verify.type === 'form' && verify.verify, {}, '인증도 다시 받는다');
 });
 
 test('휴대폰 번호는 가려서 보여 주고 가려서 저장한다', async () => {
@@ -316,6 +357,7 @@ test('시나리오를 만든 사람에게 하는 안내는 고객에게 내보�
   const t = await talk(app);
   await t.say('판교점 대회의실 예약할래요');
   await passMemberForm(t);
+  await passBookingForm(t);
 
   const raw = t.raw();
 

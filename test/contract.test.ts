@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { snapshotErrors, type Snapshot } from '../src/snapshot.ts';
-import { serve, talk } from './helpers.ts';
+import { passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
 
 const fromDesignService = (): Snapshot => JSON.parse(readFileSync(new URL('./fixtures/snapshot-from-design-service.json', import.meta.url), 'utf8')) as Snapshot;
 
@@ -32,7 +32,7 @@ test('스냅샷에 없는 것(학습 전 예시 · 공개 전 시나리오)으�
   const untrained = await talk(app), unpublished = await talk(app);
 
   const a = await untrained.say('예약 날짜 옮기고 싶어요');
-  const b = await unpublished.say('판교점 대회의실 예약할래요');
+  const b = await unpublished.say('월 정기권 환불하고 싶어요');
 
   // 시나리오(입력 폼)도 되물음도 없다 — 인텐트로 알아듣지 못한 말은 지식 문서로 넘어가, 근거가 있으면 문서로 답한다
   for (const v of [a, b]) {
@@ -57,13 +57,24 @@ test('공개 전인 시나리오의 인텐트는 간편 답변으로 답하고, 
 
   await t.say('환불받고 싶어요');
   const refund = t.botTexts().at(-1)!;
-  await t.say('회의실 예약하고 싶어요');
-  const booking = t.botTexts().at(-1)!;
   await t.say('고마워요');
   const thanks = t.botTexts().at(-1)!;
 
   assert.match(refund, /^예약 시작 24시간 전까지 취소하면 전액/, '「환불 요청」 시나리오는 공개 전이라 간편 답변이 나간다');
-  assert.match(booking, /^새 예약은 이 챗봇에서 아직 받지 않아요/);
   assert.equal(thanks, '도움이 되었다니 다행이에요. 더 궁금한 점이 있으면 편하게 물어봐 주세요.');
   assert.equal(t.view().wait, null, '시나리오를 시작하지 않았다');
+});
+
+test('설계 서비스가 만든 스냅샷으로 새 예약을 끝까지 한다 — 말한 값이 폼에 채워지고 도구의 입력으로 간다', async () => {
+  const { app } = await serve(fromDesignService());
+  const t = await talk(app);
+
+  await t.say('강남점 중회의실 내일 오후 2시에 예약하고 싶어요');
+  const back = await passMemberForm(t);
+  const form = back.messages.at(-1)!;
+  assert.deepEqual(form.type === 'form' && form.values, { branch: '강남점', room_type: '중회의실', want_date: '내일', want_time: '오후 2시' }, '네 값을 모두 말했으면 폼이 다 채워져 있다');
+  const done = await passBookingForm(t, {});
+
+  assert.equal(t.botTexts().at(-2), '홍길동님, 예약을 접수했어요.\n강남점 중회의실 · 내일 오후 2시\n예약번호: R-2411-0112');
+  assert.equal(done.closed, true);
 });

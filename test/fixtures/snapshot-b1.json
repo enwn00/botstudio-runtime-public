@@ -848,97 +848,234 @@
       "graph": {
         "edges": [
           {
-            "id": "e41",
-            "to": "n4q",
+            "id": "e4a",
             "from": "n4n",
-            "port": "다음"
+            "port": "다음",
+            "to": "n4q"
           },
           {
-            "id": "e42",
-            "to": "n4o",
+            "id": "e4b",
             "from": "n4q",
-            "port": "확인됨"
+            "port": "확인됨",
+            "to": "n4t"
           },
           {
-            "id": "e43",
-            "to": "n4r",
+            "id": "e4c",
             "from": "n4q",
-            "port": "확인 실패"
+            "port": "확인 실패",
+            "to": "n4r"
           },
           {
-            "id": "e44",
-            "to": "n4s",
+            "id": "e4d",
             "from": "n4q",
-            "port": "그만둠"
+            "port": "그만둠",
+            "to": "n4s"
           },
           {
-            "id": "e45",
-            "to": "n4p",
+            "id": "e4e",
+            "from": "n4t",
+            "port": "완료",
+            "to": "n4u"
+          },
+          {
+            "id": "e4f",
+            "from": "n4t",
+            "port": "나가기",
+            "to": "n4s"
+          },
+          {
+            "id": "e4g",
+            "from": "n4u",
+            "port": "성공",
+            "to": "n4o"
+          },
+          {
+            "id": "e4h",
+            "from": "n4u",
+            "port": "예약 불가 시간",
+            "to": "n4v"
+          },
+          {
+            "id": "e4i",
+            "from": "n4u",
+            "port": "시스템 오류",
+            "to": "n4r"
+          },
+          {
+            "id": "e4j",
+            "from": "n4v",
+            "port": "다음",
+            "to": "n4t"
+          },
+          {
+            "id": "e4k",
             "from": "n4o",
-            "port": "다음"
+            "port": "다음",
+            "to": "n4p"
+          },
+          {
+            "id": "e4l",
+            "from": "n4r",
+            "port": "상담 시간 아님",
+            "to": "n4w"
           }
         ],
         "nodes": [
           {
-            "x": 40,
-            "y": 60,
             "id": "n4n",
+            "type": "start",
+            "title": "회의실 예약",
             "cfg": {
               "intent": "회의실 예약"
             },
-            "type": "start",
-            "title": "회의실 예약"
+            "x": 40,
+            "y": 60
           },
           {
-            "x": 300,
-            "y": 40,
             "id": "n4q",
+            "type": "module",
+            "title": "본인 확인",
             "cfg": {
               "module": "f_verify"
             },
-            "type": "module",
-            "title": "본인 확인"
+            "x": 300,
+            "y": 40
           },
           {
-            "x": 580,
-            "y": 40,
-            "id": "n4o",
+            "id": "n4t",
+            "type": "form",
+            "title": "예약 정보",
             "cfg": {
-              "text": "{member_name}님, 회의실 예약은 웹에서 바로 하실 수 있어요. (준비 중인 시나리오)"
+              "title": "예약 정보",
+              "desc": "말씀하신 내용은 미리 채워 두었어요. 날짜와 시간은 「내일」 · 「오후 2시」처럼 적어 주세요.",
+              "fields": [
+                {
+                  "key": "branch",
+                  "label": "지점",
+                  "type": "select",
+                  "options": [
+                    "강남점",
+                    "판교점",
+                    "여의도점",
+                    "성수점"
+                  ],
+                  "required": true,
+                  "visible": null
+                },
+                {
+                  "key": "room_type",
+                  "label": "회의실 종류",
+                  "type": "select",
+                  "options": [
+                    "소회의실",
+                    "중회의실",
+                    "대회의실"
+                  ],
+                  "required": true,
+                  "visible": null
+                },
+                {
+                  "key": "want_date",
+                  "label": "이용일",
+                  "type": "text",
+                  "required": true,
+                  "visible": null
+                },
+                {
+                  "key": "want_time",
+                  "label": "시작 시간",
+                  "type": "text",
+                  "required": true,
+                  "visible": null
+                }
+              ]
             },
-            "type": "message",
-            "title": "예약 안내"
+            "x": 580,
+            "y": 40
           },
           {
+            "id": "n4u",
+            "type": "tool",
+            "title": "회의실 예약 등록",
+            "cfg": {
+              "part": "reservation_create",
+              "inputs": {
+                "회원번호": "member_no",
+                "지점": "branch",
+                "회의실 종류": "room_type",
+                "이용일": "want_date",
+                "시작 시간": "want_time"
+              }
+            },
             "x": 860,
-            "y": 60,
+            "y": 40
+          },
+          {
+            "id": "n4o",
+            "type": "message",
+            "title": "예약 완료",
+            "cfg": {
+              "text": "{member_name}님, 예약을 접수했어요.\n{branch} {room_type} · {want_date} {want_time}\n예약번호: {new_reservation_no}"
+            },
+            "x": 1140,
+            "y": 40
+          },
+          {
             "id": "n4p",
-            "cfg": {
-              "text": ""
-            },
             "type": "end",
-            "title": "끝"
-          },
-          {
-            "x": 580,
-            "y": 240,
-            "id": "n4r",
+            "title": "종료",
             "cfg": {
-              "pass": [],
-              "message": "상담사에게 연결할게요."
+              "text": "이용해 주셔서 감사해요."
             },
-            "type": "handoff",
-            "title": "상담사 연결"
+            "x": 1420,
+            "y": 60
           },
           {
-            "x": 580,
-            "y": 460,
+            "id": "n4v",
+            "type": "message",
+            "title": "시간 마감 안내",
+            "cfg": {
+              "text": "그 시간은 이미 찼어요. 다른 날짜나 시간으로 다시 적어 주세요."
+            },
+            "x": 860,
+            "y": 330
+          },
+          {
+            "id": "n4r",
+            "type": "handoff",
+            "title": "상담사 연결",
+            "cfg": {
+              "message": "상담사에게 연결할게요. 입력하신 내용을 함께 넘겨 드려요.",
+              "pass": [
+                "member_no",
+                "branch",
+                "room_type",
+                "want_date",
+                "want_time"
+              ]
+            },
+            "x": 1140,
+            "y": 300
+          },
+          {
+            "id": "n4w",
+            "type": "end",
+            "title": "상담 시간 안내",
+            "cfg": {
+              "text": "지금은 상담 시간이 아니에요. 평일 9시부터 18시까지 연결해 드려요."
+            },
+            "x": 1420,
+            "y": 320
+          },
+          {
             "id": "n4s",
+            "type": "end",
+            "title": "그만둠",
             "cfg": {
               "text": "예약을 그만뒀어요. 필요하시면 다시 불러 주세요."
             },
-            "type": "end",
-            "title": "그만둠"
+            "x": 580,
+            "y": 560
           }
         ]
       }

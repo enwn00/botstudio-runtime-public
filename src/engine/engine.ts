@@ -163,9 +163,12 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
     case 'choice':
       say(s, 'bot', fill(s, c.text), { via, replies: (c.options || []).map((o: { label: string }) => o.label) });
       s.wait = { type: 'choice', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
-    case 'form':
-      s.msgs.push({ who: 'form', flow: flow.id, node: n.id, values: {}, errors: {}, verify: {}, done: false });
+    case 'form': {
+      const { values, filled } = prefilled((c.fields || []) as Field[], s.vars);
+      if (filled.length) tr(s, '채움', `${filled.join(', ')} — 대화에서 이미 받은 값을 미리 채움`);
+      s.msgs.push({ who: 'form', flow: flow.id, node: n.id, values, errors: {}, verify: {}, done: false });
       s.wait = { type: 'form', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
+    }
     case 'condition': {
       const b = (c.branches || []).find((x: Branch) => branchTrue(x, s.vars));
       tr(s, '조건', b ? `「${b.name}」 맞음` : '맞는 분기 없음 → 그 외');
@@ -436,6 +439,25 @@ function acceptedValues(fields: Field[], given: Record<string, string>): Record<
     out[f.key] = PICK_TYPES.includes(f.type) && !(f.options || []).includes(v) ? '' : v;
   });
   return out;
+}
+
+/**
+ * 폼을 띄울 때 미리 채울 값 — 항목의 변수에 대화에서 이미 받은 값(인텐트 슬롯 · 앞 단계에서 낸 값)이 있으면 그것으로 채운다.
+ * 「판교점 대회의실 내일 예약할래요」라고 한 고객에게 지점과 회의실을 다시 묻지 않으려는 것이다. 고객은 채워진 값을 고칠 수 있다.
+ * 고르는 항목은 보기 안의 값만, 숫자 항목은 숫자만 채운다. 휴대폰 인증 · 사업자등록번호는 채우지 않는다 — 변수에는 가린 값이 들어 있고, 인증은 다시 받아야 한다.
+ */
+function prefilled(fields: Field[], vars: Record<string, unknown>): { values: Record<string, string>; filled: string[] } {
+  const values: Record<string, string> = {}, filled: string[] = [];
+  fields.forEach((f) => {
+    if (f.type === 'phone_verify' || f.type === 'bizno') return;
+    const held = vars[f.key];
+    const v = typeof held === 'string' || typeof held === 'number' ? String(held).trim() : '';
+    if (!v) return;
+    if (PICK_TYPES.includes(f.type) && !(f.options || []).includes(v)) return;
+    if (f.type === 'number' && !/^\d+$/.test(v)) return;
+    values[f.key] = v; filled.push(`${f.label}=${v}`);
+  });
+  return { values, filled };
 }
 
 export async function submitForm(s: Session, mi: number) {
