@@ -7,6 +7,7 @@ import { FakeAnswerer, type Answerer } from '../src/llm/answerer.ts';
 import type { IntentPicker } from '../src/llm/intent.ts';
 import type { QueryRewriter } from '../src/llm/rewrite.ts';
 import type { Input, View, ViewMessage } from '../src/conversation.ts';
+import type { Rich } from '../src/render/rich.ts';
 import type { Snapshot } from '../src/snapshot.ts';
 import { dayText, kstDay } from '../src/engine/when.ts';
 import { MemoryStore } from '../src/store/memory.ts';
@@ -90,3 +91,8 @@ export async function passBookingForm(t: Awaited<ReturnType<typeof talk>>, more:
   if (form.type !== 'form' || form.title !== '예약 정보') throw new Error(`「예약 정보」 폼이 아니다: ${JSON.stringify(form)}`);
   return t.send({ type: 'form', values: { ...form.values, ...more } });
 }
+
+/** 정리된 나무의 글자만 이어 붙인다 */
+export const richText = (nodes: Rich[] = []): string => nodes.map((n) => (typeof n === 'string' ? n : richText(n.c))).join('');
+/** 목록 메시지의 카드마다 글자 */
+export const cardTexts = (m: ViewMessage | undefined): string[] => (m?.type === 'list' ? m.cards.map((c) => richText(c)) : []);

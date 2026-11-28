@@ -10,6 +10,8 @@ import { serve } from './helpers.ts';
 
 let server: Server;
 let port = 0;
+/** 화면이 부르는 경로에서 앞단(/runtime)을 떼어 실행 서비스에 직접 보낸다 */
+const direct = (path: string) => path.replace(/^\/runtime/, '');
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
 
 before(async () => {
@@ -117,7 +119,7 @@ test('대신 받기 주소 — 실행 서비스가 서명한 주소만 원래 �
   setMediaKey('media-key:test');
   const path = mediaPath('https://img.example.test/a.png');
   const q = new URL(path, 'http://x').searchParams;
-  assert.match(path, /^\/v1\/media\?u=[A-Za-z0-9_-]+&s=[0-9a-f]{32}$/);
+  assert.match(path, /^\/runtime\/v1\/media\?u=[A-Za-z0-9_-]+&s=[0-9a-f]{32}$/, '화면이 부르는 경로(/runtime 을 실행 서비스의 /v1 로 넘긴다)');
   assert.equal(mediaTarget(q.get('u'), q.get('s')), 'https://img.example.test/a.png');
   assert.equal(mediaTarget(q.get('u'), '0'.repeat(32)), null, '서명이 틀리면 null');
   assert.equal(mediaTarget(Buffer.from('https://evil.example.test/x.png').toString('base64url'), q.get('s')), null, '주소를 바꾸면 서명이 맞지 않는다');
@@ -126,15 +128,15 @@ test('대신 받기 주소 — 실행 서비스가 서명한 주소만 원래 �
 
 test('GET /v1/media — 이미지를 흘려보내고 캐시 · 보안 머리말을 붙인다. SVG · 틀린 서명은 받지 않는다', async () => {
   const { app } = await serve(null, undefined, undefined, { fetchPrivateHosts: ['127.0.0.1'] });
-  const png = await app.inject({ method: 'GET', url: mediaPath(local('/img.png')) });
+  const png = await app.inject({ method: 'GET', url: direct(mediaPath(local('/img.png'))) });
   assert.equal(png.statusCode, 200);
   assert.equal(png.headers['content-type'], 'image/png');
   assert.equal(png.headers['cache-control'], 'public, max-age=86400');
   assert.equal(png.headers['content-security-policy'], "default-src 'none'; sandbox");
   assert.equal(png.headers['x-content-type-options'], 'nosniff');
   assert.deepEqual(png.rawPayload, PNG);
-  assert.equal((await app.inject({ method: 'GET', url: mediaPath(local('/img.svg')) })).statusCode, 502, 'SVG 는 받지 않는다');
-  assert.equal((await app.inject({ method: 'GET', url: mediaPath(local('/nothing.png')) })).statusCode, 502);
+  assert.equal((await app.inject({ method: 'GET', url: direct(mediaPath(local('/img.svg'))) })).statusCode, 502, 'SVG 는 받지 않는다');
+  assert.equal((await app.inject({ method: 'GET', url: direct(mediaPath(local('/nothing.png'))) })).statusCode, 502);
   const forged = `/v1/media?u=${Buffer.from(local('/img.png')).toString('base64url')}&s=${'0'.repeat(32)}`;
   assert.equal((await app.inject({ method: 'GET', url: forged })).statusCode, 404);
   assert.equal((await app.inject({ method: 'GET', url: '/v1/media' })).statusCode, 404);
@@ -142,12 +144,12 @@ test('GET /v1/media — 이미지를 흘려보내고 캐시 · 보안 머리말�
 
 test('대신 받기는 사설 주소 허용이 없으면 사설 주소의 이미지를 가져오지 않는다', async () => {
   const { app } = await serve(null);
-  assert.equal((await app.inject({ method: 'GET', url: mediaPath(local('/img.png')) })).statusCode, 502);
+  assert.equal((await app.inject({ method: 'GET', url: direct(mediaPath(local('/img.png'))) })).statusCode, 502);
 });
 
 test('대신 받기의 호출 제한은 대화 API 와 따로 센다', async () => {
   const { app } = await serve(null, undefined, undefined, { fetchPrivateHosts: ['127.0.0.1'], mediaRateLimit: { max: 2, windowMs: 60_000 }, rateLimit: { max: 100, windowMs: 60_000 } });
-  const url = mediaPath(local('/img.png'));
+  const url = direct(mediaPath(local('/img.png')));
   assert.equal((await app.inject({ method: 'GET', url })).statusCode, 200);
   assert.equal((await app.inject({ method: 'GET', url })).statusCode, 200);
   const third = await app.inject({ method: 'GET', url });

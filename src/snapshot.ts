@@ -69,6 +69,7 @@ export function snapshotErrors(input: unknown, { preview = false }: { preview?: 
       const g = f.graph;
       if (!isObject(g) || !Array.isArray(g.nodes) || !Array.isArray(g.edges)) errors.push(`흐름 「${f.name}」에 그래프(nodes · edges)가 없습니다.`);
       else if (!preview && g.nodes.filter((n) => isObject(n) && n.type === 'start').length !== 1) errors.push(`흐름 「${f.name}」의 시작 노드가 하나가 아닙니다.`);
+      else errors.push(...g.nodes.flatMap((n) => nodeCfgErrors(f.name as string, n)));
     });
   }
   if (input.knowledge !== undefined) errors.push(...knowledgeErrors(input.knowledge));
@@ -77,6 +78,21 @@ export function snapshotErrors(input: unknown, { preview = false }: { preview?: 
 }
 
 const HASH = /^[0-9a-f]{64}$/;
+
+/**
+ * 목록 노드 설정의 모양과 크기 — 자세한 규칙(틀 · CSS 의 거부 규칙 등)은 설계 서비스가 저장할 때 보고, 엔진도 그릴 때 다시 거른다.
+ * 여기서는 설계 서비스보다 엄하지 않게 크기와 모양만 본다(설계 서비스가 받은 릴리스를 여기서 영영 거절하는 일이 없게)
+ */
+function nodeCfgErrors(flow: string, n: unknown): string[] {
+  if (!isObject(n) || n.type !== 'list' || !isObject(n.cfg)) return [];
+  const c = n.cfg, name = `흐름 「${flow}」의 목록 「${String(n.title ?? n.id)}」`;
+  const errors: string[] = [];
+  if (c.html !== undefined && !isText(c.html)) errors.push(`${name}: html 은 글자여야 합니다.`);
+  if (c.css !== undefined && !isText(c.css)) errors.push(`${name}: css 는 글자여야 합니다.`);
+  for (const key of ['fields', 'rows', 'maps', 'map'] as const) if (c[key] !== undefined && !Array.isArray(c[key])) errors.push(`${name}: ${key} 는 배열이어야 합니다.`);
+  if (Buffer.byteLength(JSON.stringify(c)) > 64 * 1024) errors.push(`${name}: 설정이 64KB 를 넘습니다.`);
+  return errors;
+}
 
 /** 등록 API 도구의 모양 — 설계 서비스가 저장할 때 자세히 검사하므로 여기서는 실행에 필요한 것만 본다 */
 function toolErrors(t: unknown): string[] {

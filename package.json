@@ -19,7 +19,8 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.10.0",
     "fastify": "^5.12.8",
-    "mysql2": "^3.24.6"
+    "mysql2": "^3.24.6",
+    "parse5": "8.0.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mockReservations } from '../src/engine/catalog.ts';
-import { dayAfter, fixture, passBookingForm, passMemberForm, serve, shownCode, talk, verifyPhone, wrongCode } from './helpers.ts';
+import { dayAfter, fixture, passBookingForm, passMemberForm, serve, shownCode, talk, verifyPhone, wrongCode, cardTexts } from './helpers.ts';
 
 test('인트로를 쓰는 봇은 빈 대화로 시작한다', async () => {
   const { app } = await serve();
@@ -477,6 +477,7 @@ test('예약 변경에서 고르는 예약 목록은 지난 날짜가 아니다'
   const list = listed.messages.at(-1)!;
   assert.equal(list.type, 'list');
   const today = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric' }).format(new Date()).replace('. ', '/').replace('.', '');
-  assert.ok(list.type === 'list' && list.items.every((item) => !item.when.startsWith(`${today}(`)), '오늘보다 뒤의 날짜여야 한다');
-  assert.ok(list.type === 'list' && list.items.length === 2);
+  const cards = cardTexts(list);
+  assert.equal(cards.length, 2);
+  assert.ok(cards.every((text) => !text.startsWith(`${today}(`) && /^\d+\/\d+\(.\) /.test(text)), `오늘보다 뒤의 날짜여야 한다: ${cards.join(' / ')}`);
 });

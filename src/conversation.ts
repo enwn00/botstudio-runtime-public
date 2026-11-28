@@ -1,11 +1,14 @@
 // 대화 한 번을 엔진에 넘기고, 고객 화면이 그릴 수 있는 모양으로 돌려준다.
 // 엔진(src/engine)은 화면에 있던 것을 그대로 옮긴 것이고, 여기가 HTTP 와 엔진 사이의 얇은 층이다.
-import { listColumnsOf, type ListItem } from './engine/catalog.ts';
+import { listColumnsOf } from './engine/catalog.ts';
+import { foldOf, listRows, listSpec, type ListLayout, type ListPick } from './engine/list.ts';
+import { renderList } from './render/list.ts';
+import { signCss, signRich, type Rich } from './render/rich.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { checkCode, choose, exitForm, formNodeOf, maskBiz, maskPhone, newSession, pickItem, resetSession, sendCode, sessStart, submitForm, userText, type Msg, type Session } from './engine/engine.ts';
+import { checkCode, choose, exitForm, formNodeOf, maskBiz, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, submitForm, userText, type Msg, type Session } from './engine/engine.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
-import type { Bot } from './engine/types.ts';
+import type { Bot, Flow, GNode } from './engine/types.ts';
 import { maskForModel } from './knowledge/text.ts';
 
 export type Input =
@@ -28,7 +31,12 @@ export type ViewMessage =
   | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; links?: { label: string; url: string }[]; via?: string }
   | { index: number; type: 'notice'; text: string; tone?: 'warn' | 'err' }
   | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string }>; done: boolean; abandoned: boolean }
-  | { index: number; type: 'list'; title: string; columns: { key: string; label: string }[]; items: ListItem[]; chosen: number | null; done: boolean };
+  /**
+   * 목록 — 항목마다 그린 카드(정리된 나무)와 범위를 묶은 CSS(scope 는 목록 상자의 data-lst 값). 원래 항목 값은 내보내지 않는다(틀에 쓴 것만 보인다).
+   * fold 는 처음에 보일 개수이자 「더보기」로 더 펼칠 개수(0 이면 접지 않음), names 는 항목마다 읽히는 이름, links 는 pick 이 link 일 때 항목마다 열 주소(없으면 빈 값).
+   * compacted 는 대화가 길어 지난 목록의 카드를 줄여 둔 것이다
+   */
+  | { index: number; type: 'list'; title: string; layout: ListLayout; cols: number; fold: number; pick: ListPick; scope: string; css: string; cards: Rich[][]; names: string[]; links?: string[]; chosen: number | null; done: boolean; compacted?: boolean };
 
 export interface View {
   messages: ViewMessage[];
@@ -62,12 +70,33 @@ export function start(bot: Bot, useIntro: boolean, knowledge: Knowledge): Promis
   }, knowledge);
 }
 
-/** 미리보기 대화를 시작한다. 관리자 테스트 탭처럼 인트로 없이 「시작 인사」 흐름(또는 고른 흐름)부터 돌린다. 시험 상황(toolResults)은 도구가 돌려줄 결과다. */
-export function startPreview(bot: Bot, from: string | null, toolResults: Record<string, string>, knowledge: Knowledge): Promise<Session> {
+/**
+ * 미리보기 대화를 시작한다. 관리자 테스트 탭처럼 인트로 없이 「시작 인사」 흐름(또는 고른 흐름)부터 돌린다. 시험 상황(toolResults)은 도구가 돌려줄 결과다.
+ * offline 이면 바깥 가져오기를 하지 않는다(읽기 전용 데모 — 로그인하지 않은 방문자가 고른 주소를 서버가 가져오지 않게)
+ */
+export function startPreview(bot: Bot, from: string | null, toolResults: Record<string, string>, knowledge: Knowledge, offline = false): Promise<Session> {
   return withBot(bot, async () => {
     const s = newSession('test', 'draft', { ...toolResults });
+    if (offline) s.offline = true;
     await sessStart(s, from);
     return s;
+  }, knowledge);
+}
+
+/**
+ * 노드 하나의 미리보기 — 관리자 설정 창(목록 · 웹 콘텐츠)이 저장하기 전의 설정으로 고객에게 보일 메시지를 본다. 출구는 따라가지 않는다.
+ * vars 는 시험 값(목록이면 원본 변수에 보기 항목을 넣어 보낸다). DB 에 남기지 않는다
+ */
+export function previewNode(bot: Bot, node: GNode, vars: Record<string, unknown>, knowledge: Knowledge, offline = false): Promise<{ view: PreviewView; port: string | null }> {
+  const flow: Flow = { id: '__preview', name: '미리보기', kind: '일반', active: true, graph: { nodes: [node], edges: [] }, saved: { nodes: [], edges: [] }, savedName: '미리보기', live: null, updated: '', dirty: false };
+  const withFlow: Bot = { ...bot, flows: [...bot.flows.filter((f) => f.id !== flow.id), flow] };
+  return withBot(withFlow, async () => {
+    const s = newSession('test', 'draft', {});
+    resetSession(s);
+    if (offline) s.offline = true;
+    Object.assign(s.vars, vars);
+    const port = await runOneNode(s, flow, node);
+    return { view: view(withFlow, s, { debug: true }), port };
   }, knowledge);
 }
 
@@ -165,6 +194,23 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
         return;
       }
       const node = formNodeOf(s, m);
+      if (m.who === 'list') {
+        // 새 대화는 그린 결과를 저장해 두었다. 옛 대화(받은 항목만 있음)는 그 노드의 옛 설정으로 지금 그린다
+        let drawn = m.list;
+        if (!drawn) {
+          if (!node) return;
+          const spec = listSpec(node.cfg, listColumnsOf), scope = `l${index}`;
+          const r = renderList(spec, listRows(spec, (m.items || []) as unknown[]), s.vars, scope);
+          drawn = { title: spec.title, layout: spec.layout, cols: spec.cols, fold: foldOf(spec.layout, spec.cols), pick: 'next', css: r.css, scope, cards: r.cards, names: r.names, links: [] };
+        }
+        const offline = !!s.offline;
+        messages.push({
+          index, type: 'list', title: drawn.title, layout: drawn.layout, cols: drawn.cols, fold: drawn.fold, pick: drawn.pick, scope: drawn.scope,
+          css: signCss(drawn.css, offline), cards: drawn.cards.map((card) => signRich(card, offline)), names: drawn.names,
+          ...(drawn.pick === 'link' ? { links: drawn.links } : {}), chosen: m.chosen ?? null, done: !!m.done, ...(drawn.compacted ? { compacted: true } : {}),
+        });
+        return;
+      }
       if (!node) return;
       if (m.who === 'form') {
         // testCode — 문자를 보내지 않는 시험 방식에서 화면에 보여 줄 인증번호. 인증을 마쳤거나 만료됐으면 없다
@@ -172,9 +218,6 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
         messages.push({ index, type: 'form', title: String(node.cfg.title || ''), desc: String(node.cfg.desc || ''), fields: (node.cfg.fields || []) as FieldSpec[], values: m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned });
         return;
       }
-      const chosen: string[] = node.cfg.columns || [];
-      const columns = listColumnsOf(node.cfg.source).filter(([key]) => chosen.includes(key)).map(([key, label]) => ({ key: String(key), label }));
-      messages.push({ index, type: 'list', title: String(node.cfg.title || ''), columns, items: m.items || [], chosen: m.chosen ?? null, done: !!m.done });
     });
     const shown: View = { messages, wait: w ? { type: w.type, index: w.m } : null, ended: s.ended, closed: s.ended && s.endedIn !== '폴백', handoff: handedOff(s) };
     if (!debug) return shown;

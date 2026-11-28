@@ -51,3 +51,14 @@ test('지식이 들어가기 전에 만든 릴리스(knowledge 없음)도 받는
   assert.deepEqual(snapshotErrors(s), []);
   assert.deepEqual(knowledgeOf(s), { docs: [], chunks: [] });
 });
+
+test('목록 노드 설정은 모양과 크기만 본다(자세한 규칙은 설계 서비스가 저장할 때 본다)', () => {
+  const snap = fixture();
+  const node = { id: 'x', type: 'list', title: '큰 목록', cfg: { html: '<p>{a}</p>', css: '', rows: 'not array', fields: [] } };
+  (snap.flows[0].graph.nodes as unknown[]).push(node);
+  assert.deepEqual(snapshotErrors(snap), [`흐름 「${snap.flows[0].name}」의 목록 「큰 목록」: rows 는 배열이어야 합니다.`]);
+  node.cfg = { html: 'x'.repeat(70 * 1024), css: '', rows: [] as unknown as string, fields: [] };
+  assert.match(snapshotErrors(snap).join(), /64KB/);
+  node.cfg = { html: '<script>이런 것은 설계 서비스가 막고 엔진이 그릴 때 거른다</script>', css: '', rows: [] as unknown as string, fields: [] };
+  assert.deepEqual(snapshotErrors(snap), []);
+});

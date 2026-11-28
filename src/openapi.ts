@@ -217,16 +217,39 @@ export const openapi = {
         },
       },
       ListMessage: {
-        type: 'object', required: ['index', 'type', 'title', 'columns', 'items', 'chosen', 'done'], additionalProperties: false,
+        type: 'object', required: ['index', 'type', 'title', 'layout', 'cols', 'fold', 'pick', 'scope', 'css', 'cards', 'names', 'chosen', 'done'], additionalProperties: false,
+        description: '목록. 관리자가 정한 항목 틀로 그린 카드(정리된 나무)와 범위를 묶은 CSS 를 싣는다 — 원래 항목 값은 싣지 않는다(틀에 쓴 것만 보인다)',
         properties: {
           index,
           type: { const: 'list' },
-          title: text,
-          columns: { type: 'array', items: { type: 'object', required: ['key', 'label'], additionalProperties: false, properties: { key: text, label: text } } },
-          items: { type: 'array', items: { type: 'object', additionalProperties: text } },
+          title: { ...text, description: '목록 위 안내 문구' },
+          layout: { enum: ['vertical', 'carousel', 'grid'], description: '세로 목록 · 가로로 넘기기(휴대전화는 밀어서, PC 는 좌우 버튼) · 바둑판' },
+          cols: { type: 'integer', minimum: 2, maximum: 4, description: '바둑판의 한 줄 칸 수' },
+          fold: { type: 'integer', minimum: 0, description: '처음에 보일 개수이자 「더보기」로 더 펼칠 개수. 0 이면 접지 않는다' },
+          pick: { enum: ['next', 'none', 'link'], description: 'next 는 한 번 골라 다음 단계로(입력 pick), link 는 항목의 링크를 새 창으로(여러 번), none 은 보여 주기만' },
+          scope: { type: 'string', pattern: '^l[0-9]+$', description: '목록 상자의 data-lst 값 — css 의 선택자가 모두 이 상자 안으로 묶여 있다' },
+          css: { ...text, description: '범위를 묶은 CSS(<style> 의 글자로 넣는다). url() 은 모두 /runtime/v1/media 다' },
+          cards: { type: 'array', maxItems: 20, items: { type: 'array', items: ref('Rich') }, description: '항목마다 그린 카드' },
+          names: { type: 'array', items: text, description: '항목마다 읽히는 이름(누르는 곳의 이름)' },
+          links: { type: 'array', items: text, description: 'pick 이 link 일 때 항목마다 열 주소(http(s)). 열 수 없는 항목은 빈 값' },
           chosen: { oneOf: [{ type: 'null' }, { type: 'integer', minimum: 0 }], description: '고른 항목의 순번' },
           done: { type: 'boolean' },
+          compacted: { type: 'boolean', description: '대화가 길어 지난 목록의 카드를 줄여 두었다(고른 항목은 말풍선으로 남아 있다)' },
         },
+      },
+      Rich: {
+        description: '정리된 나무 — 글자이거나 요소. 화면은 React 요소로만 그린다(innerHTML 을 쓰지 않는다). 이미지 src 는 모두 /runtime/v1/media',
+        oneOf: [
+          { type: 'string' },
+          {
+            type: 'object', required: ['t'], additionalProperties: false,
+            properties: {
+              t: { type: 'string', pattern: '^[a-z][a-z0-9]*$', description: '태그(남기는 태그만). yt 는 유튜브 섬네일 — 누르면 youtube-nocookie 로 재생' },
+              a: { type: 'object', additionalProperties: { type: 'string' }, description: '속성(class · src · alt · href 등 남기는 것만)' },
+              c: { type: 'array', items: { $ref: '#/components/schemas/Rich' } },
+            },
+          },
+        ],
       },
       Health: {
         type: 'object',

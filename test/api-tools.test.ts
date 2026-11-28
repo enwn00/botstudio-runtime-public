@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { fixture, serve, talk } from './helpers.ts';
+import { cardTexts, fixture, serve, talk } from './helpers.ts';
 import { setToolHosts } from '../src/engine/context.ts';
 import { setPrivateHosts } from '../src/fetch/safe-fetch.ts';
 
@@ -108,8 +108,9 @@ test('검색어 → 상품 목록(API 결과) → 고르면 상세와 링크 버
   const list = listed.messages.at(-1)!;
   assert.equal(list.type, 'list');
   assert.ok(list.type === 'list');
-  assert.deepEqual(list.items.map((it) => it.name), ['울 코트 01', '울 코트 02']);
-  assert.deepEqual(list.columns.map((c) => c.key), ['name', 'price', 'stock']);
+  // 옛 설정(칸 고르기)은 옛 모양 그대로 — 앞 두 칸을 「 · 」로 이어 굵게, 나머지는 「이름 값」
+  assert.deepEqual(cardTexts(list), ['울 코트 01 · KRW 500,000재고 구매 가능', '울 코트 02 · KRW 520,000재고 품절']);
+  assert.ok(!('items' in list) && !('columns' in list), '원래 항목 값은 응답에 싣지 않는다');
 
   const picked = await t.send({ type: 'pick', index: 0 });
   const mine = picked.messages.filter((m) => m.type === 'user').at(-1);
@@ -162,10 +163,12 @@ test('검색어의 개인정보는 가려서 보내고, 받은 목록은 20개 �
     const view = await t2.send({ type: 'form', values: { product_query: '아무거나' } });
     const list = view.messages.at(-1)!;
     assert.ok(list.type === 'list');
-    assert.equal(list.items.length, 20, '목록 노드가 보여 줄 수 있는 20개까지');
-    assert.ok(list.items.every((it) => it.name.length === 300 && !('extra' in it)));
-    assert.equal(list.items[0].price.length, 'https://img.example.test/'.length + 500, '주소는 300자에서 자르지 않는다');
-    assert.equal(list.items[1].price, '', '2,000자를 넘는 주소는 깨진 주소로 두지 않고 빈 값');
+    const cards = cardTexts(list);
+    assert.equal(cards.length, 20, '목록 노드가 보여 줄 수 있는 20개까지');
+    assert.ok(cards.every((text) => text.startsWith('x'.repeat(300) + ' · ') && !text.includes('x'.repeat(301))), '값은 300자까지');
+    assert.ok(cards[0].includes('https://img.example.test/' + 'a'.repeat(500) + '재고'), '주소는 300자에서 자르지 않는다');
+    assert.ok(cards[1].startsWith('x'.repeat(300) + ' · 재고'), '2,000자를 넘는 주소는 깨진 주소로 두지 않고 빈 값');
+    assert.ok(cards.every((text) => !text.includes('y')), '도구 정의에 없는 칸(extra)은 남기지 않는다');
   } finally { many = false; }
 });
 

@@ -1,6 +1,9 @@
 // 대화 실행 엔진. botstudio-runtime(대화 실행 서비스)과 botstudio-admin(테스트 탭)에 같은 사본이 있다 — 고칠 때는 두 곳을 같이 고친다.
 // 시나리오 중간에 온 질문은 문서로 답하고 하던 단계로 돌아온다.
 import { ENDABLE, listColumnsOf, partById, type ListItem } from './catalog.ts';
+import { foldOf, listRows, listSpec, pickValues, type ListLayout, type ListPick } from './list.ts';
+import { renderList } from '../render/list.ts';
+import { richBytes, type Rich } from '../render/rich.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
@@ -32,10 +35,13 @@ export interface Msg {
    * shown 은 화면에 보여 줄 인증번호 원문 — 문자를 보내지 않는 시험 방식(CODE_DELIVERY 'screen')에서만, 인증을 마치기 전까지만 둔다.
    */
   verify?: Record<string, { sent?: boolean; ok?: boolean; tries?: number; code?: string; to?: string; until?: number; sends?: number; shown?: string }>;
-  items?: ListItem[];
+  /** 목록: 누를 때 쓸 행(그린 항목만). 옛 대화에는 받은 항목 그대로만 있다(cards 없음 — 볼 때 옛 모양으로 그린다) */
+  items?: ListItem[] | Record<string, string>[];
   chosen?: number | null;
   done?: boolean;
   abandoned?: boolean;
+  /** 목록: 그린 결과 — 나중에 그래프를 고쳐도 대화 기록이 그때 모습 그대로 보이게 그린 것을 저장한다 */
+  list?: { title: string; layout: ListLayout; cols: number; fold: number; pick: ListPick; css: string; scope: string; cards: Rich[][]; names: string[]; links: string[]; compacted?: boolean };
 }
 
 export interface Session {
@@ -60,6 +66,11 @@ export interface Session {
   toolResults: Record<string, string>;
   /** 이 대화에서 언어 모델을 부른 횟수 — 대화당 비용 상한(knowledge/budget.ts)에 쓴다. 예전에 시작한 대화에는 없다 */
   usage?: { llm: number };
+  /**
+   * 바깥 가져오기를 하지 않는 대화 — 읽기 전용 데모의 미리보기(로그인하지 않은 방문자가 저장하지 않은 설정을 보낸다).
+   * 웹 콘텐츠 노드는 안내 카드만 내고, 이미지 주소는 서명하지 않는다(서버가 방문자가 고른 주소를 가져오지 않게)
+   */
+  offline?: boolean;
 }
 
 export function newSession(id: Session['id'], version: Session['version'], toolResults: Record<string, string>): Session {
@@ -92,7 +103,8 @@ export async function sessStart(s: Session, flowId: string | null) {
 }
 
 /** 한 노드를 실행한 결과 — 출구로 나가거나, 기다리거나, 끝나거나, 다른 흐름으로 넘어가거나(jump), 모듈을 부르거나(call), 모듈에서 돌아간다(ret) */
-type StepResult = { port?: string; wait?: boolean; end?: boolean; jump?: string; call?: string; ret?: string };
+/** quiet: 그 출구가 비어 있어도 「출구가 비어 있다」는 안내를 하지 않는다(그 노드가 이미 고객에게 안내 문구를 했다) */
+type StepResult = { port?: string; wait?: boolean; end?: boolean; jump?: string; call?: string; ret?: string; quiet?: boolean };
 const MAX_MODULE_DEPTH = 5;
 
 /** 실행 기록에서 흐름이 바뀐 자리를 남기는 종류들 — 「시작」 · 「흐름」은 `「이름」`, 「이동」은 `… → 「이름」`, 「모듈」은 `「이름」 부름 …` */
@@ -153,11 +165,21 @@ async function run(s: Session, flowId: string, nodeId: string) {
     tr(s, '출구', `${node.title} → ${r.port}`);
     const e = edgeFrom(g, node.id, r.port!);
     if (!e) {
-      if (!(ENDABLE[node.type] || []).includes(r.port!)) say(s, 'sys', `「${node.title}」의 「${r.port}」 출구가 비어 있어 대화가 끝났어요.`, { tone: 'warn' });
+      if (!r.quiet && !(ENDABLE[node.type] || []).includes(r.port!)) say(s, 'sys', `「${node.title}」의 「${r.port}」 출구가 비어 있어 대화가 끝났어요.`, { tone: 'warn' });
       s.wait = null; s.ended = true; s.endedIn = flow.kind; return;
     }
     node = g.nodes.find((n) => n.id === e.to);
   }
+}
+
+/**
+ * 노드 하나만 돌려 본다 — 관리자 설정 창의 미리보기(고객에게 보일 메시지). 출구는 따라가지 않고 나간 출구 이름만 돌려준다.
+ * 기다리는 노드(목록 · 폼 …)는 기다리는 채로 둔다
+ */
+export async function runOneNode(s: Session, flow: Flow, node: GNode): Promise<string | null> {
+  s.at = { flow: flow.id, node: node.id };
+  const r = await step(s, flow, node);
+  return r.port ?? null;
 }
 
 async function follow(s: Session, flowId: string, nodeId: string, port: string) {
@@ -218,9 +240,26 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       return { port: res };
     }
     case 'list': {
-      const data = s.vars[c.source];
-      if (!Array.isArray(data) || !data.length) return { port: '0건' };
-      s.msgs.push({ who: 'list', flow: flow.id, node: n.id, items: data as ListItem[], chosen: null, done: false });
+      const spec = listSpec(c, listColumnsOf);
+      const data = spec.from === 'manual' ? spec.rows : s.vars[spec.source];
+      // 원본이 배열이 아니면 「불러오지 못함」(옛 설정은 지금까지처럼 「0건」), 비었으면 「0건」. 정한 문구가 있으면 말하고 나간다
+      const missing = !Array.isArray(data);
+      if (missing || !data.length) {
+        const text = missing ? spec.failText : spec.emptyText;
+        if (text) say(s, 'bot', fill(s, text), { via });
+        tr(s, '목록', missing ? `원본 「${spec.source}」이 목록이 아님` : '항목 0개');
+        return { port: missing && spec.failExit ? '불러오지 못함' : '0건', quiet: !!text };
+      }
+      const scope = `l${s.msgs.length}`;
+      const drawn = renderList(spec, listRows(spec, data), s.vars, scope);
+      if (drawn.cssDropped) tr(s, '목록', 'CSS 가 검사에 걸려 기본 모양으로 그림');
+      if (drawn.rows.length < Math.min(data.length, spec.max || data.length)) tr(s, '목록', `크기 상한으로 ${drawn.rows.length}개만 그림`);
+      s.msgs.push({
+        who: 'list', flow: flow.id, node: n.id, items: drawn.rows, chosen: null, done: false,
+        list: { title: fill(s, spec.title).replace(/\(값 없음\)/g, ''), layout: spec.layout, cols: spec.cols, fold: foldOf(spec.layout, spec.cols), pick: spec.pick, css: drawn.css, scope, cards: drawn.cards, names: drawn.names, links: drawn.links },
+      });
+      compactRich(s);
+      if (spec.pick !== 'next') return { port: '다음' };
       s.wait = { type: 'list', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
     }
     case 'doc': {
@@ -574,13 +613,38 @@ export async function checkCode(s: Session, mi: number, key: string, code: strin
 }
 
 export async function pickItem(s: Session, mi: number, j: number) {
-  const m = s.msgs[mi], it = m.items![j];
+  const m = s.msgs[mi], row = m.items![j] as Record<string, string>;
   const n = gOf(s, flowById(m.flow!)!).nodes.find((x) => x.id === m.node)!;
+  const spec = listSpec(n.cfg, listColumnsOf);
   m.chosen = j; m.done = true;
-  if (n.cfg.saveTo) s.vars[n.cfg.saveTo] = it.no;
-  // 고른 것을 「나」의 말풍선으로 남긴다 — 예약은 지점 · 회의실 · 일시, 그 밖의 목록은 첫 칸(예: 상품명)
-  const first = listColumnsOf(n.cfg.source)[0]?.[0];
-  say(s, 'me', n.cfg.source === 'reservations' ? `${it.branch} ${it.room} · ${it.when}` : String((first && it[first]) || it.no));
+  // 고른 번호(saveTo)와, 누른 항목의 값 전부({접두어}_{칸}) · 매핑. 다시 고르면 모든 칸을 다시 쓴다(없는 값은 빈 값)
+  const picked = pickValues(spec, row);
+  Object.assign(s.vars, picked);
+  if (Object.keys(picked).length) tr(s, '고름', Object.entries(picked).map(([k, v]) => `${k}=${v}`).join(', ').slice(0, 300));
+  // 고른 것을 「나」의 말풍선으로 남긴다(끌 수 있다) — 옛 설정의 예약 목록은 지점 · 회의실 · 일시, 그 밖은 말풍선에 쓸 칸(기본 첫 칸)
+  if (spec.echo) {
+    const legacyReservation = spec.legacy && n.cfg.source === 'reservations';
+    say(s, 'me', legacyReservation ? `${row.branch} ${row.room} · ${row.when}` : String(row[spec.echoField] || row.no || j + 1));
+  }
   s.wait = null;
   await follow(s, m.flow!, m.node!, '고름');
+}
+
+/**
+ * 대화 하나에 쌓이는 그린 결과(목록 카드 · 웹 본문)의 상한. 넘치면 오래된 것부터 줄인다 — 목록은 카드를 비우고(고른 항목은 말풍선으로 남아 있다),
+ * 웹 본문은 입구 카드만 남긴다(웹 콘텐츠 노드가 붙으면). 대화 상태는 DB 의 JSON 칸 하나에 저장되고, 대화 기록 · 통계가 상태 전체를 읽는다.
+ */
+export const SESSION_RICH_BUDGET = 192 * 1024;
+export function compactRich(s: Session): void {
+  const sizeOf = (m: Msg) => (m.list ? richBytes(m.list.cards) + m.list.css.length + richBytes(m.items ?? []) : 0);
+  let total = s.msgs.reduce((sum, m) => sum + sizeOf(m), 0);
+  for (const [i, m] of s.msgs.entries()) {
+    if (total <= SESSION_RICH_BUDGET) break;
+    // 지금 기다리는 목록과 방금 그린 것은 줄이지 않는다
+    if (!m.list || m.list.compacted || s.wait?.m === i || i === s.msgs.length - 1) continue;
+    const before = sizeOf(m);
+    m.list = { ...m.list, cards: [], names: [], links: [], css: '', compacted: true };
+    if (m.done) m.items = [];
+    total -= before - sizeOf(m);
+  }
 }

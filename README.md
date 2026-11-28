@@ -42,7 +42,9 @@
 | GET | `/internal/bots/{botId}/release` | 지금 고객에게 나가는 릴리스 번호 |
 | GET | `/internal/bots` | 가진 봇과 지금 릴리스 — 설계 서비스가 지운 봇을 찾아 내릴 때 본다 |
 | DELETE | `/internal/bots/{botId}` | 봇 내리기 — 릴리스를 모두 지운다 |
-| POST | `/internal/preview/sessions` · `/internal/preview/sessions/{id}/input` | 미리보기 대화(관리자 테스트 탭) — 초안 스냅샷과 시험 상황으로 같은 엔진을 돌리고, 실행 기록 · 변수 · 지금 노드를 함께 돌려준다. DB 에 남기지 않는다 |
+| POST | `/internal/preview/sessions` · `/internal/preview/sessions/{id}/input` | 미리보기 대화(관리자 테스트 탭) — 초안 스냅샷과 시험 상황으로 같은 엔진을 돌리고, 실행 기록 · 변수 · 지금 노드를 함께 돌려준다. DB 에 남기지 않는다. `fetch: false` 면(읽기 전용 데모 — 설계 서비스가 붙인다) 바깥 가져오기를 하지 않고 이미지 주소도 서명하지 않는다 |
+| POST | `/internal/preview/node` | 노드 하나의 미리보기(목록 설정 창) — 저장하기 전의 설정(`node`)과 시험 값(`vars`, 목록이면 원본 변수에 보기 항목)으로 고객에게 보일 메시지와 나간 출구. 출구는 따라가지 않는다 |
+| POST | `/internal/preview/tool` | 등록 도구 시험 호출(목록 설정 창의 「도구로 불러오기」) — 저장된 봇 설정의 도구를 시험 값으로 실제로 부르고 결과 갈래 · 변수를 돌려준다(개인정보는 가려서 보낸다) |
 | POST | `/internal/preview/classify` | 문장 여러 개를 어디로 보낼지(의도 테스트 · 평가 세트 · 빠른 메뉴 확인). 언어 모델은 부르지 않는다 |
 | POST | `/internal/preview/knowledge` | 검색 시험(지식 화면) — 찾은 조각마다 뜻 · 낱말 · 섞은 점수와 만든 답 |
 | GET | `/internal/bots/{botId}/sessions?limit=30` | 대화 기록 목록 — 고객이 한 번이라도 입력한 대화를 최근에 바뀐 순으로(100개까지). 처음 한 말 · 지나간 흐름 · 결과(`waiting` · `done` · `handoff` · `doc` · `answered` · `missed` · `limited`) |
@@ -61,7 +63,8 @@ src/config.ts        환경 값 읽기 · 검사
 src/app.ts           HTTP 경로와 입력 읽기(buildApp 이 저장소 · 비밀 · 호출 제한을 받는다)
 src/rate-limit.ts    대화 API 호출 제한(고정 창)
 src/session-sweeper.ts  오래된 대화 세션 정리
-src/conversation.ts  입력 하나를 엔진에 넘기고, 고객 화면이 그릴 모양으로 바꾸기
+src/conversation.ts  입력 하나를 엔진에 넘기고, 고객 화면이 그릴 모양으로 바꾸기(이미지 주소는 여기서 서명한다)
+src/render/          그리기 — 정리된 나무(rich: 화면에 넘기는 모양 · 이미지 서명), 목록(list: 항목 틀 정리 · {자리} 채우기 · CSS 범위 묶기)
 src/snapshot.ts      공개 스냅샷의 모양 검사, 엔진용 봇으로 바꾸기
 src/store/           저장소 — store(모양) · memory(테스트) · mysql
 src/engine/          대화 엔진과 추론(아래 참고)
@@ -80,6 +83,16 @@ docker/              개발용 이미지 · entrypoint
 `src/engine/` 은 화면(브라우저)에 있던 엔진 · 추론 코드를 가져온 것입니다. 관리자 테스트 탭이 미리보기 대화를 부르게 바꾼 뒤(R4) **대화 엔진은 여기에만 있습니다.** 관리자 페이지에는 편집기가 쓰는 부분(그래프 · 노드 · 검사 규칙 · 엔터티 뽑기)만 사본으로 남았고, `botstudio-docker/scripts/check-shared-code.sh` 가 두 사본이 같은지 봅니다.
 
 엔진은 문서 검색 · 언어 모델을 기다리므로 async 입니다. 「지금 처리하는 봇」과 지식은 `context.ts` 의 `AsyncLocalStorage` 에 두어, 기다리는 동안 들어온 다른 요청과 섞이지 않습니다.
+
+### 목록 노드
+
+설정은 `src/engine/list.ts` 가 한 모양(`ListSpec`)으로 읽습니다(관리자 페이지에 같은 사본, 설계 서비스의 `ListRules.php` 가 같은 저장 규칙).
+- **옛 설정**(`source` · `title` · `columns` · `saveTo`, 틀 없음)은 그대로 돕니다: 옛 모양(앞 두 칸 굵게 · 나머지 작게), 출구 고름 · 0건, 고른 번호만 `saveTo` 에, 예약 목록의 말풍선.
+- 데이터: 목록 변수(등록 도구 · 예시 도구가 담아 둔 것 — 칸은 도구 정의에서) 또는 직접 입력(필드 틀 + 항목 1~20개).
+- 모양: 세로 목록 · 가로로 넘기기 · 바둑판(2~4칸). 항목 하나의 HTML 과 CSS 는 관리자가 쓴다. 틀은 parse5 로 읽어 남길 태그(div span p br b strong em i u small img ul ol li table … hr) · 속성(class, img 의 src · alt)만으로 나무를 새로 만들고, 값은 글자로만 넣는다(`src/render/list.ts`). `{칸}` 은 항목 값 → 전역 변수 → 빈 값, img src 는 항목 값만. CSS 는 주석을 걷고 검사한 뒤 다시 써서 선택자마다 `[data-lst="범위"]` 안으로 묶는다.
+- 값 가공: 코드 값 바꾸기(표) · 금액 형식(쉼표 + 뒤에 붙일 글자) → `{칸_label}`. 보여 줄 개수(0 = 전부, 최대 20), 접기(세로 5개씩 · 바둑판 3줄씩)는 화면이 `fold` 대로.
+- 누르면: 고르기(한 번, 「고름」 출구 · 고른 번호 · 누른 값 전부 `{접두어}_{칸}` · 값 → 변수 매핑 · 말풍선 켬/끔) · 링크 열기(새 창, 여러 번) · 보여 주기만. 비었을 때 · 불러오지 못했을 때 문구와 출구.
+- 그린 결과(카드 · CSS · 행)를 대화 상태에 저장해, 나중에 그래프를 고쳐도 대화 기록이 그때 모습 그대로 보입니다. 이 기능 전의 대화(받은 항목만 있음)는 읽을 때 옛 모양으로 그립니다. 크기 상한: 카드 24KB · 행 16KB(넘치면 뒤 항목부터), 대화 하나 192KB(넘치면 오래된 목록의 카드부터 줄임). MySQL 에서는 그린 결과를 `sessions.rich` 칸에 따로 두어 대화 기록 목록 · 통계가 읽지 않습니다.
 
 ### 시나리오 + 지식(RAG) — 고객의 말 한마디
 

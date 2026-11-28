@@ -2,7 +2,11 @@
 // 계약은 botstudio-docker/docs/설계_MSA_전환.md 의 계약 1(공개 스냅샷) · 계약 2(대화 API)다.
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
-import { apply, classifyTexts, NotApplicable, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
+import { apply, classifyTexts, NotApplicable, previewNode, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
+import { maskForModel } from './knowledge/text.ts';
+import { withBot, toolHttp } from './engine/context.ts';
+import { partById } from './engine/catalog.ts';
+import type { GNode } from './engine/types.ts';
 import { CODE_DELIVERY, CODE_TTL_MS, setHashKey, setToolHosts } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
@@ -270,7 +274,8 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const from = typeof body.from === 'string' && body.from ? body.from : null;
       if (from && !bot.flows.some((f) => f.id === from)) return fail(reply, 422, `시작할 흐름 「${from}」이 스냅샷에 없습니다.`);
       const snapshot = body.snapshot as Snapshot;
-      const record = previews.create(bot, await startPreview(bot, from, toolResults, knowledgeOf(snapshot)), snapshot);
+      // fetch: false — 읽기 전용 데모(설계 서비스가 붙인다). 웹 콘텐츠를 가져오지 않고 이미지 주소도 서명하지 않는다
+      const record = previews.create(bot, await startPreview(bot, from, toolResults, knowledgeOf(snapshot), body.fetch === false), snapshot);
       return reply.code(201).send({ sessionId: record.id, ...view(bot, record.state, { debug: true }) });
     });
 
@@ -295,6 +300,41 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
         record.busy = false;
       }
       return view(record.bot, record.state, { debug: true });
+    });
+
+    // 노드 하나의 미리보기 — 목록 · 웹 콘텐츠 설정 창. 저장하기 전의 설정과 시험 값으로 고객에게 보일 메시지를 돌려준다
+    internal.post('/preview/node', { bodyLimit: RELEASE_BODY_LIMIT }, async (request, reply) => {
+      const body = bodyOf(request.body);
+      const errors = snapshotErrors(body.snapshot, { preview: true });
+      if (errors.length) return fail(reply, 422, '미리보기 스냅샷의 모양이 맞지 않습니다.', errors);
+      const node = body.node as GNode | undefined;
+      if (!node || typeof node !== 'object' || !['list', 'web'].includes(String(node.type)) || typeof node.cfg !== 'object' || node.cfg === null) return fail(reply, 422, 'node 는 목록 · 웹 콘텐츠 노드여야 합니다({ type, cfg }).');
+      const vars = typeof body.vars === 'object' && body.vars !== null && !Array.isArray(body.vars) ? body.vars as Record<string, unknown> : {};
+      const snapshot = body.snapshot as Snapshot;
+      const one: GNode = { id: String(node.id || 'preview'), type: node.type, title: String(node.title || '미리보기'), cfg: node.cfg, x: 0, y: 0 };
+      const { view: shown, port } = await previewNode(toBot(snapshot), one, vars, knowledgeOf(snapshot), body.fetch === false);
+      return { messages: shown.messages, port, trace: shown.debug.trace };
+    });
+
+    // 등록 도구 시험 호출 — 목록 설정 창이 도구가 실제로 돌려주는 항목으로 미리 볼 때. 도구 정의는 저장된 봇 설정(스냅샷)에서만 읽는다
+    internal.post('/preview/tool', { bodyLimit: RELEASE_BODY_LIMIT }, async (request, reply) => {
+      const body = bodyOf(request.body);
+      const errors = snapshotErrors(body.snapshot, { preview: true });
+      if (errors.length) return fail(reply, 422, '미리보기 스냅샷의 모양이 맞지 않습니다.', errors);
+      const inputs = typeof body.inputs === 'object' && body.inputs !== null && !Array.isArray(body.inputs) ? body.inputs as Record<string, unknown> : {};
+      return withBot(toBot(body.snapshot as Snapshot), async () => {
+        const part = partById(String(body.tool ?? ''));
+        if (!part || !part.call) return fail(reply, 422, `등록된 API 도구 「${String(body.tool ?? '')}」가 없습니다.`);
+        const given = Object.fromEntries(part.inputs.map((i) => [i.label, maskForModel(String(inputs[i.label] ?? ''))]));
+        const miss = part.inputs.find((i) => i.req && !given[i.label]);
+        if (miss) return fail(reply, 422, `필수 입력 「${miss.label}」에 시험 값을 넣어 주세요.`);
+        try {
+          const out = await part.call(given, toolHttp);
+          return { result: out.result, vars: out.vars };
+        } catch (error) {
+          return { result: '시스템 오류', vars: {}, why: error instanceof Error ? error.message : String(error) };
+        }
+      });
     });
 
     // 검색 시험 — 관리자 지식 화면. 찾은 조각(뜻 · 낱말 · 섞은 점수)과 만든 답을 함께 돌려준다

@@ -44,7 +44,7 @@ export interface Store {
   saveSession(record: SessionRecord): Promise<void>;
   /**
    * 이 봇의 대화 가운데 고객이 한 번이라도 입력한 것을, 최근에 바뀐 순으로 limit 개까지(대화 기록 화면).
-   * sinceMs 를 주면 그 뒤에 바뀐 것만(통계)
+   * sinceMs 를 주면 그 뒤에 바뀐 것만(통계). 그린 결과(목록 카드 · 행)는 빠질 수 있다(MySQL 은 읽지 않는다) — 요약 · 통계에만 쓴다
    */
   recentSessions(botId: string, limit: number, sinceMs?: number): Promise<SessionRecord[]>;
   /** 마지막으로 바뀐 지 idleMs 가 넘은 대화 세션을 지운다. 지운 수를 돌려준다 */
@@ -64,4 +64,27 @@ export interface Store {
   /** 그날의 종류별 사용량 */
   daily(day: string): Promise<Record<string, number>>;
   close(): Promise<void>;
+}
+
+/**
+ * 대화 상태에서 그린 결과(목록 카드 · 행)를 떼어 낸다 — 저장소는 이것을 다른 칸에 두어, 대화 기록 목록 · 통계(상태를 수백~천 개 읽는다)가 무거운 부분을 읽지 않게 한다.
+ * 떼어 낸 것은 메시지 순번 → 그 메시지의 list · items. 떼어 낼 것이 없으면 null
+ */
+export function splitRich(state: Session): { light: Session; rich: Record<string, { list?: unknown; items?: unknown }> | null } {
+  const rich: Record<string, { list?: unknown; items?: unknown }> = {};
+  const msgs = state.msgs.map((m, i) => {
+    if (m.who !== 'list' || (!m.list && !m.items)) return m;
+    rich[i] = { ...(m.list ? { list: m.list } : {}), ...(m.items ? { items: m.items } : {}) };
+    const rest = { ...m };
+    delete rest.list;
+    delete rest.items;
+    return rest;
+  });
+  return Object.keys(rich).length ? { light: { ...state, msgs }, rich } : { light: state, rich: null };
+}
+
+/** 떼어 둔 그린 결과를 다시 붙인다 */
+export function joinRich(light: Session, rich: Record<string, { list?: unknown; items?: unknown }> | null | undefined): Session {
+  if (!rich) return light;
+  return { ...light, msgs: light.msgs.map((m, i) => (rich[i] ? { ...m, ...rich[i] } as typeof m : m)) };
 }
