@@ -32,33 +32,48 @@ export type ListItem = Record<string, string> & { no: string };
 /** 실제로 부르는 도구의 결과 — result 는 도구의 출구 이름 */
 export interface PartCall { result: string; vars: Record<string, unknown> }
 
-/** 등록 도구가 받아 오는 목록의 최대 개수와 값 하나의 최대 길이 — 바깥 API 가 많이 · 길게 돌려줘도 대화 상태를 키우지 않는다 */
-const MAX_ITEMS = 10;
+/**
+ * 등록 도구가 받아 오는 목록의 상한 — 바깥 API 가 많이 · 길게 돌려줘도 대화 상태를 키우지 않는다.
+ * 목록은 목록 노드가 보여 줄 수 있는 만큼(20개), 값 하나는 300자. 다만 주소(http(s)로 시작하는 값)는 잘리면 깨진 주소가 되므로
+ * 자르지 않고, 2,000자를 넘으면 빈 값으로 둔다. 목록 하나의 JSON 은 32KB 까지 — 넘치면 뒤 항목부터 덜어 낸다.
+ */
+export const TOOL_MAX_ITEMS = 20;
 const MAX_VALUE = 300;
-const TOOL_TIMEOUT_MS = 3000;
-const clip = (v: unknown): string => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, MAX_VALUE);
+const MAX_URL = 2000;
+const MAX_LIST_BYTES = 32 * 1024;
+/** 바깥 호출 — 실행 서비스가 넣어 준다(안전한 가져오기: 허용 호스트 · 사설 주소 · 리다이렉트 · 시간 · 크기). 실패는 예외 */
+export type ToolHttp = (req: { method: 'GET' | 'POST'; url: string; body?: string }) => Promise<{ status: number; data: unknown }>;
+const clip = (v: unknown): string => {
+  const text = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  if (/^https?:\/\//i.test(text)) return text.length > MAX_URL ? '' : text;
+  return text.slice(0, MAX_VALUE);
+};
+const byteLength = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
 /** 응답에서 점으로 이은 경로의 값(비우면 전체) */
 export const pathGet = (data: unknown, path: string | undefined): unknown =>
   String(path || '').split('.').filter(Boolean).reduce<unknown>((v, k) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined), data);
 
-/** 등록 도구를 부른다. allow 는 부를 수 있는 주소인지(실행 서비스의 호스트 허용 목록) */
-async function callTool(t: ApiTool, inputs: Record<string, string>, allow: (url: string) => boolean): Promise<PartCall> {
+/** 등록 도구를 부른다. http 는 실행 서비스의 안전한 가져오기(허용 호스트만) */
+async function callTool(t: ApiTool, inputs: Record<string, string>, http: ToolHttp): Promise<PartCall> {
   const url = t.url.replace(/\{([^{}]+)\}/g, (_m, k: string) => encodeURIComponent(inputs[k] ?? ''));
-  if (!/^https?:\/\//.test(url) || !allow(url)) return { result: '시스템 오류', vars: {} };
   const body = t.method === 'POST' ? String(t.body || '{}').replace(/\{([^{}]+)\}/g, (_m, k: string) => JSON.stringify(inputs[k] ?? '').slice(1, -1)) : undefined;
-  const res = await fetch(url, { method: t.method, body, signal: AbortSignal.timeout(TOOL_TIMEOUT_MS), headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) } });
+  const res = await http({ method: t.method, url, body });
   if (res.status === 404) return { result: '대상 없음', vars: {} };
-  if (!res.ok) return { result: '시스템 오류', vars: {} };
-  const data: unknown = await res.json();
+  if (res.status < 200 || res.status >= 300) return { result: '시스템 오류', vars: {} };
+  const data = res.data;
   const vars: Record<string, unknown> = {};
   let empty = false, firstList = true;
   for (const o of t.outputs) {
     const v = pathGet(data, o.path);
     if (o.type === 'list') {
-      const items = (Array.isArray(v) ? v : []).slice(0, MAX_ITEMS).map((it) => ({
-        ...Object.fromEntries((o.columns || []).map((c) => [c.key, clip(pathGet(it, c.key))])),
-        no: clip(pathGet(it, o.idPath || 'id')),
-      }));
+      const items: ListItem[] = [];
+      let size = 2;
+      for (const it of (Array.isArray(v) ? v : []).slice(0, TOOL_MAX_ITEMS)) {
+        const row = { ...Object.fromEntries((o.columns || []).map((c) => [c.key, clip(pathGet(it, c.key))])), no: clip(pathGet(it, o.idPath || 'id')) } as ListItem;
+        size += byteLength(row) + 1;
+        if (size > MAX_LIST_BYTES) break;
+        items.push(row);
+      }
       vars[o.key] = items;
       if (firstList) { empty = items.length === 0; firstList = false; }
     } else vars[o.key] = o.type === 'number' ? Number(v) || 0 : clip(v);
@@ -73,9 +88,9 @@ export function toolPart(t: ApiTool): Part {
     inputs: t.inputs.map((i) => ({ label: i.label, req: i.req })),
     outputs: t.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })),
     results: ['성공', '대상 없음', '시스템 오류'],
-    dev: [`${t.method} ${t.url}`, ...(t.body ? [`본문: ${t.body}`] : []), ...t.outputs.map((o) => `${o.key} ← $.${o.path || ''}${o.type === 'list' ? `[*] (고르면 ${o.idPath || 'id'})` : ''}`), '2xx 성공(첫 목록이 비면 대상 없음) · 404 대상 없음 · 그 밖 · 3초 초과 시스템 오류'],
+    dev: [`${t.method} ${t.url}`, ...(t.body ? [`본문: ${t.body}`] : []), ...t.outputs.map((o) => `${o.key} ← $.${o.path || ''}${o.type === 'list' ? `[*] (고르면 ${o.idPath || 'id'})` : ''}`), '2xx 성공(첫 목록이 비면 대상 없음) · 404 대상 없음 · 그 밖 · 3초 초과 · 1MB 초과 · 허용 호스트 밖(리다이렉트 포함) 시스템 오류', `목록은 ${TOOL_MAX_ITEMS}개 · 값 300자(주소는 2,000자) · 32KB 까지`],
     mock: () => Object.fromEntries(t.outputs.map((o) => [o.key, o.type === 'list' ? [] : o.type === 'number' ? 0 : ''])),
-    call: (inputs, allow) => callTool(t, inputs, allow),
+    call: (inputs, http) => callTool(t, inputs, http),
     custom: true,
   };
 }
@@ -93,9 +108,9 @@ export interface Part {
   mock: (vars: Record<string, unknown>) => Record<string, unknown>;
   /**
    * 있으면 실행 서비스가 흉내 값 대신 이것을 부른다(입력은 노드에 이은 변수의 값, 입력 이름이 열쇠). 실패는 「시스템 오류」.
-   * allow 는 부를 수 있는 주소인지 — 실행 서비스의 호스트 허용 목록(TOOL_ALLOWED_HOSTS)
+   * http 는 실행 서비스의 안전한 가져오기 — 허용 호스트(TOOL_ALLOWED_HOSTS)만, 리다이렉트마다 다시 검사한다
    */
-  call?: (inputs: Record<string, string>, allow: (url: string) => boolean) => Promise<PartCall>;
+  call?: (inputs: Record<string, string>, http: ToolHttp) => Promise<PartCall>;
   /** 관리자가 등록한 도구인지 */
   custom?: boolean;
 }

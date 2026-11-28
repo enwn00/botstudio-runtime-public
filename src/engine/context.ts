@@ -3,7 +3,9 @@
 // 그래서 「지금 봇」을 모듈 전역 변수가 아니라 AsyncLocalStorage 에 둔다 — 동시에 들어온 다른 요청과 섞이지 않는다.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import type { ToolHttp } from './catalog.ts';
 import type { Bot } from './types.ts';
+import { fetchSafe } from '../fetch/safe-fetch.ts';
 
 /**
  * 문서에서 찾은 답 하나.
@@ -57,9 +59,22 @@ export const flowById = (id: string) => curBot().flows.find((f) => f.id === id);
 let toolHosts: string[] = [];
 /** 등록 API 도구가 부를 수 있는 호스트(설정 TOOL_ALLOWED_HOSTS). 서버가 뜰 때 한 번 정한다 — 비어 있으면 아무 데도 부르지 않는다 */
 export const setToolHosts = (hosts: string[]) => { toolHosts = hosts.map((h) => h.trim().toLowerCase()).filter(Boolean); };
-/** 이 주소를 부를 수 있는지 — http(s) 이고 호스트(포트 빼고)가 허용 목록에 있어야 한다 */
-export const toolUrlAllowed = (url: string): boolean => {
-  try { const u = new URL(url); return /^https?:$/.test(u.protocol) && toolHosts.includes(u.hostname.toLowerCase()); } catch { return false; }
+/** 도구 호출의 시간 · 크기 상한 */
+const TOOL_CONNECT_MS = 3000;
+const TOOL_TIMEOUT_MS = 3000;
+const TOOL_MAX_BYTES = 1024 * 1024;
+/**
+ * 등록 도구의 바깥 호출 — 허용 호스트만(리다이렉트한 곳도 다시 검사), 사설 주소는 FETCH_PRIVATE_HOSTS 에 있는 호스트만,
+ * 3초 · 1MB, JSON 만. 실패는 예외(엔진이 「시스템 오류」로 본다)
+ */
+export const toolHttp: ToolHttp = async ({ method, url, body }) => {
+  const res = await fetchSafe(url, {
+    hosts: toolHosts, method, body, connectTimeoutMs: TOOL_CONNECT_MS, timeoutMs: TOOL_TIMEOUT_MS, maxBytes: TOOL_MAX_BYTES,
+    types: (type) => type === 'application/json' || type.endsWith('+json') || type === 'text/json' || type === 'text/plain',
+    headers: { accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+  });
+  if (res.status < 200 || res.status >= 300) return { status: res.status, data: null };
+  return { status: res.status, data: JSON.parse(res.bytes.toString('utf8')) as unknown };
 };
 
 let hashKey = '';

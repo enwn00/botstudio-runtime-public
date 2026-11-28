@@ -8,6 +8,8 @@ import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
 import type { Session } from './engine/engine.ts';
+import { mediaTarget, openMedia, setMediaKey } from './fetch/media.ts';
+import { FetchError, setPrivateHosts } from './fetch/safe-fetch.ts';
 import { openapi } from './openapi.ts';
 import { PreviewSessions, type PreviewOptions } from './preview.ts';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
@@ -36,6 +38,10 @@ export interface AppOptions {
   keepReleases?: number;
   /** 등록 API 도구가 부를 수 있는 호스트(TOOL_ALLOWED_HOSTS). 비어 있으면 아무 데도 부르지 않는다 */
   toolAllowedHosts?: string[];
+  /** 사설 주소로 가도 되는 호스트(FETCH_PRIVATE_HOSTS) — 도구 호출 · 이미지 대신 받기 · 웹 콘텐츠 공통. 비어 있으면 사설 주소로는 아무 데도 가지 않는다 */
+  fetchPrivateHosts?: string[];
+  /** 이미지 대신 받기(/v1/media) 호출 제한 — 대화 API 와 따로 센다. 없으면 제한하지 않는다 */
+  mediaRateLimit?: RateLimitOptions;
 }
 
 /** 안 쓰는 벡터는 만든 지 이만큼 지난 것만 지운다 — 막 임베딩했지만 릴리스가 아직 저장되지 않은 조각을 지우지 않게 */
@@ -114,7 +120,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [] }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -126,6 +132,9 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
   // 휴대폰 번호의 대조 값을 만드는 열쇠 — 내부 비밀에서 갈라 쓴다(같은 값을 다른 용도로 그대로 쓰지 않는다)
   setHashKey('phone-key:' + internalSecret);
   setToolHosts(toolAllowedHosts);
+  setPrivateHosts(fetchPrivateHosts);
+  // 이미지 대신 받기 주소의 서명 열쇠 — 이것도 내부 비밀에서 갈라 쓴다(내부 비밀을 바꾸면 이미 열려 있던 화면의 이미지만 깨진다)
+  setMediaKey('media-key:' + internalSecret);
 
   // 스냅샷을 엔진용 봇으로 바꾼 것을 잠깐 들고 있는다(봇 · 릴리스가 같으면 내용이 같다)
   const bots = new Map<string, Bot>();
@@ -312,6 +321,42 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       return { results: await classifyTexts(toBot(snapshot), texts, knowledge.knowledgeFor(snapshot, { generate: false })) };
     });
   }, { prefix: '/internal' });
+
+  /* ── 이미지 대신 받기: 목록 · 웹 콘텐츠의 바깥 이미지. 실행 서비스가 서명한 주소만 받는다. 호출 제한은 대화 API 와 따로 센다(목록 하나에 이미지가 20장일 수 있다) ── */
+  app.register(async (media) => {
+    if (mediaRateLimit) {
+      const limiter = new RateLimiter(mediaRateLimit);
+      media.addHook('onRequest', async (request, reply) => {
+        const decision = limiter.take(request.ip);
+        if (!decision.allowed) {
+          reply.header('retry-after', String(decision.retryAfterSeconds));
+          return fail(reply, 429, '잠시 요청이 너무 많아요. 조금 뒤에 다시 시도해 주세요.');
+        }
+      });
+    }
+    media.get<{ Querystring: { u?: string; s?: string } }>('/media', async (request, reply) => {
+      const url = mediaTarget(request.query.u, request.query.s);
+      if (!url) return fail(reply, 404, '이미지를 찾을 수 없어요.');
+      let got;
+      try {
+        got = await openMedia(url);
+      } catch (error) {
+        request.log.info(`이미지를 대신 받지 못했습니다: ${error instanceof FetchError ? error.message : String(error)}`);
+        return fail(reply, 502, '이미지를 불러오지 못했어요.');
+      }
+      if (got.status < 200 || got.status >= 300) {
+        got.body.resume();
+        return fail(reply, 502, '이미지를 불러오지 못했어요.');
+      }
+      // 이미지로만 쓰이게 한다 — 주소를 직접 열어도 스크립트가 돌지 않고(sandbox), 다른 사이트가 끌어다 쓰지 못한다(CORP)
+      reply
+        .header('content-type', got.type)
+        .header('cache-control', 'public, max-age=86400')
+        .header('content-security-policy', "default-src 'none'; sandbox")
+        .header('cross-origin-resource-policy', 'same-site');
+      return reply.send(got.body);
+    });
+  }, { prefix: '/v1' });
 
   /* ── 대화 API: 챗봇 페이지가 부른다. 로그인 없이 열려 있으므로 고객 주소마다 호출 수를 제한한다 ── */
   app.register(async (v1) => {

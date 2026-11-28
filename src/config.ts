@@ -32,6 +32,13 @@ export interface Config {
   demoNotice: string;
   /** 관리자가 등록한 API 도구가 부를 수 있는 호스트. 비어 있으면 아무 데도 부르지 않는다(「시스템 오류」) */
   toolAllowedHosts: string[];
+  /**
+   * 사설 · 내부 주소로 가도 되는 호스트(도구 호출 · 이미지 대신 받기 · 웹 콘텐츠 공통). 비어 있으면 사설 주소로는 아무 데도 가지 않는다.
+   * 개발용 목업(host.docker.internal)처럼 운영자가 일부러 여는 곳만 넣는다
+   */
+  fetchPrivateHosts: string[];
+  /** 이미지 대신 받기(/v1/media)를 한 사람(주소)이 1분에 부를 수 있는 횟수. 0 이면 제한하지 않는다 */
+  mediaRateLimitPerMinute: number;
 }
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -80,6 +87,9 @@ function timeZone(env: NodeJS.ProcessEnv): string {
   try { new Intl.DateTimeFormat('en-CA', { timeZone: raw }); } catch { throw new Error(`USAGE_TIMEZONE 은 Asia/Seoul 같은 시간대 이름이어야 합니다(지금 값: ${raw}).`); }
   return raw;
 }
+
+/** 쉼표로 이은 호스트 목록 */
+const hostList = (raw: string | undefined): string[] => (raw ?? '').split(',').map((h) => h.trim()).filter(Boolean);
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const internalSecret = env.INTERNAL_SECRET ?? '';
@@ -134,6 +144,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       timeZone: timeZone(env),
     },
     demoNotice: demoNotice(env),
-    toolAllowedHosts: (env.TOOL_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean),
+    toolAllowedHosts: hostList(env.TOOL_ALLOWED_HOSTS),
+    fetchPrivateHosts: hostList(env.FETCH_PRIVATE_HOSTS),
+    mediaRateLimitPerMinute: wholeNumber(env, 'MEDIA_RATE_LIMIT_PER_MINUTE', 600),
   };
 }
