@@ -1,0 +1,125 @@
+// 상품 조회 도구(product_search · product_detail)와 링크 버튼 — 도구가 실제 API 를 부르고, 목록 → 상세 → 링크로 이어지는지 본다.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { fixture, serve, talk } from './helpers.ts';
+
+let api: Server;
+let down = false;
+const ITEMS = [
+  { no: '101', name: '울 코트 01', price: 'KRW 500,000', stock: '구매 가능', category: '아우터' },
+  { no: '102', name: '울 코트 02', price: 'KRW 520,000', stock: '품절', category: '아우터' },
+];
+
+before(async () => {
+  api = createServer((req, res) => {
+    if (down) { res.writeHead(500).end(); return; }
+    const url = new URL(req.url ?? '/', 'http://x');
+    const json = (status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    if (url.pathname === '/products') {
+      const q = url.searchParams.get('q') ?? '';
+      const items = q.includes('코트') ? ITEMS : [];
+      return json(200, { items, total: items.length });
+    }
+    if (url.pathname === '/products/101') return json(200, { ...ITEMS[0], material: '모 100', info: '레귤러 핏', care: '드라이클리닝', url: 'https://shop.example.test/products/101' });
+    json(404, { error: 'not found' });
+  });
+  await new Promise<void>((r) => api.listen(0, '127.0.0.1', r));
+  process.env.SHOP_API_URL = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+});
+after(() => { delete process.env.SHOP_API_URL; api.close(); });
+
+/** 시작 인사 → [상품 찾기] → 검색어 폼 → 검색 → 목록 → 상세 → 링크 버튼 */
+function productSnapshot() {
+  const snap = fixture();
+  const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
+  const welcome = {
+    id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1,
+    graph: {
+      nodes: [
+        { id: 'w1', type: 'start', title: '대화 시작', cfg: { event: '대화방이 열릴 때' } },
+        { id: 'w2', type: 'choice', title: '메뉴', cfg: { text: '무엇을 도와드릴까요?', options: [{ label: '상품 찾기' }], saveTo: 'menu' } },
+        { id: 'w3', type: 'jump', title: '상품 찾기로', cfg: { flow: 'f_product' } },
+      ],
+      edges: [e('we1', 'w1', '다음', 'w2'), e('we2', 'w2', '상품 찾기', 'w3')],
+    },
+  };
+  const product = {
+    id: 'f_product', name: '상품 찾기', kind: '일반', active: true, ver: 1,
+    graph: {
+      nodes: [
+        { id: 'p1', type: 'start', title: '시작', cfg: { intent: '' } },
+        { id: 'p2', type: 'form', title: '상품 찾기', cfg: { title: '상품 찾기', desc: '찾을 상품을 적어 주세요', fields: [{ key: 'product_query', label: '검색어', type: 'text', required: true, visible: null }] } },
+        { id: 'p3', type: 'tool', title: '상품 검색', cfg: { part: 'product_search', inputs: { 검색어: 'product_query' } } },
+        { id: 'p4', type: 'list', title: '찾은 상품', cfg: { source: 'products', title: '찾은 상품', columns: ['name', 'price', 'stock'], saveTo: 'selected_product_no' } },
+        { id: 'p5', type: 'tool', title: '상품 상세', cfg: { part: 'product_detail', inputs: { 상품번호: 'selected_product_no' } } },
+        { id: 'p6', type: 'message', title: '상세', cfg: { text: '{product_name} · {product_price}\n소재: {product_material}', links: [{ label: '상품 페이지로 이동', url: '{product_url}' }] } },
+        { id: 'p7', type: 'message', title: '없음', cfg: { text: '「{product_query}」에 맞는 상품을 찾지 못했어요.' } },
+        { id: 'p8', type: 'message', title: '오류', cfg: { text: '지금 상품 정보를 불러오지 못했어요.' } },
+        { id: 'p9', type: 'end', title: '끝', cfg: { text: '' } },
+      ],
+      edges: [
+        e('pe1', 'p1', '다음', 'p2'), e('pe2', 'p2', '완료', 'p3'), e('pe3', 'p3', '성공', 'p4'), e('pe4', 'p3', '대상 없음', 'p7'), e('pe5', 'p3', '시스템 오류', 'p8'),
+        e('pe6', 'p4', '고름', 'p5'), e('pe7', 'p5', '성공', 'p6'), e('pe8', 'p6', '다음', 'p9'), e('pe9', 'p7', '다음', 'p9'), e('pe10', 'p8', '다음', 'p9'),
+      ],
+    },
+  };
+  // 인트로를 끄면 대화가 「시작 인사」 흐름부터 돈다(인트로 · 인텐트로 들어오는 길은 기존 테스트가 본다)
+  return { ...snap, intro: { ...snap.intro, use: false }, flows: [welcome, product] } as unknown as ReturnType<typeof fixture>;
+}
+
+async function openSearch() {
+  const { app } = await serve(productSnapshot());
+  const t = await talk(app);
+  await t.choose('상품 찾기');
+  return t;
+}
+
+test('검색어 → 상품 목록(API 결과) → 고르면 상세와 링크 버튼', async () => {
+  const t = await openSearch();
+  const listed = await t.send({ type: 'form', values: { product_query: '코트' } });
+  const list = listed.messages.at(-1)!;
+  assert.equal(list.type, 'list');
+  assert.ok(list.type === 'list');
+  assert.deepEqual(list.items.map((it) => it.name), ['울 코트 01', '울 코트 02']);
+  assert.deepEqual(list.columns.map((c) => c.key), ['name', 'price', 'stock']);
+
+  const picked = await t.send({ type: 'pick', index: 0 });
+  const mine = picked.messages.filter((m) => m.type === 'user').at(-1);
+  assert.ok(mine && 'text' in mine && mine.text === '울 코트 01', '고른 상품 이름이 내 말풍선으로 남는다');
+  const detail = picked.messages.filter((m) => m.type === 'bot').at(-1)!;
+  assert.ok(detail.type === 'bot');
+  assert.match(detail.text, /울 코트 01 · KRW 500,000/);
+  assert.match(detail.text, /소재: 모 100/);
+  assert.deepEqual(detail.links, [{ label: '상품 페이지로 이동', url: 'https://shop.example.test/products/101' }]);
+});
+
+test('0건이면 「대상 없음」 출구로 간다', async () => {
+  const t = await openSearch();
+  const view = await t.send({ type: 'form', values: { product_query: '수영복' } });
+  assert.ok(t.botTexts().some((x) => x.includes('「수영복」에 맞는 상품을 찾지 못했어요')), t.raw());
+  assert.ok(!view.messages.some((m) => m.type === 'list'));
+});
+
+test('API 가 실패하면 「시스템 오류」 출구로 간다', async () => {
+  const t = await openSearch();
+  down = true;
+  try {
+    await t.send({ type: 'form', values: { product_query: '코트' } });
+  } finally { down = false; }
+  assert.ok(t.botTexts().some((x) => x.includes('불러오지 못했어요')), t.raw());
+});
+
+test('링크 주소가 비거나 http(s)가 아니면 버튼을 빼고 말만 한다', async () => {
+  const snap = productSnapshot();
+  const node = (snap.flows[1] as unknown as { graph: { nodes: { id: string; cfg: Record<string, unknown> }[] } }).graph.nodes.find((n) => n.id === 'p6')!;
+  node.cfg.links = [{ label: '열기', url: '{nothing}' }, { label: '스크립트', url: 'javascript:alert(1)' }];
+  const { app } = await serve(snap);
+  const t = await talk(app);
+  await t.choose('상품 찾기');
+  await t.send({ type: 'form', values: { product_query: '코트' } });
+  const picked = await t.send({ type: 'pick', index: 0 });
+  const detail = picked.messages.filter((m) => m.type === 'bot').at(-1)!;
+  assert.ok(detail.type === 'bot' && detail.links === undefined);
+});

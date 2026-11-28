@@ -1,6 +1,6 @@
 // 대화 한 번을 엔진에 넘기고, 고객 화면이 그릴 수 있는 모양으로 돌려준다.
 // 엔진(src/engine)은 화면에 있던 것을 그대로 옮긴 것이고, 여기가 HTTP 와 엔진 사이의 얇은 층이다.
-import { LIST_COLUMNS, type Reservation } from './engine/catalog.ts';
+import { LIST_COLUMNS, type ListItem } from './engine/catalog.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
 import { checkCode, choose, exitForm, formNodeOf, maskBiz, maskPhone, newSession, pickItem, resetSession, sendCode, sessStart, submitForm, userText, type Msg, type Session } from './engine/engine.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
@@ -25,10 +25,10 @@ interface FieldSpec { key: string; label: string; type: string; required?: boole
 /** via · tone · tries 는 미리보기(관리자 테스트 탭)에만 들어간다 */
 export type ViewMessage =
   | { index: number; type: 'user'; text: string }
-  | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; via?: string }
+  | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; links?: { label: string; url: string }[]; via?: string }
   | { index: number; type: 'notice'; text: string; tone?: 'warn' | 'err' }
   | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string }>; done: boolean; abandoned: boolean }
-  | { index: number; type: 'list'; title: string; columns: { key: string; label: string }[]; items: Reservation[]; chosen: number | null; done: boolean };
+  | { index: number; type: 'list'; title: string; columns: { key: string; label: string }[]; items: ListItem[]; chosen: number | null; done: boolean };
 
 export interface View {
   messages: ViewMessage[];
@@ -161,7 +161,7 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
       if (m.who === 'bot') {
         const waitingHere = !!w && w.m === index && (w.type === 'choice' || w.type === 'confirm');
         const source = m.src ? (debug ? m.src : m.src.replace(/ · 근거 점수.*$/, '')) : '';
-        messages.push({ index, type: 'bot', text: m.text || '', ...(source ? { source } : {}), ...(m.srcs?.length ? { sources: m.srcs } : {}), ...(waitingHere && m.replies ? { replies: m.replies } : {}), ...(debug && m.via ? { via: m.via } : {}) });
+        messages.push({ index, type: 'bot', text: m.text || '', ...(source ? { source } : {}), ...(m.srcs?.length ? { sources: m.srcs } : {}), ...(waitingHere && m.replies ? { replies: m.replies } : {}), ...(m.links?.length ? { links: m.links } : {}), ...(debug && m.via ? { via: m.via } : {}) });
         return;
       }
       const node = formNodeOf(s, m);

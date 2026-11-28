@@ -172,6 +172,10 @@ export const openapi = {
           source: { ...text, description: '문서로 답했을 때의 대표 근거(「문서 제목 › 소제목」)' },
           sources: { type: 'array', items: text, description: '답이 인용한 근거 전부' },
           replies: { type: 'array', items: text, description: '고를 보기. 이 메시지가 답을 기다리는 동안에만 있다' },
+          links: {
+            type: 'array', description: '링크 버튼(예: 상품 페이지로 이동). 주소는 http(s) 만',
+            items: { type: 'object', required: ['label', 'url'], additionalProperties: false, properties: { label: text, url: { type: 'string', format: 'uri' } } },
+          },
         },
       },
       NoticeMessage: {

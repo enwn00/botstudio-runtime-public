@@ -21,9 +21,25 @@ export const mockReservations = (now: Date = new Date()): Reservation[] => [
   { no: 'R-2411-0057', when: `${dayLabel(now, 10)} 10:00~11:00`, branch: '판교점', room: '라운지 B', status: '예약 확정' },
 ];
 
-export const LIST_COLUMNS: Record<string, [keyof Reservation, string][]> = {
+/** 목록 노드가 보여 줄 수 있는 칸 — 목록마다 첫 칸이 고른 뒤 「나」의 말풍선에 남는 이름이다 */
+export const LIST_COLUMNS: Record<string, [string, string][]> = {
   reservations: [['when', '이용일시'], ['branch', '지점'], ['room', '회의실'], ['status', '상태'], ['no', '예약번호']],
+  products: [['name', '상품명'], ['price', '가격'], ['stock', '재고'], ['category', '분류'], ['no', '상품번호']],
 };
+
+/** 목록 항목 — 고르면 no 가 saveTo 변수에 들어간다 */
+export type ListItem = Record<string, string> & { no: string };
+
+/** 상품 조회 API 주소. 실행 서비스는 SHOP_API_URL 로 바꾼다(기본은 같은 맥에서 띄운 목업 API) */
+const shopApi = (): string => String((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SHOP_API_URL || 'http://host.docker.internal:8411').replace(/\/$/, '');
+
+/** 실제로 부르는 도구의 결과 — result 는 도구의 출구 이름 */
+export interface PartCall { result: string; vars: Record<string, unknown> }
+
+async function getJson(url: string): Promise<{ status: number; body: Record<string, unknown> | null }> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(3000), headers: { accept: 'application/json' } });
+  return { status: res.status, body: res.status === 200 ? (await res.json()) as Record<string, unknown> : null };
+}
 
 export interface PartInput { label: string; req?: boolean }
 export interface PartOutput { key: string; label: string; type: 'text' | 'number' | 'list' }
@@ -36,6 +52,8 @@ export interface Part {
   results: string[];
   dev: string[];
   mock: (vars: Record<string, unknown>) => Record<string, unknown>;
+  /** 있으면 실행 서비스가 흉내 값 대신 이것을 부른다(입력은 노드에 이은 변수의 값, 입력 이름이 열쇠). 실패는 「시스템 오류」 */
+  call?: (inputs: Record<string, string>) => Promise<PartCall>;
 }
 
 export const PARTS: Part[] = [
@@ -70,6 +88,39 @@ export const PARTS: Part[] = [
     results: ['성공', '예약 불가 시간', '시스템 오류'],
     dev: ['POST https://api.example.test/reservations', '입력 위치: body (memberNo, branch, roomType, date, startAt)', 'new_reservation_no ← $.data.reservationNo', '0000 성공 · 0409 예약 불가 시간'],
     mock: () => ({ new_reservation_no: 'R-2411-0112' }),
+  },
+  {
+    id: 'product_search', name: '상품 검색', desc: '검색어로 상품을 찾아 이름 · 가격 · 재고를 최대 5개 가져옵니다.',
+    inputs: [{ label: '검색어', req: true }],
+    outputs: [{ key: 'products', label: '상품 목록', type: 'list' }, { key: 'product_count', label: '찾은 상품 수', type: 'number' }],
+    results: ['성공', '대상 없음', '시스템 오류'],
+    dev: ['GET {SHOP_API_URL}/products?q={검색어}&limit=5', 'products ← $.items[*] (no · name · price · stock · category) · product_count ← $.total', '200·1건 이상 성공 · 200·0건 대상 없음 · 그 밖·3초 초과 시스템 오류'],
+    mock: () => ({ products: [{ no: '1001', name: '예시 상품', price: 'KRW 10,000', stock: '구매 가능', category: '기타' }], product_count: 1 }),
+    call: async (inputs) => {
+      const { status, body } = await getJson(`${shopApi()}/products?q=${encodeURIComponent(inputs['검색어'] ?? '')}&limit=5`);
+      if (status !== 200 || !Array.isArray(body?.items)) return { result: '시스템 오류', vars: {} };
+      const products = (body!.items as Record<string, unknown>[]).map((it) => Object.fromEntries(Object.entries(it).map(([k, v]) => [k, String(v ?? '')])));
+      return { result: products.length ? '성공' : '대상 없음', vars: { products, product_count: Number(body.total ?? products.length) } };
+    },
+  },
+  {
+    id: 'product_detail', name: '상품 상세', desc: '상품번호로 상품의 소재 · 정보 · 취급 안내와 상품 페이지 주소를 가져옵니다.',
+    inputs: [{ label: '상품번호', req: true }],
+    outputs: [
+      { key: 'product_name', label: '상품명', type: 'text' }, { key: 'product_price', label: '가격', type: 'text' }, { key: 'product_stock', label: '재고', type: 'text' },
+      { key: 'product_material', label: '소재', type: 'text' }, { key: 'product_info', label: '제품 정보', type: 'text' }, { key: 'product_care', label: '취급 안내', type: 'text' },
+      { key: 'product_url', label: '상품 페이지 주소', type: 'text' },
+    ],
+    results: ['성공', '대상 없음', '시스템 오류'],
+    dev: ['GET {SHOP_API_URL}/products/{상품번호}', 'product_* ← $.name · $.price · $.stock · $.material · $.info · $.care · $.url', '200 성공 · 404 대상 없음 · 그 밖·3초 초과 시스템 오류'],
+    mock: () => ({ product_name: '예시 상품', product_price: 'KRW 10,000', product_stock: '구매 가능', product_material: '면 100', product_info: '레귤러 핏', product_care: '단독 세탁', product_url: 'https://example.test/products/1001' }),
+    call: async (inputs) => {
+      const { status, body } = await getJson(`${shopApi()}/products/${encodeURIComponent(inputs['상품번호'] ?? '')}`);
+      if (status === 404) return { result: '대상 없음', vars: {} };
+      if (status !== 200 || !body) return { result: '시스템 오류', vars: {} };
+      const pick = (k: string) => String(body[k] ?? '');
+      return { result: '성공', vars: { product_name: pick('name'), product_price: pick('price'), product_stock: pick('stock'), product_material: pick('material'), product_info: pick('info'), product_care: pick('care'), product_url: pick('url') } };
+    },
   },
 ];
 
