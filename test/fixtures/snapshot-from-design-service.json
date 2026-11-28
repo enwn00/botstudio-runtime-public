@@ -63,6 +63,7 @@
             }
         ]
     },
+    "tools": [],
     "nlu": {
         "ok": 0.6,
         "ask": 0.4
@@ -143,6 +144,19 @@
                 }
             ],
             "answer": "지금은 챗봇에서 새 예약을 받지 않아요. 앱이나 웹에서 예약하실 수 있어요. 요금은 「회의실 요금」, 이미 한 예약을 바꾸려면 「예약 변경」이라고 입력해 주세요."
+        },
+        {
+            "name": "지점 안내",
+            "examples": [
+                "지점 둘러보고 싶어요",
+                "어떤 지점이 있어요",
+                "지점 목록 보여 주세요",
+                "지점별 위치 알려 주세요",
+                "가까운 지점이 어디예요",
+                "지점마다 좌석이 몇 개예요"
+            ],
+            "slots": [],
+            "answer": ""
         },
         {
             "name": "이용 요금 문의",
@@ -1454,6 +1468,245 @@
                         "from": "n4r",
                         "port": "상담 시간 아님",
                         "to": "n4w"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "f_branches",
+            "name": "지점 둘러보기",
+            "kind": "일반",
+            "ver": 1,
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "nb1",
+                        "type": "start",
+                        "title": "지점 둘러보기",
+                        "cfg": {
+                            "intent": "지점 안내"
+                        },
+                        "x": 40,
+                        "y": 60
+                    },
+                    {
+                        "id": "nb2",
+                        "type": "list",
+                        "title": "지점 고르기",
+                        "cfg": {
+                            "from": "manual",
+                            "source": "",
+                            "title": "둘러볼 지점을 골라 주세요",
+                            "fields": [
+                                {
+                                    "key": "name",
+                                    "label": "지점",
+                                    "type": "text"
+                                },
+                                {
+                                    "key": "area",
+                                    "label": "위치",
+                                    "type": "text"
+                                },
+                                {
+                                    "key": "seats",
+                                    "label": "좌석",
+                                    "type": "number"
+                                },
+                                {
+                                    "key": "parking",
+                                    "label": "주차 무료",
+                                    "type": "text"
+                                },
+                                {
+                                    "key": "state",
+                                    "label": "운영 상태",
+                                    "type": "text"
+                                }
+                            ],
+                            "rows": [
+                                {
+                                    "name": "강남점",
+                                    "area": "역삼역 3번 출구 3분",
+                                    "seats": "1240",
+                                    "parking": "2시간",
+                                    "state": "01"
+                                },
+                                {
+                                    "name": "판교점",
+                                    "area": "판교역 1번 출구 5분",
+                                    "seats": "860",
+                                    "parking": "1시간",
+                                    "state": "01"
+                                },
+                                {
+                                    "name": "여의도점",
+                                    "area": "여의도역 5번 출구 4분",
+                                    "seats": "980",
+                                    "parking": "2시간",
+                                    "state": "01"
+                                },
+                                {
+                                    "name": "성수점",
+                                    "area": "서울숲역 4번 출구 6분",
+                                    "seats": "520",
+                                    "parking": "2시간",
+                                    "state": "02"
+                                }
+                            ],
+                            "maps": [
+                                {
+                                    "field": "state",
+                                    "how": "table",
+                                    "codes": [
+                                        {
+                                            "code": "01",
+                                            "label": "운영 중"
+                                        },
+                                        {
+                                            "code": "02",
+                                            "label": "일부 층 공사 중"
+                                        }
+                                    ],
+                                    "missing": "keep",
+                                    "emptyLabel": "",
+                                    "suffix": ""
+                                },
+                                {
+                                    "field": "seats",
+                                    "how": "amount",
+                                    "codes": [],
+                                    "missing": "empty",
+                                    "emptyLabel": "",
+                                    "suffix": "석"
+                                }
+                            ],
+                            "layout": "grid",
+                            "cols": 2,
+                            "max": 0,
+                            "html": "<div class=\"it-cell s{state}\"><b class=\"it-name\">{name}</b><span class=\"it-badge\">{state_label}</span><span class=\"it-meta\">{area}</span><span class=\"it-meta\">좌석 {seats_label} · 주차 {parking} 무료</span></div>",
+                            "css": ".it-cell { display: grid; gap: 4px; height: 100%; padding: 10px; border: 1px solid #e4e7ec; border-radius: 10px; background: #fff; color: #101828; box-sizing: border-box; }\n.it-name { font-size: 15px; }\n.it-badge { justify-self: start; padding: 1px 8px; border-radius: 999px; font-size: 11px; background: #ecfdf3; color: #067647; }\n.s02 .it-badge { background: #fff4e5; color: #b54708; }\n.it-meta { color: #475467; font-size: 12px; line-height: 1.4; }",
+                            "emptyText": "",
+                            "failText": "",
+                            "failExit": true,
+                            "pick": "next",
+                            "saveTo": "",
+                            "as": "picked",
+                            "map": [
+                                {
+                                    "field": "name",
+                                    "to": "branch"
+                                }
+                            ],
+                            "echo": true,
+                            "echoField": "name"
+                        },
+                        "x": 300,
+                        "y": 40
+                    },
+                    {
+                        "id": "nb3",
+                        "type": "web",
+                        "title": "지점 이용 안내",
+                        "cfg": {
+                            "from": "html",
+                            "url": "",
+                            "html": "<header><nav><a href=\"/\">홈</a> <a href=\"/branches\">지점</a></nav></header>\n<main>\n<h2>처음 오시는 날</h2>\n<p>1층 안내 데스크에서 예약을 확인한 뒤 <strong>출입 카드</strong>를 받습니다. 앱의 QR 코드로도 출입할 수 있습니다.</p>\n<h2>운영 시간</h2>\n<table><tr><th>평일</th><td>오전 8시 ~ 오후 10시</td></tr><tr><th>토요일</th><td>오전 10시 ~ 오후 6시</td></tr><tr><th>일요일 · 공휴일</th><td>쉽니다</td></tr></table>\n<p>정기 회원은 회원 카드로 24시간 출입할 수 있습니다.</p>\n<h2>회의실 비품</h2>\n<ul><li>모니터 · 화이트보드 · 화상회의 카메라</li><li>HDMI · USB-C 케이블은 안내 데스크에서 빌려 드립니다</li></ul>\n<h2>주차</h2>\n<p>회의실을 예약하면 건물 지하 주차장을 무료로 씁니다(판교점 1시간, 그 밖의 지점 2시간). 안내 데스크에서 차량 번호를 등록해 주세요.</p>\n</main>\n<script>trackPage()</script>\n<footer>가상의 공유오피스 예시 페이지</footer>",
+                            "selector": "",
+                            "title": "{picked_name} 이용 안내",
+                            "desc": "{picked_area} · 주차 {picked_parking} 무료",
+                            "showSource": true,
+                            "fold": true,
+                            "images": true,
+                            "display": "sheet",
+                            "open": "button",
+                            "failText": ""
+                        },
+                        "x": 580,
+                        "y": 40
+                    },
+                    {
+                        "id": "nb4",
+                        "type": "choice",
+                        "title": "다음 할 일",
+                        "cfg": {
+                            "text": "{picked_name}에서 회의실을 예약할까요?",
+                            "options": [
+                                {
+                                    "label": "회의실 예약하기"
+                                },
+                                {
+                                    "label": "괜찮아요"
+                                }
+                            ],
+                            "saveTo": ""
+                        },
+                        "x": 860,
+                        "y": 40
+                    },
+                    {
+                        "id": "nb5",
+                        "type": "jump",
+                        "title": "회의실 예약으로",
+                        "cfg": {
+                            "flow": "f_booking"
+                        },
+                        "x": 1140,
+                        "y": 0
+                    },
+                    {
+                        "id": "nb6",
+                        "type": "end",
+                        "title": "안내 끝",
+                        "cfg": {
+                            "text": "더 궁금한 점이 있으면 편하게 물어보세요."
+                        },
+                        "x": 1140,
+                        "y": 200
+                    }
+                ],
+                "edges": [
+                    {
+                        "id": "eb1",
+                        "from": "nb1",
+                        "port": "다음",
+                        "to": "nb2"
+                    },
+                    {
+                        "id": "eb2",
+                        "from": "nb2",
+                        "port": "고름",
+                        "to": "nb3"
+                    },
+                    {
+                        "id": "eb3",
+                        "from": "nb3",
+                        "port": "성공",
+                        "to": "nb4"
+                    },
+                    {
+                        "id": "eb4",
+                        "from": "nb3",
+                        "port": "가져오지 못함",
+                        "to": "nb4"
+                    },
+                    {
+                        "id": "eb5",
+                        "from": "nb4",
+                        "port": "회의실 예약하기",
+                        "to": "nb5"
+                    },
+                    {
+                        "id": "eb6",
+                        "from": "nb4",
+                        "port": "괜찮아요",
+                        "to": "nb6"
+                    },
+                    {
+                        "id": "eb7",
+                        "from": "nb4",
+                        "port": "그 외",
+                        "to": "nb6"
                     }
                 ]
             }

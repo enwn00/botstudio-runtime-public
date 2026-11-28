@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { snapshotErrors, type Snapshot } from '../src/snapshot.ts';
-import { SECRET, dayAfter, passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
+import { SECRET, cardTexts, dayAfter, passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
 
 const fromDesignService = (): Snapshot => JSON.parse(readFileSync(new URL('./fixtures/snapshot-from-design-service.json', import.meta.url), 'utf8')) as Snapshot;
 /** 「환불 요청」 시나리오가 공개 전인 봇 — 설계 서비스는 공개 전 시나리오를 스냅샷에 싣지 않는다(인텐트와 간편 답변은 실린다) */
@@ -123,4 +123,35 @@ test('환불 요청: 정기권이라고 말하면 본인 확인 없이 해지 �
   assert.equal(guided.closed, true);
   assert.equal(stop.botTexts().at(-1), '환불을 접수하지 않았어요. 필요하시면 다시 불러 주세요.');
   assert.deepEqual([stopped.closed, stopped.handoff, guided.handoff], [true, false, false], '넘기지 않고 끝난 것은 넘긴 것이 아니다');
+});
+
+test('지점 둘러보기: 직접 입력 바둑판(코드 값 · 숫자 형식)에서 고르면 그 지점 이름이 붙은 이용 안내 시트를 열고, 고른 지점으로 회의실 예약을 잇는다', async () => {
+  const { app, store } = await serve(fromDesignService());
+  const t = await talk(app);
+
+  const listed = await t.say('지점 둘러보고 싶어요');
+  const list = listed.messages.find((m) => m.type === 'list');
+  assert.ok(list && list.type === 'list', t.raw());
+  assert.deepEqual([list.layout, list.cols, list.cards.length, list.pick], ['grid', 2, 4, 'next']);
+  const cards = cardTexts(list);
+  assert.equal(cards[0], '강남점운영 중역삼역 3번 출구 3분좌석 1,240석 · 주차 2시간 무료', '코드 값 바꾸기 · 숫자 형식(쉼표 + 석)');
+  assert.match(cards[3], /^성수점일부 층 공사 중/);
+  assert.equal(listed.wait?.type, 'list');
+
+  const opened = await t.send({ type: 'pick', index: 1 });
+  const web = opened.messages.find((m) => m.type === 'web');
+  assert.ok(web && web.type === 'web', t.raw());
+  assert.equal(web.ok, true);
+  assert.deepEqual([web.title, web.desc, web.display, web.open], ['판교점 이용 안내', '판교역 1번 출구 5분 · 주차 1시간 무료', 'sheet', 'button'], '고른 항목의 값({picked_칸})이 카드 문구에 들어간다');
+  assert.ok(!t.raw().includes('trackPage') && !t.raw().includes('가상의 공유오피스 예시 페이지'), '붙여 넣은 HTML 의 스크립트 · 바닥글은 지운다');
+  assert.ok(JSON.stringify(web.body).includes('출입 카드'));
+  assert.equal(web.site, undefined, '붙여 넣은 HTML 은 출처가 없다');
+  const ask = opened.messages.at(-1)!;
+  assert.deepEqual(ask.type === 'bot' && ask.replies, ['회의실 예약하기', '괜찮아요']);
+  assert.equal((await store.session(t.id))!.state.vars.branch, '판교점', '누른 값 → 변수 매핑');
+
+  await t.choose('회의실 예약하기');
+  const booking = await passMemberForm(t);
+  const form = booking.messages.at(-1)!;
+  assert.equal(form.type === 'form' && form.values.branch, '판교점', '고른 지점이 회의실 예약 폼에 미리 채워진다');
 });
