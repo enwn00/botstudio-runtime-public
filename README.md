@@ -107,7 +107,7 @@ docker/              개발용 이미지 · entrypoint
 - `EMBEDDING_PROVIDER=ollama` 면 이 컴퓨터의 Ollama(기본 모델 bge-m3)로 뜻까지 찾습니다. 문서와 고객의 말이 바깥으로 나가지 않습니다. 언어 모델이 없으면 뜻이 가까운 것만으로는 답하지 않습니다 — 낱말 근거가 있거나 유사도가 기준 + 0.15 이상일 때만 조각을 옮깁니다.
 - 수치는 `botstudio-docker/docs/평가_RAG_2026-11-19.md` 에 있습니다(키 없는 모드: 남겨 둔 질문 40개에서 맞는 근거로 답함 90% · 틀린 답 6.7% · 답하지 말 것을 거름 90%).
 
-예시 도구(회원 찾기 등)의 결과는 아직 `src/engine/catalog.ts` 에 넣어 둔 값으로 동작합니다(실제 연동 전). 관리자가 등록한 API 도구는 정의대로 실제로 부릅니다 — 바깥 호출은 모두 `src/fetch/safe-fetch.ts` 를 거칩니다(허용 호스트만 · 리다이렉트마다 다시 검사 · 3초 · 1MB). 받아 온 목록은 20개 · 값 300자(주소 꼴 값은 자르지 않고 2,000자를 넘으면 빈 값) · 목록 하나 32KB 까지 남깁니다.
+예시 도구(회원 찾기 등)의 결과는 아직 `src/engine/catalog.ts` 에 넣어 둔 값으로 동작합니다(실제 연동 전). 관리자가 등록한 API 도구는 정의대로 실제로 부릅니다 — 바깥 호출은 모두 `src/fetch/safe-fetch.ts` 를 거칩니다(허용 호스트만 · 리다이렉트마다 다시 검사 · 3초 · 1MB). 받아 온 목록은 20개 · 값 500자(주소 꼴 값은 자르지 않고 1,000자를 넘으면 빈 값) · 목록 하나 32KB 까지 남깁니다.
 
 ## 명령
 
@@ -153,7 +153,7 @@ MySQL 저장소 테스트는 같은 DB 안의 **`test_` 로 시작하는 테이�
 | `EMBEDDING_PROVIDER` | 키가 있으면 `voyage`, 없으면 `keyword` | `voyage`(바깥 API) · `ollama`(이 컴퓨터의 Ollama) · `keyword`(임베딩 없음). 예전 이름 `fake` 는 `keyword` 로 읽는다 |
 | `OLLAMA_URL` | `http://127.0.0.1:11434` | `ollama` 일 때의 주소. compose 에서는 `http://host.docker.internal:11434` |
 | `TOOL_ALLOWED_HOSTS` | (없음) | 관리자가 등록한 API 도구가 부를 수 있는 호스트(쉼표로 여럿). 비어 있으면 아무 데도 부르지 않고 그 도구는 「시스템 오류」 출구로 간다. **리다이렉트한 곳도** 이 목록에 있어야 따라간다. 3초 · 1MB · JSON 만. 개발용 compose 는 `host.docker.internal` |
-| `FETCH_PRIVATE_HOSTS` | (없음) | 사설 · 루프백 · 링크로컬 주소로 가도 되는 호스트(쉼표로 여럿) — 도구 호출 · 이미지 대신 받기 · 웹 콘텐츠가 함께 본다. 이 목록에 없는 호스트는 이름이 그런 주소로 풀리면 가져오지 않는다(`src/fetch/safe-fetch.ts`). 개발용 compose 는 `host.docker.internal`(이 컴퓨터의 목업). 운영에는 두지 않는다 |
+| `FETCH_PRIVATE_HOSTS` | (없음) | 사설 · 루프백 · 링크로컬 주소로 가도 되는 곳(쉼표로 여럿) — 도구 호출 · 이미지 대신 받기 · 웹 콘텐츠가 함께 본다. 「호스트」 면 그 호스트의 모든 포트, 「호스트:포트」 면 그 포트만. 이 목록에 없는 곳은 이름이 그런 주소로 풀리면 가져오지 않는다(`src/fetch/safe-fetch.ts`). 개발용 compose 는 `host.docker.internal:8411`(이 컴퓨터의 상품 목업 포트만). 운영에는 두지 않는다 |
 | `MEDIA_RATE_LIMIT_PER_MINUTE` | `600` | 이미지 대신 받기를 고객 주소마다 1분에 몇 번까지 받을지. `0` 이면 끔 |
 | `EMBEDDING_MODEL` · `EMBEDDING_DIM` | 제공자의 기본(`voyage-4` · `bge-m3`) · `1024` | 모델을 바꾸면 조각을 새로 임베딩한다 |
 | `KNOWLEDGE_MIN_SCORE` | 임베딩 모델의 기본값(Voyage 0.45 · bge-m3 0.50) | 근거가 약하다고 보는 기준(코사인 유사도, 0~1). 평가(`eval:retrieval`)로 맞춘다. 낱말로만 찾을 때는 쓰지 않고 낱말 근거 기준(0.3)으로 본다 |

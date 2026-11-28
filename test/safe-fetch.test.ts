@@ -29,6 +29,9 @@ before(async () => {
       case '/bomb': { const z = gzipSync(Buffer.alloc(200_000)); res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }).end(z); return; }
       case '/gz': res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }).end(gzipSync('<p>압축</p>')); return;
       case '/slow': return; // 답하지 않는다
+      case '/endless': { res.writeHead(200, { 'content-type': 'text/html' }); const tick = setInterval(() => { if (!res.write('x'.repeat(1024))) return; }, 5); res.on('close', () => clearInterval(tick)); return; }
+      case '/echo': res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(req.headers)); return;
+      case '/to-other-host': res.writeHead(307, { location: `http://localhost:${port}/echo` }).end(); return;
       case '/img.png': res.writeHead(200, { 'content-type': 'image/png' }).end(PNG); return;
       case '/img.svg': res.writeHead(200, { 'content-type': 'image/svg+xml' }).end('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'); return;
       default: res.writeHead(404).end();
@@ -156,4 +159,47 @@ test('대신 받기의 호출 제한은 대화 API 와 따로 센다', async () 
   assert.equal(third.statusCode, 429);
   assert.ok(third.headers['retry-after']);
   assert.equal((await app.inject({ method: 'GET', url: '/v1/bots' })).statusCode, 200, '대화 API 는 그대로 된다');
+});
+
+const openConnections = () => new Promise<number>((resolve) => server.getConnections((_e, n) => resolve(n)));
+async function settled(expect: number, ms = 1500): Promise<number> {
+  const until = Date.now() + ms;
+  let n = await openConnections();
+  while (n !== expect && Date.now() < until) { await new Promise((r) => setTimeout(r, 50)); n = await openConnections(); }
+  return n;
+}
+
+test('상한을 넘어 끊으면 상대 서버와의 연결도 닫는다(끝없이 흘려보내는 서버)', async () => {
+  setPrivateHosts(['127.0.0.1']);
+  await failsWith(fetchSafe(local('/endless'), { ...POLICY, maxBytes: 20_000, timeoutMs: 3000 }), 'too_large');
+  assert.equal(await settled(0), 0, '상대 서버 쪽 연결이 남지 않는다');
+});
+
+test('받는 쪽이 도중에 닫아도(브라우저가 이미지를 받다 닫는 경우) 상대 서버와의 연결을 닫는다', async () => {
+  setPrivateHosts(['127.0.0.1']);
+  const { openSafe } = await import('../src/fetch/safe-fetch.ts');
+  const got = await openSafe(local('/endless'), { ...POLICY, maxBytes: 10_000_000, timeoutMs: 5000 });
+  await new Promise((r) => got.body.once('data', r));
+  got.body.destroy();
+  assert.equal(await settled(0), 0);
+});
+
+test('사설 주소 허용은 「호스트:포트」로 그 포트만 열 수 있다', async () => {
+  setPrivateHosts([`127.0.0.1:${port}`]);
+  assert.equal((await fetchSafe(local('/ok'), POLICY)).status, 200);
+  setPrivateHosts(['127.0.0.1:1']);
+  await failsWith(fetchSafe(local('/ok'), POLICY), 'private_address');
+  setPrivateHosts([`localhost:${port}`]);
+  assert.equal((await fetchSafe(`http://localhost:${port}/ok`, POLICY)).status, 200, '이름으로 적은 호스트:포트도 된다');
+});
+
+test('리다이렉트로 호스트가 바뀌면 accept 말고는 머리말을 넘기지 않는다', async () => {
+  setPrivateHosts(['127.0.0.1', 'localhost']);
+  const got = await fetchSafe(local('/to-other-host'), { ...POLICY, headers: { accept: 'application/json', authorization: 'Bearer secret', 'x-token': 't' } });
+  const seen = JSON.parse(got.bytes.toString()) as Record<string, string>;
+  assert.equal(seen.accept, 'application/json');
+  assert.equal(seen.authorization, undefined);
+  assert.equal(seen['x-token'], undefined);
+  const same = JSON.parse((await fetchSafe(local('/echo'), { ...POLICY, headers: { 'x-token': 't' } })).bytes.toString()) as Record<string, string>;
+  assert.equal(same['x-token'], 't', '같은 호스트로 부를 때는 그대로');
 });

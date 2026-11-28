@@ -24,7 +24,7 @@ before(async () => {
     if (url.pathname === '/products') {
       const q = url.searchParams.get('q') ?? '';
       lastQuery = q;
-      if (many) return json(200, { items: Array.from({ length: 25 }, (_, i) => ({ no: String(200 + i), name: 'x'.repeat(1000), price: i === 0 ? 'https://img.example.test/' + 'a'.repeat(500) : i === 1 ? 'https://img.example.test/' + 'a'.repeat(2500) : '1', stock: '구매 가능', category: '기타', extra: 'y' })), total: 25 });
+      if (many) return json(200, { items: Array.from({ length: 25 }, (_, i) => ({ no: String(200 + i), name: 'x'.repeat(1000), price: i === 0 ? 'https://img.example.test/' + 'a'.repeat(900) : i === 1 ? 'https://img.example.test/' + 'a'.repeat(1100) : '1', stock: '구매 가능', category: '기타', extra: 'y' })), total: 25 });
       if (url.searchParams.get('q') === '돌아가기') { res.writeHead(302, { location: `http://localhost:${(api.address() as AddressInfo).port}/products?q=${encodeURIComponent('코트')}` }).end(); return; }
       if (url.searchParams.get('q') === '큰응답') return json(200, { items: [{ no: '1', name: 'z'.repeat(1100 * 1024) }], total: 1 });
       if (url.searchParams.get('q') === '웹페이지') { res.writeHead(200, { 'content-type': 'text/html' }).end('<p>hi</p>'); return; }
@@ -152,7 +152,7 @@ test('링크 주소가 비거나 http(s)가 아니면 버튼을 빼고 말만 �
   assert.ok(detail.type === 'bot' && detail.links === undefined);
 });
 
-test('검색어의 개인정보는 가려서 보내고, 받은 목록은 20개 · 정한 칸 · 값 300자(주소는 자르지 않고 2,000자 넘으면 빈 값)까지만 남긴다', async () => {
+test('검색어의 개인정보는 가려서 보내고, 받은 목록은 20개 · 정한 칸 · 값 500자(주소는 자르지 않고 1,000자 넘으면 빈 값)까지만 남긴다', async () => {
   const t = await openSearch();
   await t.send({ type: 'form', values: { product_query: '코트 010-1234-5678 a@b.co' } });
   assert.ok(!lastQuery.includes('010-1234-5678') && !lastQuery.includes('a@b.co'), lastQuery);
@@ -165,9 +165,9 @@ test('검색어의 개인정보는 가려서 보내고, 받은 목록은 20개 �
     assert.ok(list.type === 'list');
     const cards = cardTexts(list);
     assert.equal(cards.length, 20, '목록 노드가 보여 줄 수 있는 20개까지');
-    assert.ok(cards.every((text) => text.startsWith('x'.repeat(300) + ' · ') && !text.includes('x'.repeat(301))), '값은 300자까지');
-    assert.ok(cards[0].includes('https://img.example.test/' + 'a'.repeat(500) + '재고'), '주소는 300자에서 자르지 않는다');
-    assert.ok(cards[1].startsWith('x'.repeat(300) + ' · 재고'), '2,000자를 넘는 주소는 깨진 주소로 두지 않고 빈 값');
+    assert.ok(cards.every((text) => text.startsWith('x'.repeat(500) + ' · ') && !text.includes('x'.repeat(501))), '값은 500자까지');
+    assert.ok(cards[0].includes('https://img.example.test/' + 'a'.repeat(900) + '재고'), '주소는 500자에서 자르지 않는다');
+    assert.ok(cards[1].startsWith('x'.repeat(500) + ' · 재고'), '1,000자를 넘는 주소는 깨진 주소로 두지 않고 빈 값');
     assert.ok(cards.every((text) => !text.includes('y')), '도구 정의에 없는 칸(extra)은 남기지 않는다');
   } finally { many = false; }
 });

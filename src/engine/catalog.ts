@@ -35,12 +35,12 @@ export interface PartCall { result: string; vars: Record<string, unknown> }
 
 /**
  * 등록 도구가 받아 오는 목록의 상한 — 바깥 API 가 많이 · 길게 돌려줘도 대화 상태를 키우지 않는다.
- * 목록은 목록 노드가 보여 줄 수 있는 만큼(20개), 값 하나는 300자. 다만 주소(http(s)로 시작하는 값)는 잘리면 깨진 주소가 되므로
- * 자르지 않고, 2,000자를 넘으면 빈 값으로 둔다. 목록 하나의 JSON 은 32KB 까지 — 넘치면 뒤 항목부터 덜어 낸다.
+ * 목록은 목록 노드가 보여 줄 수 있는 만큼(20개), 값 하나는 500자. 다만 주소(http(s)로 시작하는 값)는 잘리면 깨진 주소가 되므로
+ * 자르지 않고 통째로 두되, 주소 검사(safeLink)의 상한 1,000자를 넘으면 빈 값으로 둔다. 목록 하나의 JSON 은 32KB 까지 — 넘치면 뒤 항목부터 덜어 낸다.
  */
 export const TOOL_MAX_ITEMS = 20;
-const MAX_VALUE = 300;
-const MAX_URL = 2000;
+const MAX_VALUE = 500;
+const MAX_URL = 1000;
 const MAX_LIST_BYTES = 32 * 1024;
 /** 바깥 호출 — 실행 서비스가 넣어 준다(안전한 가져오기: 허용 호스트 · 사설 주소 · 리다이렉트 · 시간 · 크기). 실패는 예외 */
 export type ToolHttp = (req: { method: 'GET' | 'POST'; url: string; body?: string }) => Promise<{ status: number; data: unknown }>;
@@ -89,7 +89,7 @@ export function toolPart(t: ApiTool): Part {
     inputs: t.inputs.map((i) => ({ label: i.label, req: i.req })),
     outputs: t.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })),
     results: ['성공', '대상 없음', '시스템 오류'],
-    dev: [`${t.method} ${t.url}`, ...(t.body ? [`본문: ${t.body}`] : []), ...t.outputs.map((o) => `${o.key} ← $.${o.path || ''}${o.type === 'list' ? `[*] (고르면 ${o.idPath || 'id'})` : ''}`), '2xx 성공(첫 목록이 비면 대상 없음) · 404 대상 없음 · 그 밖 · 3초 초과 · 1MB 초과 · 허용 호스트 밖(리다이렉트 포함) 시스템 오류', `목록은 ${TOOL_MAX_ITEMS}개 · 값 300자(주소는 2,000자) · 32KB 까지`],
+    dev: [`${t.method} ${t.url}`, ...(t.body ? [`본문: ${t.body}`] : []), ...t.outputs.map((o) => `${o.key} ← $.${o.path || ''}${o.type === 'list' ? `[*] (고르면 ${o.idPath || 'id'})` : ''}`), '2xx 성공(첫 목록이 비면 대상 없음) · 404 대상 없음 · 그 밖 · 3초 초과 · 1MB 초과 · 허용 호스트 밖(리다이렉트 포함) 시스템 오류', `목록은 ${TOOL_MAX_ITEMS}개 · 값 500자(주소는 자르지 않고 1,000자까지) · 32KB 까지`],
     mock: () => Object.fromEntries(t.outputs.map((o) => [o.key, o.type === 'list' ? [] : o.type === 'number' ? 0 : ''])),
     call: (inputs, http) => callTool(t, inputs, http),
     custom: true,

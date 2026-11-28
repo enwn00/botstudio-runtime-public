@@ -12,7 +12,7 @@ import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import { request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
-import { Transform, type Readable } from 'node:stream';
+import { pipeline, Transform, type Readable } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 
 export type FetchFailure = 'bad_url' | 'host_not_allowed' | 'private_address' | 'dns' | 'timeout' | 'too_large' | 'bad_type' | 'too_many_redirects' | 'network';
@@ -54,8 +54,18 @@ export interface Fetched extends Omit<FetchedStream, 'body'> { bytes: Buffer }
 
 /* ── 설정 — 서버가 뜰 때 한 번 정한다 ── */
 let privateHosts: string[] = [];
-/** 사설 주소로 가도 되는 호스트(FETCH_PRIVATE_HOSTS). IP 를 그대로 적어도 된다(예: 127.0.0.1 — 테스트) */
-export const setPrivateHosts = (hosts: string[]) => { privateHosts = hosts.map((h) => h.trim().toLowerCase().replace(/^\[|\]$/g, '')).filter(Boolean); };
+/**
+ * 사설 주소로 가도 되는 곳(FETCH_PRIVATE_HOSTS). 「호스트」 면 그 호스트의 모든 포트, 「호스트:포트」 면 그 포트만 연다
+ * (예: host.docker.internal:8411 — 같은 컴퓨터의 다른 포트에 떠 있는 서비스 · DB 에는 닿지 않게). IP 를 그대로 적어도 된다(127.0.0.1 — 테스트)
+ */
+export const setPrivateHosts = (hosts: string[]) => { privateHosts = hosts.map((h) => h.trim().toLowerCase()).filter(Boolean); };
+const defaultPort = (u: URL) => u.port || (u.protocol === 'https:' ? '443' : '80');
+/** 이 주소가 사설 주소로 가도 되는 곳인가 — 호스트만 적은 항목은 모든 포트, 호스트:포트 항목은 그 포트만 */
+const privateAllowed = (u: URL): boolean => {
+  const host = hostOf(u), port = defaultPort(u);
+  const shown = host.includes(':') ? `[${host}]` : host;
+  return privateHosts.some((entry) => entry === host || entry === shown || entry === `${shown}:${port}`);
+};
 
 /* ── 공인 주소인지 ── */
 const blocked4 = new BlockList();
@@ -110,7 +120,7 @@ function checkUrl(raw: string, policy: FetchPolicy): URL {
   if (u.username || u.password) throw new FetchError('bad_url', '주소에 사용자 정보를 넣을 수 없습니다.');
   const host = hostOf(u);
   if (policy.hosts !== 'any' && !policy.hosts.map((h) => h.toLowerCase()).includes(host)) throw new FetchError('host_not_allowed', `허용하지 않은 호스트입니다(${host}).`);
-  if (isIP(host) && !privateHosts.includes(host) && !isPublicAddress(host)) throw new FetchError('private_address', `사설 · 내부 주소는 가져오지 않습니다(${host}).`);
+  if (isIP(host) && !privateAllowed(u) && !isPublicAddress(host)) throw new FetchError('private_address', `사설 · 내부 주소는 가져오지 않습니다(${host}:${defaultPort(u)}).`);
   return u;
 }
 
@@ -143,18 +153,20 @@ function counter(maxBytes: number): Transform {
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
-/** 한 번 부른다(리다이렉트는 부르는 쪽이 따라간다) */
-function once(u: URL, policy: FetchPolicy, method: 'GET' | 'POST', body: string | undefined, signal: AbortSignal): Promise<IncomingMessage> {
+/**
+ * 한 번 부른다(리다이렉트는 부르는 쪽이 따라간다). headers 는 이번 호출에 실을 머리말 — 리다이렉트로 호스트가 바뀌면 부르는 쪽이 accept 만 남긴다
+ * (나중에 도구에 인증 머리말이 생겨도 다른 호스트로 넘어가지 않게)
+ */
+function once(u: URL, policy: FetchPolicy, method: 'GET' | 'POST', body: string | undefined, signal: AbortSignal, headers: Record<string, string>): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
-    const host = hostOf(u);
     const options: RequestOptions = {
       method,
       agent: false,
-      lookup: guardedLookup(privateHosts.includes(host)),
+      lookup: guardedLookup(privateAllowed(u)),
       headers: {
         'user-agent': 'botstudio-fetch/1',
         'accept-encoding': 'identity',
-        ...(policy.headers ?? {}),
+        ...headers,
         ...(body !== undefined ? { 'content-length': String(Buffer.byteLength(body)) } : {}),
       },
       signal,
@@ -191,40 +203,45 @@ export async function openSafe(raw: string, policy: FetchPolicy): Promise<Fetche
   let method = policy.method ?? 'GET';
   let body = policy.body;
   let u = checkUrl(raw, policy);
+  let headers = policy.headers ?? {};
   try {
     for (let hop = 0; ; hop++) {
-      const res = await once(u, policy, method, body, controller.signal);
+      const res = await once(u, policy, method, body, controller.signal, headers);
       const status = res.statusCode ?? 0;
       const location = res.headers.location;
+      // 받지 않을 응답은 본문을 읽어 버리지 않고 연결째 닫는다(큰 본문을 끝까지 받지 않게)
       if (REDIRECTS.has(status) && location) {
-        res.resume();
+        res.destroy();
         if (hop >= (policy.maxRedirects ?? 3)) throw new FetchError('too_many_redirects', `리다이렉트가 ${policy.maxRedirects ?? 3}번을 넘었습니다.`);
-        let next: string;
-        try { next = new URL(location, u).toString(); } catch { throw new FetchError('bad_url', '리다이렉트 주소를 읽을 수 없습니다.'); }
-        u = checkUrl(next, policy);
-        if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) { method = 'GET'; body = undefined; }
+        let next: URL;
+        try { next = new URL(location, u); } catch { throw new FetchError('bad_url', '리다이렉트 주소를 읽을 수 없습니다.'); }
+        // 호스트가 바뀌면 받을 내용 종류(accept)만 넘긴다 — 인증 같은 머리말을 다른 호스트에 보내지 않게
+        if (next.host !== u.host) headers = Object.fromEntries(Object.entries(headers).filter(([k]) => k.toLowerCase() === 'accept'));
+        u = checkUrl(next.toString(), policy);
+        if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) {
+          method = 'GET'; body = undefined;
+          headers = Object.fromEntries(Object.entries(headers).filter(([k]) => k.toLowerCase() !== 'content-type'));
+        }
         continue;
       }
       const [type = '', ...params] = String(res.headers['content-type'] ?? '').toLowerCase().split(';').map((x) => x.trim());
       const charset = params.find((p) => p.startsWith('charset='))?.slice(8).replace(/"/g, '') ?? '';
       if (status >= 200 && status < 300 && policy.types && !policy.types(type)) {
-        res.resume();
+        res.destroy();
         throw new FetchError('bad_type', `받지 않는 내용 종류입니다(${type || '없음'}).`);
       }
       const length = Number(res.headers['content-length']);
       if (Number.isFinite(length) && length > policy.maxBytes) {
-        res.resume();
+        res.destroy();
         throw new FetchError('too_large', `응답이 ${Math.round(policy.maxBytes / 1024)}KB 를 넘습니다.`);
       }
       const encoding = String(res.headers['content-encoding'] ?? '').toLowerCase();
       const unzip = encoding === 'gzip' ? createGunzip() : encoding === 'deflate' ? createInflate() : encoding === 'br' ? createBrotliDecompress() : null;
       const out = counter(policy.maxBytes);
-      const stop = (error?: unknown) => { clearTimeout(timer); if (error) out.destroy(asFetchError(error, timedOut, policy)); };
-      res.once('error', stop);
-      out.once('end', () => clearTimeout(timer));
-      out.once('close', () => clearTimeout(timer));
-      controller.signal.addEventListener('abort', () => { res.destroy(); out.destroy(asFetchError(controller.signal.reason, true, policy)); }, { once: true });
-      if (unzip) { unzip.once('error', stop); res.pipe(unzip).pipe(out); } else res.pipe(out);
+      // pipeline 은 어느 쪽이 끝나든(다 받음 · 상한 초과 · 시간 초과 · 받는 쪽이 도중에 닫음) 나머지 흐름을 모두 닫는다 — 상대 서버와의 연결이 남지 않는다
+      const streams: (Readable | Transform)[] = unzip ? [res, unzip, out] : [res, out];
+      pipeline(streams, () => { clearTimeout(timer); });
+      controller.signal.addEventListener('abort', () => { out.destroy(asFetchError(controller.signal.reason, true, policy)); }, { once: true });
       return { status, url: u.toString(), type, charset, body: out };
     }
   } catch (error) {
