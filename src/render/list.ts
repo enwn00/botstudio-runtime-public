@@ -59,8 +59,8 @@ export function fillTemplate(tree: TNode[], row: Record<string, string>, vars: R
       const raw = n.attrs.src ?? '';
       const whole = /^\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(raw.trim());
       const src = whole ? (row[whole[1]] ?? '') : raw.replace(TOKEN, (_m, k: string) => encodeURIComponent(row[k] ?? ''));
-      if (safeLink(src)) a.src = src;
-      a.alt = text(n.attrs.alt ?? '').slice(0, 200);
+      // 이미지가 없는 항목은 src 와 함께 alt 도 비운다 — 깨진 이미지 표시와 대체 글이 자리 위에 뜨지 않고, 틀(CSS 의 크기 · 바탕)은 그대로 남는다
+      if (safeLink(src)) { a.src = src; a.alt = text(n.attrs.alt ?? '').slice(0, 200); } else a.alt = '';
     }
     const c = build(n.children);
     return [{ t: n.tag, ...(Object.keys(a).length ? { a } : {}), ...(c.length ? { c } : {}) }];
