@@ -1,6 +1,6 @@
 // 대화 한 번을 엔진에 넘기고, 고객 화면이 그릴 수 있는 모양으로 돌려준다.
 // 엔진(src/engine)은 화면에 있던 것을 그대로 옮긴 것이고, 여기가 HTTP 와 엔진 사이의 얇은 층이다.
-import { LIST_COLUMNS, type ListItem } from './engine/catalog.ts';
+import { listColumnsOf, type ListItem } from './engine/catalog.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
 import { checkCode, choose, exitForm, formNodeOf, maskBiz, maskPhone, newSession, pickItem, resetSession, sendCode, sessStart, submitForm, userText, type Msg, type Session } from './engine/engine.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
@@ -173,7 +173,7 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
         return;
       }
       const chosen: string[] = node.cfg.columns || [];
-      const columns = (LIST_COLUMNS[node.cfg.source] || []).filter(([key]) => chosen.includes(key)).map(([key, label]) => ({ key: String(key), label }));
+      const columns = listColumnsOf(node.cfg.source).filter(([key]) => chosen.includes(key)).map(([key, label]) => ({ key: String(key), label }));
       messages.push({ index, type: 'list', title: String(node.cfg.title || ''), columns, items: m.items || [], chosen: m.chosen ?? null, done: !!m.done });
     });
     const shown: View = { messages, wait: w ? { type: w.type, index: w.m } : null, ended: s.ended, closed: s.ended && s.endedIn !== '폴백', handoff: handedOff(s) };

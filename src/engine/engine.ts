@@ -1,11 +1,11 @@
 // 대화 실행 엔진. botstudio-runtime(대화 실행 서비스)과 botstudio-admin(테스트 탭)에 같은 사본이 있다 — 고칠 때는 두 곳을 같이 고친다.
 // 시나리오 중간에 온 질문은 문서로 답하고 하던 단계로 돌아온다.
-import { ENDABLE, LIST_COLUMNS, partById, type ListItem } from './catalog.ts';
+import { ENDABLE, listColumnsOf, partById, type ListItem } from './catalog.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, evalRow, type Branch } from './rules.ts';
-import { CODE_DELIVERY, CODE_MAX_SENDS, CODE_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey, shopApi } from './context.ts';
+import { CODE_DELIVERY, CODE_MAX_SENDS, CODE_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey, toolUrlAllowed } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
 import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
@@ -200,12 +200,11 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       const miss = part.inputs.find((i) => i.req && !(c.inputs || {})[i.label]);
       if (miss) { say(s, 'sys', `「${n.title}」의 입력 「${miss.label}」${iga(miss.label)} 연결되지 않아 부를 수 없어요(검사 오류).`, { tone: 'err' }); return { end: true }; }
       const sent = part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => `${i.label}=${s.vars[c.inputs[i.label]] ?? '(없음)'}`).join(', ');
-      // 실제로 부르는 도구(상품 조회 등)는 결과를 그대로 쓴다. 관리자 테스트에서 결과를 골라 두었으면(toolResults) 그것이 먼저다
+      // 실제로 부르는 도구(관리자가 등록한 API 도구)는 결과를 그대로 쓴다. 관리자 테스트에서 결과를 골라 두었으면(toolResults) 그것이 먼저다
       if (part.call && !s.toolResults[part.id]) {
         // 바깥 API 로 보내기 전에 개인정보(휴대폰 번호 · 사업자등록번호 · 이메일)를 가린다 — 언어 모델로 보낼 때와 같은 규칙
         const inputs = Object.fromEntries(part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => [i.label, maskForModel(String(s.vars[c.inputs[i.label]] ?? ''))]));
-        const base = shopApi();
-        const out = base ? await part.call(inputs, base).catch(() => ({ result: '시스템 오류', vars: {} })) : { result: '시스템 오류', vars: {} };
+        const out = await part.call(inputs, toolUrlAllowed).catch(() => ({ result: '시스템 오류', vars: {} }));
         Object.assign(s.vars, out.vars);
         tr(s, '도구', `${part.name}(${sent}) → ${out.result}`);
         return { port: out.result };
@@ -578,7 +577,7 @@ export async function pickItem(s: Session, mi: number, j: number) {
   m.chosen = j; m.done = true;
   if (n.cfg.saveTo) s.vars[n.cfg.saveTo] = it.no;
   // 고른 것을 「나」의 말풍선으로 남긴다 — 예약은 지점 · 회의실 · 일시, 그 밖의 목록은 첫 칸(예: 상품명)
-  const first = (LIST_COLUMNS[n.cfg.source] || [])[0]?.[0];
+  const first = listColumnsOf(n.cfg.source)[0]?.[0];
   say(s, 'me', n.cfg.source === 'reservations' ? `${it.branch} ${it.room} · ${it.when}` : String((first && it[first]) || it.no));
   s.wait = null;
   await follow(s, m.flow!, m.node!, '고름');

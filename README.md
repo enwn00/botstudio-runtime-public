@@ -137,7 +137,7 @@ MySQL 저장소 테스트는 같은 DB 안의 **`test_` 로 시작하는 테이�
 | `VOYAGE_API_KEY` | 빈 값 | 있으면 Voyage 로 임베딩한다. 없으면 임베딩 없이 낱말로만 찾는다 |
 | `EMBEDDING_PROVIDER` | 키가 있으면 `voyage`, 없으면 `keyword` | `voyage`(바깥 API) · `ollama`(이 컴퓨터의 Ollama) · `keyword`(임베딩 없음). 예전 이름 `fake` 는 `keyword` 로 읽는다 |
 | `OLLAMA_URL` | `http://127.0.0.1:11434` | `ollama` 일 때의 주소. compose 에서는 `http://host.docker.internal:11434` |
-| `SHOP_API_URL` | (없음) | 상품 도구(상품 검색 · 상품 상세)가 부를 API 주소. 비어 있으면 그 도구는 「시스템 오류」 출구로 간다. 개발용 compose 는 `http://host.docker.internal:8411` |
+| `TOOL_ALLOWED_HOSTS` | (없음) | 관리자가 등록한 API 도구가 부를 수 있는 호스트(쉼표로 여럿). 비어 있으면 아무 데도 부르지 않고 그 도구는 「시스템 오류」 출구로 간다. 개발용 compose 는 `host.docker.internal` |
 | `EMBEDDING_MODEL` · `EMBEDDING_DIM` | 제공자의 기본(`voyage-4` · `bge-m3`) · `1024` | 모델을 바꾸면 조각을 새로 임베딩한다 |
 | `KNOWLEDGE_MIN_SCORE` | 임베딩 모델의 기본값(Voyage 0.45 · bge-m3 0.50) | 근거가 약하다고 보는 기준(코사인 유사도, 0~1). 평가(`eval:retrieval`)로 맞춘다. 낱말로만 찾을 때는 쓰지 않고 낱말 근거 기준(0.3)으로 본다 |
 | `LLM_DAILY_LIMIT` | `300` | 비용 상한 — 언어 모델(답 · 인텐트 보조 · 다시 쓰기)을 하루에 부를 수 있는 횟수. `0` 이면 제한 없음. 넘으면 모델을 부르지 않고 「잠시 쉬고 있어요」라고 안내한다(시나리오 · 간편 답변 · 상담사 연결은 그대로) |

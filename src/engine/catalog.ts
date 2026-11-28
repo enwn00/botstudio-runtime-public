@@ -1,6 +1,6 @@
 // API 도구 계약 · 노드 종류 · 출구 규칙. 지식 문서는 봇마다 설계 서비스에 있다(지식 화면) — 여기에 두지 않는다.
 import { curBot } from './context.ts';
-import type { Cfg, Flow, GNode, NodeType } from './types.ts';
+import type { ApiTool, Cfg, Flow, GNode, NodeType } from './types.ts';
 import { newId } from './util.ts';
 
 export interface Reservation { no: string; when: string; branch: string; room: string; status: string }
@@ -21,26 +21,63 @@ export const mockReservations = (now: Date = new Date()): Reservation[] => [
   { no: 'R-2411-0057', when: `${dayLabel(now, 10)} 10:00~11:00`, branch: '판교점', room: '라운지 B', status: '예약 확정' },
 ];
 
-/** 목록 노드가 보여 줄 수 있는 칸 — 목록마다 첫 칸이 고른 뒤 「나」의 말풍선에 남는 이름이다 */
+/** 예시 도구 목록의 칸. 등록 도구의 목록은 도구 정의의 칸을 쓴다(listColumnsOf) — 첫 칸이 고른 뒤 「나」의 말풍선에 남는 이름이다 */
 export const LIST_COLUMNS: Record<string, [string, string][]> = {
   reservations: [['when', '이용일시'], ['branch', '지점'], ['room', '회의실'], ['status', '상태'], ['no', '예약번호']],
-  products: [['name', '상품명'], ['price', '가격'], ['stock', '재고'], ['category', '분류'], ['no', '상품번호']],
 };
 
 /** 목록 항목 — 고르면 no 가 saveTo 변수에 들어간다 */
 export type ListItem = Record<string, string> & { no: string };
 
-/** 상품 도구가 받아 오는 목록의 최대 개수와 값 하나의 최대 길이 — 바깥 API 가 많이 · 길게 돌려줘도 대화 상태를 키우지 않는다 */
-const MAX_ITEMS = 5;
-const MAX_VALUE = 300;
-const clip = (v: unknown): string => String(v ?? '').slice(0, MAX_VALUE);
-
 /** 실제로 부르는 도구의 결과 — result 는 도구의 출구 이름 */
 export interface PartCall { result: string; vars: Record<string, unknown> }
 
-async function getJson(url: string): Promise<{ status: number; body: Record<string, unknown> | null }> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(3000), headers: { accept: 'application/json' } });
-  return { status: res.status, body: res.status === 200 ? (await res.json()) as Record<string, unknown> : null };
+/** 등록 도구가 받아 오는 목록의 최대 개수와 값 하나의 최대 길이 — 바깥 API 가 많이 · 길게 돌려줘도 대화 상태를 키우지 않는다 */
+const MAX_ITEMS = 10;
+const MAX_VALUE = 300;
+const TOOL_TIMEOUT_MS = 3000;
+const clip = (v: unknown): string => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, MAX_VALUE);
+/** 응답에서 점으로 이은 경로의 값(비우면 전체) */
+export const pathGet = (data: unknown, path: string | undefined): unknown =>
+  String(path || '').split('.').filter(Boolean).reduce<unknown>((v, k) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined), data);
+
+/** 등록 도구를 부른다. allow 는 부를 수 있는 주소인지(실행 서비스의 호스트 허용 목록) */
+async function callTool(t: ApiTool, inputs: Record<string, string>, allow: (url: string) => boolean): Promise<PartCall> {
+  const url = t.url.replace(/\{([^{}]+)\}/g, (_m, k: string) => encodeURIComponent(inputs[k] ?? ''));
+  if (!/^https?:\/\//.test(url) || !allow(url)) return { result: '시스템 오류', vars: {} };
+  const body = t.method === 'POST' ? String(t.body || '{}').replace(/\{([^{}]+)\}/g, (_m, k: string) => JSON.stringify(inputs[k] ?? '').slice(1, -1)) : undefined;
+  const res = await fetch(url, { method: t.method, body, signal: AbortSignal.timeout(TOOL_TIMEOUT_MS), headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) } });
+  if (res.status === 404) return { result: '대상 없음', vars: {} };
+  if (!res.ok) return { result: '시스템 오류', vars: {} };
+  const data: unknown = await res.json();
+  const vars: Record<string, unknown> = {};
+  let empty = false, firstList = true;
+  for (const o of t.outputs) {
+    const v = pathGet(data, o.path);
+    if (o.type === 'list') {
+      const items = (Array.isArray(v) ? v : []).slice(0, MAX_ITEMS).map((it) => ({
+        ...Object.fromEntries((o.columns || []).map((c) => [c.key, clip(pathGet(it, c.key))])),
+        no: clip(pathGet(it, o.idPath || 'id')),
+      }));
+      vars[o.key] = items;
+      if (firstList) { empty = items.length === 0; firstList = false; }
+    } else vars[o.key] = o.type === 'number' ? Number(v) || 0 : clip(v);
+  }
+  return { result: empty ? '대상 없음' : '성공', vars };
+}
+
+/** 등록 도구를 다른 도구와 같은 모양(Part)으로 */
+export function toolPart(t: ApiTool): Part {
+  return {
+    id: t.id, name: t.name, desc: t.desc,
+    inputs: t.inputs.map((i) => ({ label: i.label, req: i.req })),
+    outputs: t.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })),
+    results: ['성공', '대상 없음', '시스템 오류'],
+    dev: [`${t.method} ${t.url}`, ...(t.body ? [`본문: ${t.body}`] : []), ...t.outputs.map((o) => `${o.key} ← $.${o.path || ''}${o.type === 'list' ? `[*] (고르면 ${o.idPath || 'id'})` : ''}`), '2xx 성공(첫 목록이 비면 대상 없음) · 404 대상 없음 · 그 밖 · 3초 초과 시스템 오류'],
+    mock: () => Object.fromEntries(t.outputs.map((o) => [o.key, o.type === 'list' ? [] : o.type === 'number' ? 0 : ''])),
+    call: (inputs, allow) => callTool(t, inputs, allow),
+    custom: true,
+  };
 }
 
 export interface PartInput { label: string; req?: boolean }
@@ -56,9 +93,11 @@ export interface Part {
   mock: (vars: Record<string, unknown>) => Record<string, unknown>;
   /**
    * 있으면 실행 서비스가 흉내 값 대신 이것을 부른다(입력은 노드에 이은 변수의 값, 입력 이름이 열쇠). 실패는 「시스템 오류」.
-   * baseUrl 은 실행 서비스가 설정(SHOP_API_URL)에서 넘긴다 — 비어 있으면 부르지 않고 「시스템 오류」
+   * allow 는 부를 수 있는 주소인지 — 실행 서비스의 호스트 허용 목록(TOOL_ALLOWED_HOSTS)
    */
-  call?: (inputs: Record<string, string>, baseUrl: string) => Promise<PartCall>;
+  call?: (inputs: Record<string, string>, allow: (url: string) => boolean) => Promise<PartCall>;
+  /** 관리자가 등록한 도구인지 */
+  custom?: boolean;
 }
 
 export const PARTS: Part[] = [
@@ -94,40 +133,6 @@ export const PARTS: Part[] = [
     dev: ['POST https://api.example.test/reservations', '입력 위치: body (memberNo, branch, roomType, date, startAt)', 'new_reservation_no ← $.data.reservationNo', '0000 성공 · 0409 예약 불가 시간'],
     mock: () => ({ new_reservation_no: 'R-2411-0112' }),
   },
-  {
-    id: 'product_search', name: '상품 검색', desc: '검색어로 상품을 찾아 이름 · 가격 · 재고를 최대 5개 가져옵니다.',
-    inputs: [{ label: '검색어', req: true }],
-    outputs: [{ key: 'products', label: '상품 목록', type: 'list' }, { key: 'product_count', label: '찾은 상품 수', type: 'number' }],
-    results: ['성공', '대상 없음', '시스템 오류'],
-    dev: ['GET {SHOP_API_URL}/products?q={검색어}&limit=5', 'products ← $.items[*] (no · name · price · stock · category) · product_count ← $.total', '200·1건 이상 성공 · 200·0건 대상 없음 · 그 밖·3초 초과 시스템 오류'],
-    mock: () => ({ products: [{ no: '1001', name: '예시 상품', price: 'KRW 10,000', stock: '구매 가능', category: '기타' }], product_count: 1 }),
-    call: async (inputs, baseUrl) => {
-      const { status, body } = await getJson(`${baseUrl}/products?q=${encodeURIComponent(inputs['검색어'] ?? '')}&limit=${MAX_ITEMS}`);
-      if (status !== 200 || !Array.isArray(body?.items)) return { result: '시스템 오류', vars: {} };
-      const products = (body!.items as Record<string, unknown>[]).slice(0, MAX_ITEMS)
-        .map((it) => Object.fromEntries(['no', 'name', 'price', 'stock', 'category'].map((k) => [k, clip(it[k])])));
-      return { result: products.length ? '성공' : '대상 없음', vars: { products, product_count: Number(body!.total ?? products.length) || products.length } };
-    },
-  },
-  {
-    id: 'product_detail', name: '상품 상세', desc: '상품번호로 상품의 소재 · 정보 · 취급 안내와 상품 페이지 주소를 가져옵니다.',
-    inputs: [{ label: '상품번호', req: true }],
-    outputs: [
-      { key: 'product_name', label: '상품명', type: 'text' }, { key: 'product_price', label: '가격', type: 'text' }, { key: 'product_stock', label: '재고', type: 'text' },
-      { key: 'product_material', label: '소재', type: 'text' }, { key: 'product_info', label: '제품 정보', type: 'text' }, { key: 'product_care', label: '취급 안내', type: 'text' },
-      { key: 'product_url', label: '상품 페이지 주소', type: 'text' },
-    ],
-    results: ['성공', '대상 없음', '시스템 오류'],
-    dev: ['GET {SHOP_API_URL}/products/{상품번호}', 'product_* ← $.name · $.price · $.stock · $.material · $.info · $.care · $.url', '200 성공 · 404 대상 없음 · 그 밖·3초 초과 시스템 오류'],
-    mock: () => ({ product_name: '예시 상품', product_price: 'KRW 10,000', product_stock: '구매 가능', product_material: '면 100', product_info: '레귤러 핏', product_care: '단독 세탁', product_url: 'https://example.test/products/1001' }),
-    call: async (inputs, baseUrl) => {
-      const { status, body } = await getJson(`${baseUrl}/products/${encodeURIComponent(inputs['상품번호'] ?? '')}`);
-      if (status === 404) return { result: '대상 없음', vars: {} };
-      if (status !== 200 || !body) return { result: '시스템 오류', vars: {} };
-      const pick = (k: string) => clip(body[k]);
-      return { result: '성공', vars: { product_name: pick('name'), product_price: pick('price'), product_stock: pick('stock'), product_material: pick('material'), product_info: pick('info'), product_care: pick('care'), product_url: pick('url') } };
-    },
-  },
 ];
 
 export const BASIC_PARTS = [
@@ -136,7 +141,23 @@ export const BASIC_PARTS = [
   { kind: '노드', name: '상담사 연결', desc: '대화 요약과 고른 값을 상담사 화면에 넘깁니다.', dev: ['모의 연결기(mock)', '상담 시간: 평일 9~18시'] },
 ];
 
-export const partById = (id: string | undefined) => PARTS.find((p) => p.id === id);
+/** 이 봇이 쓸 수 있는 도구 전부 — 등록 도구가 먼저, 그다음 예시 도구 */
+export const allParts = (): Part[] => [...botTools().map(toolPart), ...PARTS];
+/** 지금 봇의 등록 도구 — 봇이 없을 때(편집기 바깥 · 시험)는 없음 */
+function botTools(): ApiTool[] {
+  try { return curBot()?.tools || []; } catch { return []; }
+}
+export const partById = (id: string | undefined) => allParts().find((p) => p.id === id);
+/** 목록 원본(변수 이름)의 칸 — 예시 목록이면 정해 둔 칸, 등록 도구의 목록 출력이면 그 정의의 칸 */
+export function listColumnsOf(source: string | undefined): [string, string][] {
+  if (!source) return [];
+  if (LIST_COLUMNS[source]) return LIST_COLUMNS[source];
+  for (const t of botTools()) {
+    const o = t.outputs.find((x) => x.key === source && x.type === 'list');
+    if (o) return (o.columns || []).map((c) => [c.key, c.label]);
+  }
+  return [];
+}
 
 export const TYPES: Record<NodeType, { label: string; icon: string; cat: 'talk' | 'flow' | 'link' | 'ai'; desc: string }> = {
   start: { label: '시작', icon: '시', cat: 'flow', desc: '흐름이 시작되는 곳. 인텐트나 이벤트로 들어옵니다' },

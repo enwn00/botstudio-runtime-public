@@ -1,10 +1,10 @@
-// 상품 조회 도구(product_search · product_detail)와 링크 버튼 — 도구가 실제 API 를 부르고, 목록 → 상세 → 링크로 이어지는지 본다.
+// 관리자가 등록한 API 도구와 링크 버튼 — 등록 정의대로 실제 API 를 부르고, 목록 → 상세 → 링크로 이어지는지 본다(상품 조회 예).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fixture, serve, talk } from './helpers.ts';
-import { setShopApi } from '../src/engine/context.ts';
+import { setToolHosts } from '../src/engine/context.ts';
 
 let api: Server;
 let down = false;
@@ -35,6 +35,7 @@ before(async () => {
 });
 after(() => { api.close(); });
 let base = '';
+const allowLocal = () => setToolHosts(['127.0.0.1']); // serve() 가 buildApp 에서 빈 목록으로 정하므로 그 뒤에 넣는다
 
 /** 시작 인사 → [상품 찾기] → 검색어 폼 → 검색 → 목록 → 상세 → 링크 버튼 */
 function productSnapshot() {
@@ -57,9 +58,9 @@ function productSnapshot() {
       nodes: [
         { id: 'p1', type: 'start', title: '시작', cfg: { intent: '' } },
         { id: 'p2', type: 'form', title: '상품 찾기', cfg: { title: '상품 찾기', desc: '찾을 상품을 적어 주세요', fields: [{ key: 'product_query', label: '검색어', type: 'text', required: true, visible: null }] } },
-        { id: 'p3', type: 'tool', title: '상품 검색', cfg: { part: 'product_search', inputs: { 검색어: 'product_query' } } },
+        { id: 'p3', type: 'tool', title: '상품 검색', cfg: { part: 'shop_search', inputs: { 검색어: 'product_query' } } },
         { id: 'p4', type: 'list', title: '찾은 상품', cfg: { source: 'products', title: '찾은 상품', columns: ['name', 'price', 'stock'], saveTo: 'selected_product_no' } },
-        { id: 'p5', type: 'tool', title: '상품 상세', cfg: { part: 'product_detail', inputs: { 상품번호: 'selected_product_no' } } },
+        { id: 'p5', type: 'tool', title: '상품 상세', cfg: { part: 'shop_detail', inputs: { 상품번호: 'selected_product_no' } } },
         { id: 'p6', type: 'message', title: '상세', cfg: { text: '{product_name} · {product_price}\n소재: {product_material}', links: [{ label: '상품 페이지로 이동', url: '{product_url}' }] } },
         { id: 'p7', type: 'message', title: '없음', cfg: { text: '「{product_query}」에 맞는 상품을 찾지 못했어요.' } },
         { id: 'p8', type: 'message', title: '오류', cfg: { text: '지금 상품 정보를 불러오지 못했어요.' } },
@@ -71,13 +72,26 @@ function productSnapshot() {
       ],
     },
   };
+  const tools = [
+    {
+      id: 'shop_search', name: '상품 검색', desc: '', method: 'GET', url: `${base}/products?q={검색어}&limit=5`, inputs: [{ label: '검색어', req: true }],
+      outputs: [
+        { key: 'products', label: '상품 목록', type: 'list', path: 'items', idPath: 'no', columns: [{ key: 'name', label: '상품명' }, { key: 'price', label: '가격' }, { key: 'stock', label: '재고' }] },
+        { key: 'product_count', label: '찾은 수', type: 'number', path: 'total' },
+      ],
+    },
+    {
+      id: 'shop_detail', name: '상품 상세', desc: '', method: 'GET', url: `${base}/products/{상품번호}`, inputs: [{ label: '상품번호', req: true }],
+      outputs: ['name', 'price', 'stock', 'material', 'url'].map((k) => ({ key: `product_${k}`, label: k, type: 'text', path: k })),
+    },
+  ];
   // 인트로를 끄면 대화가 「시작 인사」 흐름부터 돈다(인트로 · 인텐트로 들어오는 길은 기존 테스트가 본다)
-  return { ...snap, intro: { ...snap.intro, use: false }, flows: [welcome, product] } as unknown as ReturnType<typeof fixture>;
+  return { ...snap, intro: { ...snap.intro, use: false }, flows: [welcome, product], tools } as unknown as ReturnType<typeof fixture>;
 }
 
 async function openSearch() {
   const { app } = await serve(productSnapshot());
-  setShopApi(base); // serve() 가 buildApp 에서 빈 주소로 정하므로 그 뒤에 넣는다
+  allowLocal();
   const t = await talk(app);
   await t.choose('상품 찾기');
   return t;
@@ -123,7 +137,7 @@ test('링크 주소가 비거나 http(s)가 아니면 버튼을 빼고 말만 �
   const node = (snap.flows[1] as unknown as { graph: { nodes: { id: string; cfg: Record<string, unknown> }[] } }).graph.nodes.find((n) => n.id === 'p6')!;
   node.cfg.links = [{ label: '열기', url: '{nothing}' }, { label: '스크립트', url: 'javascript:alert(1)' }];
   const { app } = await serve(snap);
-  setShopApi(base);
+  allowLocal();
   const t = await talk(app);
   await t.choose('상품 찾기');
   await t.send({ type: 'form', values: { product_query: '코트' } });
@@ -132,7 +146,7 @@ test('링크 주소가 비거나 http(s)가 아니면 버튼을 빼고 말만 �
   assert.ok(detail.type === 'bot' && detail.links === undefined);
 });
 
-test('검색어의 개인정보는 가려서 보내고, 받은 목록은 5개 · 값 300자까지만 남긴다', async () => {
+test('검색어의 개인정보는 가려서 보내고, 받은 목록은 10개 · 정한 칸 · 값 300자까지만 남긴다', async () => {
   const t = await openSearch();
   await t.send({ type: 'form', values: { product_query: '코트 010-1234-5678 a@b.co' } });
   assert.ok(!lastQuery.includes('010-1234-5678') && !lastQuery.includes('a@b.co'), lastQuery);
@@ -143,13 +157,13 @@ test('검색어의 개인정보는 가려서 보내고, 받은 목록은 5개 ·
     const view = await t2.send({ type: 'form', values: { product_query: '아무거나' } });
     const list = view.messages.at(-1)!;
     assert.ok(list.type === 'list');
-    assert.equal(list.items.length, 5);
+    assert.equal(list.items.length, 10);
     assert.ok(list.items.every((it) => it.name.length === 300 && !('extra' in it)));
   } finally { many = false; }
 });
 
-test('주소(SHOP_API_URL)가 없으면 부르지 않고 「시스템 오류」', async () => {
-  const { app } = await serve(productSnapshot()); // 빈 주소
+test('허용 호스트(TOOL_ALLOWED_HOSTS)에 없으면 부르지 않고 「시스템 오류」', async () => {
+  const { app } = await serve(productSnapshot()); // 허용 호스트 없음
   const t = await talk(app);
   await t.choose('상품 찾기');
   lastQuery = '';

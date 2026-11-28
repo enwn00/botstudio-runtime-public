@@ -1,7 +1,7 @@
 // 공개 스냅샷 — 설계 서비스(botstudio-api)가 넘기는 「지금 고객에게 나가야 하는 봇 한 벌」.
 // 실행 서비스는 설계 서비스의 DB 를 읽지 않고 이 스냅샷만 본다. 모양은 botstudio-docker/docs/설계_MSA_전환.md 의 계약 1 과 같다.
 import { normalizeGraph } from './engine/graph.ts';
-import type { Bot, Entity, FlowKind, Graph, Slot } from './engine/types.ts';
+import type { ApiTool, Bot, Entity, FlowKind, Graph, Slot } from './engine/types.ts';
 
 /** 지식 문서의 조각 하나 — 설계 서비스(KnowledgeChunker)가 제목 단위로 나눈 것. hash 가 같으면 내용이 같다 */
 export interface KnowledgeChunk { id: string; doc: string; heading: string; text: string; hash: string }
@@ -29,6 +29,8 @@ export interface Snapshot {
   flows: { id: string; name: string; kind: FlowKind; ver: number; graph: Graph; active?: boolean }[];
   /** 지식 문서. 지식이 들어가기 전에 만든 릴리스에는 없다(그때는 문서가 없는 것으로 본다) */
   knowledge?: SnapshotKnowledge;
+  /** 관리자가 등록한 API 도구. 도구가 들어가기 전에 만든 릴리스에는 없다 */
+  tools?: ApiTool[];
 }
 
 /** 지식이 없는 릴리스(지식이 들어가기 전에 만든 것)도 같은 모양으로 읽는다 */
@@ -70,10 +72,23 @@ export function snapshotErrors(input: unknown, { preview = false }: { preview?: 
     });
   }
   if (input.knowledge !== undefined) errors.push(...knowledgeErrors(input.knowledge));
+  if (input.tools !== undefined) errors.push(...toolErrors(input.tools));
   return errors;
 }
 
 const HASH = /^[0-9a-f]{64}$/;
+
+/** 등록 API 도구의 모양 — 설계 서비스가 저장할 때 자세히 검사하므로 여기서는 실행에 필요한 것만 본다 */
+function toolErrors(t: unknown): string[] {
+  if (!Array.isArray(t)) return ['tools 는 배열이어야 합니다.'];
+  const errors: string[] = [];
+  t.forEach((x, i) => {
+    if (!isObject(x) || !isText(x.id) || !isText(x.name) || !isText(x.url) || !['GET', 'POST'].includes(String(x.method)) || !Array.isArray(x.inputs) || !Array.isArray(x.outputs)) {
+      errors.push(`tools[${i}] 의 모양이 맞지 않습니다(id · name · method · url · inputs · outputs).`);
+    }
+  });
+  return errors;
+}
 
 function knowledgeErrors(k: unknown): string[] {
   if (!isObject(k) || !Array.isArray(k.docs) || !Array.isArray(k.chunks)) return ['knowledge 에는 docs · chunks 배열이 있어야 합니다.'];
@@ -99,7 +114,7 @@ export function toBot(s: Snapshot): Bot {
   return {
     id: s.botId, name: s.name, desc: '', channels: s.channels, created: null,
     intents: s.intents.map((it) => ({ name: it.name, desc: '', examples: it.examples.map((text) => ({ text, trained: true })), slots: it.slots, answer: it.answer || '' })),
-    entities: s.entities, nlu: s.nlu, contexts: [], history: [], evals: [], evalRun: null,
+    entities: s.entities, nlu: s.nlu, contexts: [], history: [], evals: [], evalRun: null, tools: s.tools ?? [],
     flows: s.flows.map((f) => {
       const graph = normalizeGraph(structuredClone(f.graph));
       return { id: f.id, name: f.name, kind: f.kind, active: f.active ?? true, graph, saved: graph, savedName: f.name, live: { ver: f.ver, graph, at: '' }, updated: '', dirty: false };
