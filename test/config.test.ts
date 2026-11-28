@@ -51,3 +51,16 @@ test('바깥 호출 — 도구 허용 호스트 · 사설 주소 허용은 기�
   assert.deepEqual(given.fetchPrivateHosts, ['host.docker.internal']);
   assert.equal(given.mediaRateLimitPerMinute, 0);
 });
+
+test('LLM_PROVIDER=ollama — 모델은 비우면 qwen3:8b, 기다리는 시간은 더 길게, 인텐트 보조 · 이어지는 질문도 켜진다(키 없이)', () => {
+  const config = readConfig({ ...SECRET, LLM_PROVIDER: 'ollama', OLLAMA_URL: 'http://192.168.0.9:11434' });
+  assert.equal(config.llm.provider, 'ollama');
+  assert.equal(config.llm.model, 'qwen3:8b');
+  assert.equal(config.llm.timeoutMs, 40_000);
+  assert.equal(config.llm.intentAssist, true);
+  assert.equal(config.llm.followUp, true);
+  assert.equal(config.embedding.ollamaUrl, 'http://192.168.0.9:11434');
+  assert.equal(readConfig({ ...SECRET, LLM_PROVIDER: 'ollama', LLM_MODEL: 'qwen3:4b', LLM_TIMEOUT_MS: '60000' }).llm.model, 'qwen3:4b');
+  assert.equal(readConfig(SECRET).llm.provider, 'extractive', '기본은 지금처럼 — 키가 없으면 조각 옮기기');
+  assert.equal(readConfig(SECRET).llm.model, 'claude-opus-5-5');
+});

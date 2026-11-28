@@ -38,6 +38,11 @@ export interface KnowledgeServiceOptions {
   rewriter?: QueryRewriter;
   /** 비용 상한(없으면 제한하지 않는다) */
   budget?: UsageBudget;
+  /**
+   * 언어 모델이 실패했을 때(꺼져 있음 · 시간 초과 · 연결 실패) 대신 쓸 답 — 조각 옮기기. 모델 없이 옮길 때의 엄한 기준
+   * (낱말 근거가 있거나 유사도가 기준보다 훨씬 높음)을 넘는 조각만 옮긴다. 없으면 지금처럼 답하지 않는다
+   */
+  fallback?: Answerer;
 }
 
 /** 조각을 임베딩할 때 넣는 글 — 제목 경로를 함께 넣어 「제2조」 같은 짧은 조각도 문맥을 갖게 한다 */
@@ -60,10 +65,12 @@ export class KnowledgeService {
   private readonly intentPicker?: IntentPicker;
   private readonly rewriter?: QueryRewriter;
   private readonly budget?: UsageBudget;
+  private readonly fallback?: Answerer;
   /** 조각 hash 묶음 → 색인(만드는 중이면 Promise) */
   private readonly indexes = new Map<string, Promise<KnowledgeIndex>>();
 
-  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, budget }: KnowledgeServiceOptions) {
+  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, budget, fallback }: KnowledgeServiceOptions) {
+    this.fallback = fallback;
     this.intentPicker = intentPicker;
     this.rewriter = rewriter;
     this.budget = budget;
@@ -249,6 +256,18 @@ export class KnowledgeService {
     if (refused) return { reply: null, notes: [...notes, `언어 모델 ${refused === 'daily' ? '하루' : '대화당'} 상한에 닿아 답을 만들지 않음`], limited: refused };
     const result = await this.answerer.answer({ question: masked, hits });
     const spent = `${result.model} · ${result.ms}ms${result.kind === 'answered' && result.usage ? ` · 토큰 ${result.usage.input}+${result.usage.output}` : ''}`;
+    if (result.kind === 'failed' && this.fallback) {
+      // 모델이 꺼져 있거나 늦으면 조각 옮기기로 — 모델이 걸러 주지 않으므로 키 없는 모드와 같은 엄한 기준을 넘는 조각만 옮긴다
+      const strong = Math.min(0.99, minScore + UNVERIFIED_MARGIN);
+      if (lexicallyGrounded(hits[0]) || (queryVector && hits[0].cosine >= strong)) {
+        const copied = await this.fallback.answer({ question: masked, hits });
+        if (copied.kind === 'answered') {
+          notes.push(`언어 모델 실패 — ${result.reason} (${spent}) → 조각을 그대로 옮김(${copied.model})`);
+          return { reply: this.replyOf(copied.text, copied.cited.map((i) => hits[i]), best), notes };
+        }
+      }
+      return none(`언어 모델 실패 — ${result.reason} (${spent}). 모델 없이 옮기기에는 근거가 약해 답하지 않음`);
+    }
     if (result.kind !== 'answered') return none(`답하지 않음 — ${result.reason} (${spent})`);
     notes.push(`답을 만듦 (${spent}) · 인용 ${result.cited.length}개`);
     return { reply: this.replyOf(result.text, result.cited.map((i) => hits[i]), best), notes };

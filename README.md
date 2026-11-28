@@ -69,7 +69,7 @@ src/snapshot.ts      공개 스냅샷의 모양 검사, 엔진용 봇으로 바�
 src/store/           저장소 — store(모양) · memory(테스트) · mysql
 src/engine/          대화 엔진과 추론(아래 참고)
 src/knowledge/       지식 검색 — 낱말 조각 · 개인정보 가리기(text), BM25, 임베딩(Voyage · 해시), 하이브리드 색인(search), 서비스(service)
-src/llm/             답 만들기 — 근거로 답하기(claude · 조각 옮기기), 인텐트 보조(intent), 이어지는 질문 다시 쓰기(rewrite), 지시문(prompts)
+src/llm/             답 만들기 — 근거로 답하기(claude · ollama · 조각 옮기기), 인텐트 보조(intent), 이어지는 질문 다시 쓰기(rewrite), 지시문(prompts). ollama.ts 는 셋을 Ollama(/api/chat, 생각 끔 · JSON 스키마)로
 src/fetch/           바깥 주소 가져오기 — 안전한 가져오기(safe-fetch: 허용 호스트 · 사설 주소 · 리다이렉트 · 시간 · 크기 · 내용 종류), 이미지 대신 받기(media: 서명 · /v1/media)
 src/preview.ts       미리보기 대화(관리자 테스트 탭)를 메모리에 잠깐 들고 있기
 scripts/             평가 — 검색(eval-retrieval, 모델 안 부름) · 답(eval-answer, 진짜 모델 · --yes 필요)
@@ -144,11 +144,11 @@ MySQL 저장소 테스트는 같은 DB 안의 **`test_` 로 시작하는 테이�
 | `SESSION_SWEEP_MINUTES` | `10` | 오래된 세션을 몇 분마다 찾는지 |
 | `RELEASE_KEEP` | `5` | 봇마다 남길 릴리스 수. 새 릴리스를 받을 때 그보다 오래된 것과, 남은 릴리스 어디에도 없는 조각의 벡터(만든 지 1시간이 넘은 것)를 지운다. 하던 대화가 묶인 릴리스는 남긴다. `0` 이면 지우지 않는다 |
 | `ANTHROPIC_API_KEY` | 빈 값 | 있으면 Claude 로 답을 만든다. 없으면 조각 옮기기(찾은 조각을 그대로 옮김) |
-| `LLM_PROVIDER` | 키가 있으면 `anthropic`, 없으면 `extractive` | 답 만드는 쪽을 직접 고를 때(예전 이름 `fake` 도 `extractive` 로 읽는다) |
-| `LLM_MODEL` | `claude-opus-5-5` | 답 · 인텐트 보조 · 다시 쓰기에 쓰는 모델 |
+| `LLM_PROVIDER` | 키가 있으면 `anthropic`, 없으면 `extractive` | 답 만드는 쪽 — `anthropic`(Claude) · `ollama`(OLLAMA_URL 의 Ollama, 클라우드로 나가지 않음) · `extractive`(조각 옮기기). 예전 이름 `fake` 도 `extractive` 로 읽는다. **Ollama 켜는 법:** 그 컴퓨터에서 `ollama pull qwen3:8b` → `.env` 에 `LLM_PROVIDER=ollama`(다른 컴퓨터면 `OLLAMA_URL` 도) → `docker compose up -d runtime`. Ollama 가 꺼져 있거나 늦으면 그 답만 조각 옮기기로 떨어진다(키 없는 모드와 같은 엄한 기준을 넘는 조각만, 까닭은 실행 기록에) |
+| `LLM_MODEL` | `claude-opus-5-5` · Ollama 면 `qwen3:8b` | 답 · 인텐트 보조 · 다시 쓰기에 쓰는 모델 |
 | `LLM_EFFORT` | `low` | `low` · `medium` · `high` · `xhigh` · `max`. Opus 5.5 는 생각을 끌 수 없어 이 값으로 깊이를 정한다 |
-| `LLM_TIMEOUT_MS` | `20000` | 모델을 기다리는 시간. 넘으면 「근거 없음」으로 간다 |
-| `LLM_INTENT_ASSIST` · `LLM_FOLLOWUP` | `on` | 인텐트 보조 · 이어지는 질문 다시 쓰기(진짜 모델일 때만) |
+| `LLM_TIMEOUT_MS` | `20000` · Ollama 면 `40000` | 모델을 기다리는 시간(연결 포함). 넘으면 「근거 없음」으로 간다(Ollama 는 조각 옮기기로 떨어진다) |
+| `LLM_INTENT_ASSIST` · `LLM_FOLLOWUP` | `on` | 인텐트 보조 · 이어지는 질문 다시 쓰기(Claude · Ollama 일 때만) |
 | `VOYAGE_API_KEY` | 빈 값 | 있으면 Voyage 로 임베딩한다. 없으면 임베딩 없이 낱말로만 찾는다 |
 | `EMBEDDING_PROVIDER` | 키가 있으면 `voyage`, 없으면 `keyword` | `voyage`(바깥 API) · `ollama`(이 컴퓨터의 Ollama) · `keyword`(임베딩 없음). 예전 이름 `fake` 는 `keyword` 로 읽는다 |
 | `OLLAMA_URL` | `http://127.0.0.1:11434` | `ollama` 일 때의 주소. compose 에서는 `http://host.docker.internal:11434` |
