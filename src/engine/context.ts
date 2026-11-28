@@ -54,6 +54,11 @@ export const curKnowledge = (): Knowledge => {
 };
 export const flowById = (id: string) => curBot().flows.find((f) => f.id === id);
 
+let shopApiUrl = '';
+/** 상품 도구가 부를 API 주소(설정 SHOP_API_URL). 서버가 뜰 때 한 번 정한다 — 비어 있으면 상품 도구는 「시스템 오류」 */
+export const setShopApi = (url: string) => { shopApiUrl = url.trim().replace(/\/+$/, ''); };
+export const shopApi = (): string => shopApiUrl;
+
 let hashKey = '';
 /** 원문 대신 남길 대조 값을 만들 때 쓰는 열쇠. 서버가 뜰 때 한 번 정한다 */
 export const setHashKey = (key: string) => { hashKey = key; };

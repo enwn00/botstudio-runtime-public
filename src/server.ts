@@ -59,6 +59,7 @@ const app = buildApp({
   trustProxyHops: config.trustProxyHops,
   demoNotice: config.demoNotice,
   keepReleases: config.releaseKeep,
+  shopApiUrl: config.shopApiUrl,
 });
 
 const stopSweeper = config.sessionIdleHours > 0
