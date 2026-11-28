@@ -1,7 +1,7 @@
 // 대화 실행 엔진. botstudio-runtime(대화 실행 서비스)과 botstudio-admin(테스트 탭)에 같은 사본이 있다 — 고칠 때는 두 곳을 같이 고친다.
 // 시나리오 중간에 온 질문은 문서로 답하고 하던 단계로 돌아온다.
 import { ENDABLE, listColumnsOf, partById, type ListItem } from './catalog.ts';
-import { foldOf, listRows, listSpec, pickValues, type ListLayout, type ListPick } from './list.ts';
+import { foldOf, listRows, listSpec, pickValues, safeLink, type ListLayout, type ListPick } from './list.ts';
 import { renderList } from '../render/list.ts';
 import { richBytes, type Rich } from '../render/rich.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
@@ -196,10 +196,10 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
   switch (n.type) {
     case 'start': return { port: '다음' };
     case 'message': {
-      // 링크 버튼: 주소가 http(s) 로 시작하는 것만 남긴다(변수가 비어 주소가 깨지면 버튼을 빼고 말만 한다)
+      // 링크 버튼: http(s) 주소만 남긴다(변수가 비어 주소가 깨지면 버튼을 빼고 말만 한다). 목록 항목 링크 · 웹 콘텐츠 원문 보기와 같은 검사(safeLink)
       const links = (Array.isArray(c.links) ? c.links : [])
         .map((l: { label?: unknown; url?: unknown }) => ({ label: fill(s, l.label).trim(), url: fill(s, l.url).trim() }))
-        .filter((l: { label: string; url: string }) => l.label && /^https?:\/\/\S+$/.test(l.url));
+        .filter((l: { label: string; url: string }) => l.label && safeLink(l.url));
       say(s, 'bot', fill(s, c.text), { via, ...(links.length ? { links } : {}) }); return { port: '다음' };
     }
     case 'choice':
