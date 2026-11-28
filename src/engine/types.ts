@@ -57,6 +57,35 @@ export interface ContextDef { name: string; desc: string; group: string }
 export interface PublishHistory { flow: string; ver: number; at: string; memo: string }
 export interface EvalResult { q: string; expect: string; ok: boolean; got: string }
 
+/**
+ * 관리자가 봇마다 등록하는 API 도구. 실행 서비스가 이 정의대로 부르고, 응답에서 경로(점으로 잇기, 예: data.items)로 값을 꺼내 변수에 넣는다.
+ * 결과: 2xx → 「성공」(첫 목록 출력이 비었으면 「대상 없음」) · 404 → 「대상 없음」 · 그 밖 · 시간 초과 · 허용 안 된 주소 → 「시스템 오류」
+ */
+export interface ApiTool {
+  id: string;
+  name: string;
+  desc: string;
+  method: 'GET' | 'POST';
+  /** {입력 이름} 자리에 값이 들어간다(주소에 맞게 인코딩) */
+  url: string;
+  /** POST 본문(JSON). {입력 이름} 자리에 값이 들어간다(JSON 문자열 안에 맞게 이스케이프) */
+  body?: string;
+  inputs: { label: string; req: boolean }[];
+  outputs: ApiToolOutput[];
+}
+export interface ApiToolOutput {
+  /** 값을 넣을 변수 이름 */
+  key: string;
+  label: string;
+  type: 'text' | 'number' | 'list';
+  /** 응답에서 값을 꺼낼 경로(점으로 잇기). 비우면 응답 전체 */
+  path: string;
+  /** 목록일 때: 항목마다 고르면 저장할 값의 경로(기본 id) */
+  idPath?: string;
+  /** 목록일 때: 목록 노드가 보여 줄 칸(key 는 항목 안의 경로이자 칸 이름) */
+  columns?: { key: string; label: string }[];
+}
+
 export interface Bot {
   id: string;
   name: string;
@@ -71,6 +100,8 @@ export interface Bot {
   history: PublishHistory[];
   evals: [string, string][];
   evalRun: EvalResult[] | null;
+  /** 관리자가 등록한 API 도구(봇 설정). 정해 둔 예시 도구(PARTS)와 함께 쓴다 */
+  tools?: ApiTool[];
 }
 
 export interface VarInfo {

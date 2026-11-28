@@ -1,6 +1,6 @@
 // 변수 · 조건 · 검사 · 발화 나누기. 서버(GraphValidator)는 이 중 저장 · 공개를 막는 일부만 다시 본다.
 // 서버가 공개를 막는 것은 여기서도 오류(err)로 보여 준다 — 화면이 「공개는 된다」고 했는데 서버가 거절하는 일이 없게 한다.
-import { ENDABLE, LIST_COLUMNS, partById, portTone, portsOf } from './catalog.ts';
+import { ENDABLE, LIST_COLUMNS, listColumnsOf, partById, portTone, portsOf } from './catalog.ts';
 import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
 import { eulreul, euro, iga } from './josa.ts';
 import { bandOf, entityName, extractEntities, scoreIntents, type Found } from './nlu.ts';
@@ -248,7 +248,7 @@ export function moduleReach(id: string, flows: Flow[], seen = new Set<string>())
 /** 이 모듈을 부르는 흐름들 */
 export const moduleUsers = (bot: Bot, id: string) => bot.flows.filter((f) => moduleCalls(f).includes(id));
 
-export { eulreul, portTone, LIST_COLUMNS };
+export { eulreul, portTone, LIST_COLUMNS, listColumnsOf };
 
 /* ── 발화 나누기(여기부터는 대화 실행 서비스에만 있다): 상담사 → 인텐트(확신) → 문서 → 인텐트(되묻기 구간) → 근거 없음 ── */
 /**

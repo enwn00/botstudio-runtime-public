@@ -54,10 +54,13 @@ export const curKnowledge = (): Knowledge => {
 };
 export const flowById = (id: string) => curBot().flows.find((f) => f.id === id);
 
-let shopApiUrl = '';
-/** 상품 도구가 부를 API 주소(설정 SHOP_API_URL). 서버가 뜰 때 한 번 정한다 — 비어 있으면 상품 도구는 「시스템 오류」 */
-export const setShopApi = (url: string) => { shopApiUrl = url.trim().replace(/\/+$/, ''); };
-export const shopApi = (): string => shopApiUrl;
+let toolHosts: string[] = [];
+/** 등록 API 도구가 부를 수 있는 호스트(설정 TOOL_ALLOWED_HOSTS). 서버가 뜰 때 한 번 정한다 — 비어 있으면 아무 데도 부르지 않는다 */
+export const setToolHosts = (hosts: string[]) => { toolHosts = hosts.map((h) => h.trim().toLowerCase()).filter(Boolean); };
+/** 이 주소를 부를 수 있는지 — http(s) 이고 호스트(포트 빼고)가 허용 목록에 있어야 한다 */
+export const toolUrlAllowed = (url: string): boolean => {
+  try { const u = new URL(url); return /^https?:$/.test(u.protocol) && toolHosts.includes(u.hostname.toLowerCase()); } catch { return false; }
+};
 
 let hashKey = '';
 /** 원문 대신 남길 대조 값을 만들 때 쓰는 열쇠. 서버가 뜰 때 한 번 정한다 */
