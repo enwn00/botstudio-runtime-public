@@ -20,7 +20,8 @@ export interface Answerer {
    * 조각 옮기기는 받은 조각을 그대로 옮길 뿐이다(false) — 그때는 지식 서비스가 근거를 더 엄하게 본다.
    */
   readonly verifies: boolean;
-  answer(input: { question: string; hits: Hit[] }): Promise<AnswerResult>;
+  /** timeoutMs — 이 호출에 줄 수 있는 시간(한 턴의 대기 예산에서 남은 것). 없으면 제공자의 기본 시간 제한 */
+  answer(input: { question: string; hits: Hit[]; timeoutMs?: number }): Promise<AnswerResult>;
 }
 
 /**

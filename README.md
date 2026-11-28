@@ -120,6 +120,18 @@ docker/              개발용 이미지 · entrypoint
 
 예시 도구(회원 찾기 등)의 결과는 아직 `src/engine/catalog.ts` 에 넣어 둔 값으로 동작합니다(실제 연동 전). 관리자가 등록한 API 도구는 정의대로 실제로 부릅니다 — 바깥 호출은 모두 `src/fetch/safe-fetch.ts` 를 거칩니다(허용 호스트만 · 리다이렉트마다 다시 검사 · 3초 · 1MB). 받아 온 목록은 20개 · 값 500자(주소 꼴 값은 자르지 않고 1,000자를 넘으면 빈 값) · 목록 하나 32KB 까지 남깁니다.
 
+### 시간 제한의 순서
+
+느린 모델(로컬 Ollama)이어도 고객 화면이 끊기기 전에 턴이 끝나야 한다. 안쪽 값이 바깥 값보다 늘 짧게 둔다.
+
+| 순서 | 어디 | 값 |
+|---|---|---|
+| 1 | 실행 서비스 — 한 턴의 모델 대기 예산 `LLM_TURN_BUDGET_MS` | 25초 |
+| 2 | 화면 → 실행 서비스 중계(챗봇 · 관리자의 Next rewrites, 설정하지 않은 기본 `proxyTimeout`) | 30초 |
+| 2 | 설계 서비스 → 실행 서비스(관리자 테스트 탭 · 미리보기, `PreviewController::TIMEOUT_SECONDS`) | 30초 |
+
+1 이 2 보다 짧아야 한다 — 검색 · 색인 · 저장에 쓰는 시간(보통 1초 안)이 그 차이 안에 든다. 예산을 늘리려면 2 의 두 값을 함께 늘린다. 모델 한 번의 상한 `LLM_TIMEOUT_MS` 는 예산보다 길어도 되고(예산이 먼저 끊는다), 짧으면 그 값이 먼저 끊는다.
+
 ## 명령
 
 ```bash
@@ -158,7 +170,9 @@ MySQL 저장소 테스트는 같은 DB 안의 **`test_` 로 시작하는 테이�
 | `LLM_PROVIDER` | 키가 있으면 `anthropic`, 없으면 `extractive` | 답 만드는 쪽 — `anthropic`(Claude) · `ollama`(OLLAMA_URL 의 Ollama, 클라우드로 나가지 않음) · `extractive`(조각 옮기기). 예전 이름 `fake` 도 `extractive` 로 읽는다. **Ollama 켜는 법:** 그 컴퓨터에서 `ollama pull qwen3:8b` → `.env` 에 `LLM_PROVIDER=ollama`(다른 컴퓨터면 `OLLAMA_URL` 도) → `docker compose up -d runtime`. Ollama 가 꺼져 있거나 늦으면 그 답만 조각 옮기기로 떨어진다(키 없는 모드와 같은 엄한 기준을 넘는 조각만, 까닭은 실행 기록에) |
 | `LLM_MODEL` | `claude-opus-5-5` · Ollama 면 `qwen3:8b` | 답 · 인텐트 보조 · 다시 쓰기에 쓰는 모델 |
 | `LLM_EFFORT` | `low` | `low` · `medium` · `high` · `xhigh` · `max`. Opus 5.5 는 생각을 끌 수 없어 이 값으로 깊이를 정한다 |
-| `LLM_TIMEOUT_MS` | `20000` · Ollama 면 `40000` | 모델을 기다리는 시간(연결 포함). 넘으면 「근거 없음」으로 간다(Ollama 는 조각 옮기기로 떨어진다) |
+| `LLM_TIMEOUT_MS` | `20000` · Ollama 면 `40000` | 모델 한 번을 기다리는 시간의 상한(연결 포함). 넘으면 「근거 없음」으로 간다(Ollama 는 조각 옮기기로 떨어진다). 실제로는 아래 한 턴 예산에서 남은 시간과 이 값 중 짧은 쪽 |
+| `LLM_TURN_BUDGET_MS` | `25000` | 한 턴(고객의 입력 하나)에서 모델을 기다리는 시간의 합. 다시 쓰기 · 인텐트 보조는 한 번에 6초와 남은 예산의 1/4 중 짧은 쪽, 답 만들기는 남은 시간 전부. 다 쓰면 모델 실패와 같이 조각 옮기기로 떨어진다. 아래 「시간 제한의 순서」를 지켜야 한다 |
+| `OLLAMA_KEEP_ALIVE` | (비움) | Ollama 가 모델을 메모리에 붙들어 둘 시간(`5m` · `30m` · `-1` 처럼). 비우면 Ollama 기본값. 메모리가 빠듯한 컴퓨터는 짧게, 첫 응답이 느린 게 싫으면 길게 |
 | `LLM_INTENT_ASSIST` · `LLM_FOLLOWUP` | `on` | 인텐트 보조 · 이어지는 질문 다시 쓰기(Claude · Ollama 일 때만) |
 | `VOYAGE_API_KEY` | 빈 값 | 있으면 Voyage 로 임베딩한다. 없으면 임베딩 없이 낱말로만 찾는다 |
 | `EMBEDDING_PROVIDER` | 키가 있으면 `voyage`, 없으면 `keyword` | `voyage`(바깥 API) · `ollama`(이 컴퓨터의 Ollama) · `keyword`(임베딩 없음). 예전 이름 `fake` 는 `keyword` 로 읽는다 |

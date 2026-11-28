@@ -19,6 +19,8 @@ export interface OllamaChatOptions {
   model: string;
   /** 한 번 부르는 데 기다리는 시간(연결 포함). 넘으면 실패 */
   timeoutMs: number;
+  /** 모델을 메모리에 붙들어 둘 시간(OLLAMA_KEEP_ALIVE, 예: 5m · 30m · -1). 비우면 Ollama 기본값 */
+  keepAlive?: string;
   /** 테스트가 HTTP 를 가로챌 때 */
   fetch?: typeof fetch;
 }
@@ -44,11 +46,13 @@ class OllamaChat {
   readonly model: string;
   private readonly timeoutMs: number;
   private readonly fetchFn: typeof fetch;
+  private readonly keepAlive?: string;
 
-  constructor({ baseUrl, model, timeoutMs, fetch: fetchFn = fetch }: OllamaChatOptions) {
+  constructor({ baseUrl, model, timeoutMs, keepAlive, fetch: fetchFn = fetch }: OllamaChatOptions) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
     this.model = model;
     this.timeoutMs = timeoutMs;
+    this.keepAlive = keepAlive || undefined;
     this.fetchFn = fetchFn;
   }
 
@@ -58,25 +62,27 @@ class OllamaChat {
       model: this.model,
       stream: false,
       think: false,
+      ...(this.keepAlive ? { keep_alive: /^-?\d+$/.test(this.keepAlive) ? Number(this.keepAlive) : this.keepAlive } : {}),
       format,
       options: { temperature: 0.1, num_predict: maxTokens },
       messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     };
   }
 
-  /** 부르고 구조화 출력(JSON)을 읽는다. 실패는 사람이 읽을 까닭으로 던진다 */
-  async chat(system: string, user: string, format: object, maxTokens: number): Promise<{ data: Record<string, unknown>; model: string; done: string }> {
+  /** 부르고 구조화 출력(JSON)을 읽는다. 실패는 사람이 읽을 까닭으로 던진다. limitMs 는 한 턴의 예산에서 이 호출에 준 시간(제공자 기본보다 길면 기본) */
+  async chat(system: string, user: string, format: object, maxTokens: number, limitMs?: number): Promise<{ data: Record<string, unknown>; model: string; done: string }> {
+    const wait = Math.max(1, Math.min(this.timeoutMs, limitMs ?? this.timeoutMs));
     let response: Response;
     try {
       response = await this.fetchFn(`${this.baseUrl}/api/chat`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(this.body(system, user, format, maxTokens)),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(wait),
       });
     } catch (error) {
       const name = (error as { name?: string })?.name;
-      throw new Error(name === 'TimeoutError' || name === 'AbortError' ? `언어 모델(Ollama) 응답 시간 초과(${this.timeoutMs / 1000}초)` : `언어 모델(Ollama, ${this.baseUrl})에 닿지 못함 — 그 컴퓨터와 ollama serve 가 켜져 있는지 확인`, { cause: error });
+      throw new Error(name === 'TimeoutError' || name === 'AbortError' ? `언어 모델(Ollama) 응답 시간 초과(${(wait / 1000).toFixed(1).replace(/\.0$/, '')}초${wait < this.timeoutMs ? ' — 한 턴의 대기 예산' : ''})` : `언어 모델(Ollama, ${this.baseUrl})에 닿지 못함 — 그 컴퓨터와 ollama serve 가 켜져 있는지 확인`, { cause: error });
     }
     if (!response.ok) {
       const detail = await response.text().catch(() => '');
@@ -110,10 +116,10 @@ export class OllamaAnswerer implements Answerer {
     return this.client.body(OLLAMA_ANSWER_SYSTEM, `검색 결과:\n${numberedChunks(hits)}\n\n${questionBlock(question)}`, ANSWER_FORMAT, 512);
   }
 
-  async answer({ question, hits }: { question: string; hits: Hit[] }): Promise<AnswerResult> {
+  async answer({ question, hits, timeoutMs }: { question: string; hits: Hit[]; timeoutMs?: number }): Promise<AnswerResult> {
     const started = Date.now();
     try {
-      const { data, model, done } = await this.client.chat(OLLAMA_ANSWER_SYSTEM, `검색 결과:\n${numberedChunks(hits)}\n\n${questionBlock(question)}`, ANSWER_FORMAT, 512);
+      const { data, model, done } = await this.client.chat(OLLAMA_ANSWER_SYSTEM, `검색 결과:\n${numberedChunks(hits)}\n\n${questionBlock(question)}`, ANSWER_FORMAT, 512, timeoutMs);
       const ms = Date.now() - started;
       const text = String(data.answer ?? '').trim();
       const cited = [...new Set((Array.isArray(data.cited) ? data.cited : []).map((n) => Number(n) - 1))].filter((i) => Number.isInteger(i) && i >= 0 && i < hits.length);
@@ -142,12 +148,12 @@ export class OllamaIntentPicker implements IntentPicker {
     this.name = `ollama:${options.model}`;
   }
 
-  async pick({ utterance, intents }: { utterance: string; intents: IntentHint[] }): Promise<IntentPick> {
+  async pick({ utterance, intents, timeoutMs }: { utterance: string; intents: IntentHint[]; timeoutMs?: number }): Promise<IntentPick> {
     const started = Date.now();
     // 목록 밖의 이름은 나올 수 없게 고를 것을 enum 으로 묶는다(Claude 쪽과 같다)
     const format = { type: 'object', properties: { intent: { type: 'string', enum: [...intents.map((i) => i.name), NONE] } }, required: ['intent'] };
     try {
-      const { data, model } = await this.client.chat(INTENT_SYSTEM, `인텐트 목록:\n${intentList(intents)}\n\n${questionBlock(utterance)}`, format, 64);
+      const { data, model } = await this.client.chat(INTENT_SYSTEM, `인텐트 목록:\n${intentList(intents)}\n\n${questionBlock(utterance)}`, format, 64, timeoutMs);
       const chosen = String(data.intent ?? '');
       const known = intents.some((i) => i.name === chosen);
       return { intent: known ? chosen : null, reason: known ? `「${chosen}」을 고름` : '맞는 인텐트 없음', model: `ollama:${model}`, ms: Date.now() - started };
@@ -168,11 +174,11 @@ export class OllamaQueryRewriter implements QueryRewriter {
     this.name = `ollama:${options.model}`;
   }
 
-  async rewrite({ utterance, history }: { utterance: string; history: Turn[] }): Promise<Rewrite> {
+  async rewrite({ utterance, history, timeoutMs }: { utterance: string; history: Turn[]; timeoutMs?: number }): Promise<Rewrite> {
     const started = Date.now();
     const format = { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] };
     try {
-      const { data, model } = await this.client.chat(REWRITE_SYSTEM, `앞 대화:\n${historyText(history)}\n\n${questionBlock(utterance)}`, format, 128);
+      const { data, model } = await this.client.chat(REWRITE_SYSTEM, `앞 대화:\n${historyText(history)}\n\n${questionBlock(utterance)}`, format, 128, timeoutMs);
       const question = String(data.question ?? '').trim().slice(0, 300);
       const ms = Date.now() - started;
       return question ? { query: question, reason: `「${question}」로 다시 씀`, model: `ollama:${model}`, ms } : { query: utterance, reason: '빈 답 — 원래 말로 찾음', model: `ollama:${model}`, ms };

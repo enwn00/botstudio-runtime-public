@@ -13,7 +13,7 @@
 // 엔진은 이 결과만 본다(engine/context.ts 의 Knowledge). 모델 · 임베딩 제공자는 server.ts 에서 고른다.
 import { createHash } from 'node:crypto';
 import type { DocLookup, DocReply, Knowledge } from '../engine/context.ts';
-import type { Answerer } from '../llm/answerer.ts';
+import type { AnswerResult, Answerer } from '../llm/answerer.ts';
 import type { IntentPicker } from '../llm/intent.ts';
 import type { QueryRewriter } from '../llm/rewrite.ts';
 import { knowledgeOf, type Snapshot, type SnapshotKnowledge } from '../snapshot.ts';
@@ -43,6 +43,32 @@ export interface KnowledgeServiceOptions {
    * (낱말 근거가 있거나 유사도가 기준보다 훨씬 높음)을 넘는 조각만 옮긴다. 없으면 지금처럼 답하지 않는다
    */
   fallback?: Answerer;
+  /**
+   * 한 턴(고객의 입력 하나)에서 언어 모델을 기다리는 시간의 합(LLM_TURN_BUDGET_MS, 기본 25초). 화면 · 중계의 시간 제한(Next rewrites 30초,
+   * 설계 서비스 미리보기 30초)보다 짧아야 한다 — 그래야 느린 모델이어도 고객 화면이 끊기기 전에 턴이 끝난다. 다시 쓰기 · 인텐트 보조는 짧게 떼어 주고,
+   * 답 만들기에는 남은 시간만 준다. 다 쓰면 모델 실패와 같이 조각 옮기기로 떨어진다
+   */
+  turnBudgetMs?: number;
+}
+
+/** 한 턴의 대기 예산 기본값 — README 「시간 제한의 순서」 */
+export const TURN_BUDGET_MS = 25_000;
+/** 다시 쓰기 · 인텐트 보조 한 번에 주는 시간의 상한(작은 JSON 하나라 몇 초면 충분하다) — 남은 예산의 1/4 을 넘지 않게도 줄인다 */
+const ASSIST_MAX_MS = 6_000;
+/** 이보다 적게 남았으면 부르지 않는다 — 보조는 건너뛰고, 답은 조각 옮기기로 */
+const ASSIST_MIN_MS = 300;
+const ANSWER_MIN_MS = 1_000;
+
+/** 한 턴의 마감 — 이 턴에서 모델을 부를 때마다 남은 시간을 본다 */
+export class TurnClock {
+  private readonly deadline: number;
+  constructor(deadline: number) { this.deadline = deadline; }
+  static start(budgetMs: number) { return new TurnClock(Date.now() + budgetMs); }
+  left() { return this.deadline - Date.now(); }
+  /** 보조 한 번에 줄 시간. 너무 적게 남았으면 null(건너뜀) */
+  assist(): number | null { const t = Math.min(ASSIST_MAX_MS, Math.floor(this.left() / 4)); return t >= ASSIST_MIN_MS ? t : null; }
+  /** 답 만들기에 줄 시간. 너무 적게 남았으면 null(조각 옮기기로) */
+  answer(): number | null { const t = this.left(); return t >= ANSWER_MIN_MS ? t : null; }
 }
 
 /** 조각을 임베딩할 때 넣는 글 — 제목 경로를 함께 넣어 「제2조」 같은 짧은 조각도 문맥을 갖게 한다 */
@@ -66,11 +92,13 @@ export class KnowledgeService {
   private readonly rewriter?: QueryRewriter;
   private readonly budget?: UsageBudget;
   private readonly fallback?: Answerer;
+  private readonly turnBudgetMs: number;
   /** 조각 hash 묶음 → 색인(만드는 중이면 Promise) */
   private readonly indexes = new Map<string, Promise<KnowledgeIndex>>();
 
-  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, budget, fallback }: KnowledgeServiceOptions) {
+  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, budget, fallback, turnBudgetMs = TURN_BUDGET_MS }: KnowledgeServiceOptions) {
     this.fallback = fallback;
+    this.turnBudgetMs = turnBudgetMs;
     this.intentPicker = intentPicker;
     this.rewriter = rewriter;
     this.budget = budget;
@@ -124,12 +152,16 @@ export class KnowledgeService {
     const memo = new Map<string, Promise<DocLookup>>();
     const picker = generate ? this.intentPicker : undefined;
     const rewriter = generate ? this.rewriter : undefined;
+    // 이 입력 하나(한 턴)의 마감 — 다시 쓰기 · 인텐트 보조 · 답 만들기가 함께 쓴다
+    const clock = TurnClock.start(this.turnBudgetMs);
     return {
       ...(rewriter ? {
         rewrite: async (utterance: string, history: { who: 'me' | 'bot'; text: string }[]) => {
           const refused = await this.takeLlm(session);
           if (refused) return { query: utterance, notes: [`이어지는 질문: 언어 모델 ${refused === 'daily' ? '하루' : '대화당'} 상한에 닿아 다시 쓰지 않음`] };
-          const r = await rewriter.rewrite({ utterance: maskForModel(utterance), history: history.map((t) => ({ who: t.who, text: maskForModel(t.text) })) });
+          const timeoutMs = clock.assist();
+          if (timeoutMs === null) return { query: utterance, notes: ['이어지는 질문: 한 턴의 모델 대기 예산이 남지 않아 다시 쓰지 않음'] };
+          const r = await rewriter.rewrite({ utterance: maskForModel(utterance), history: history.map((t) => ({ who: t.who, text: maskForModel(t.text) })), timeoutMs });
           return { query: r.query, notes: [`이어지는 질문: ${r.reason} (${r.model} · ${r.ms}ms)`] };
         },
       } : {}),
@@ -138,8 +170,10 @@ export class KnowledgeService {
           if (!intents.length) return { intent: null, notes: [] };
           const refused = await this.takeLlm(session);
           if (refused) return { intent: null, notes: [`인텐트 보조: 언어 모델 ${refused === 'daily' ? '하루' : '대화당'} 상한에 닿아 건너뜀`] };
+          const timeoutMs = clock.assist();
+          if (timeoutMs === null) return { intent: null, notes: ['인텐트 보조: 한 턴의 모델 대기 예산이 남지 않아 건너뜀'] };
           const masked = maskForModel(utterance);
-          const r = await picker.pick({ utterance: masked, intents });
+          const r = await picker.pick({ utterance: masked, intents, timeoutMs });
           return { intent: r.intent, notes: [`인텐트 보조: ${r.reason} (${r.model} · ${r.ms}ms)`] };
         },
       } : {}),
@@ -152,7 +186,7 @@ export class KnowledgeService {
         const key = JSON.stringify([query, minScore ?? null, scope]);
         let found = memo.get(key);
         if (!found) {
-          found = this.find(k, query, { minScore: minScore ?? this.minScore, sources: scope, generate, session });
+          found = this.find(k, query, { minScore: minScore ?? this.minScore, sources: scope, generate, session, clock });
           memo.set(key, found);
         }
         const result = await found;
@@ -175,7 +209,7 @@ export class KnowledgeService {
       const [queryVector] = this.embedder ? await this.embedder.embed([masked], 'query').catch(() => [null]) : [null];
       hits = index.search(masked, queryVector, { limit: 5 });
     }
-    const { reply, notes } = await this.find(k, query, { minScore: minScore ?? this.minScore, sources: null, generate });
+    const { reply, notes } = await this.find(k, query, { minScore: minScore ?? this.minScore, sources: null, generate, clock: TurnClock.start(this.turnBudgetMs) });
     return {
       minScore: minScore ?? this.minScore,
       minCoverage: MIN_COVERAGE,
@@ -185,7 +219,7 @@ export class KnowledgeService {
     };
   }
 
-  private async find(k: SnapshotKnowledge, query: string, { minScore, sources, generate, session }: { minScore: number; sources: string[] | null; generate: boolean; session?: SessionUsage }): Promise<DocLookup> {
+  private async find(k: SnapshotKnowledge, query: string, { minScore, sources, generate, session, clock }: { minScore: number; sources: string[] | null; generate: boolean; session?: SessionUsage; clock: TurnClock }): Promise<DocLookup> {
     const notes: string[] = [];
     const none = (why: string): DocLookup => ({ reply: null, notes: [...notes, why] });
     if (!k.chunks.length) return none('지식 문서가 없음');
@@ -254,7 +288,11 @@ export class KnowledgeService {
     // 근거가 충분할 때만 상한을 쓴다 — 답할 근거가 없는 말에는 모델을 부르지도 세지도 않는다
     const refused = await this.takeLlm(session);
     if (refused) return { reply: null, notes: [...notes, `언어 모델 ${refused === 'daily' ? '하루' : '대화당'} 상한에 닿아 답을 만들지 않음`], limited: refused };
-    const result = await this.answerer.answer({ question: masked, hits });
+    // 남은 예산만 준다 — 다 썼으면 부르지 않고 모델 실패와 같은 길(조각 옮기기)로
+    const timeoutMs = clock.answer();
+    const result: AnswerResult = timeoutMs === null
+      ? { kind: 'failed', reason: '한 턴의 모델 대기 예산을 다 씀', model: this.answerer.name, ms: 0 }
+      : await this.answerer.answer({ question: masked, hits, timeoutMs });
     const spent = `${result.model} · ${result.ms}ms${result.kind === 'answered' && result.usage ? ` · 토큰 ${result.usage.input}+${result.usage.output}` : ''}`;
     if (result.kind === 'failed' && this.fallback) {
       // 모델이 꺼져 있거나 늦으면 조각 옮기기로 — 모델이 걸러 주지 않으므로 키 없는 모드와 같은 엄한 기준을 넘는 조각만 옮긴다

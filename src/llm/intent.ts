@@ -8,7 +8,8 @@ export interface IntentPick { intent: string | null; reason: string; model: stri
 
 export interface IntentPicker {
   readonly name: string;
-  pick(input: { utterance: string; intents: IntentHint[] }): Promise<IntentPick>;
+  /** timeoutMs — 이 호출에 줄 수 있는 시간(한 턴의 대기 예산에서 짧게 떼어 준 것) */
+  pick(input: { utterance: string; intents: IntentHint[]; timeoutMs?: number }): Promise<IntentPick>;
 }
 
 /** 고를 것이 없을 때의 값 */
@@ -54,10 +55,10 @@ export class ClaudeIntentPicker implements IntentPicker {
     };
   }
 
-  async pick({ utterance, intents }: { utterance: string; intents: IntentHint[] }): Promise<IntentPick> {
+  async pick({ utterance, intents, timeoutMs }: { utterance: string; intents: IntentHint[]; timeoutMs?: number }): Promise<IntentPick> {
     const started = Date.now();
     try {
-      const res = await this.client.beta.messages.create(this.request(utterance, intents));
+      const res = await this.client.beta.messages.create(this.request(utterance, intents), timeoutMs ? { timeout: timeoutMs, maxRetries: 0 } : undefined);
       const ms = Date.now() - started;
       if (res.stop_reason === 'refusal') return { intent: null, reason: '모델이 거절함', model: res.model, ms };
       const text = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
