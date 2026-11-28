@@ -40,7 +40,7 @@ const embedders: Record<typeof config.embedding.provider, () => Embedder | null>
 };
 const embedder = embedders[config.embedding.provider]();
 // 언어 모델 — Claude(키) · Ollama(OLLAMA_URL, 운영자가 정한 주소라 공인 주소 검사를 거치지 않는다) · 조각 옮기기
-const ollama = { baseUrl: config.embedding.ollamaUrl, model: config.llm.model, timeoutMs: config.llm.timeoutMs };
+const ollama = { baseUrl: config.embedding.ollamaUrl, model: config.llm.model, timeoutMs: config.llm.timeoutMs, keepAlive: config.llm.keepAlive };
 const claude = { apiKey: config.llm.apiKey, model: config.llm.model, timeoutMs: config.llm.timeoutMs };
 const answerer = config.llm.provider === 'anthropic' ? new ClaudeAnswerer({ ...claude, effort: config.llm.effort })
   : config.llm.provider === 'ollama' ? new OllamaAnswerer(ollama)
@@ -57,7 +57,7 @@ const rewriter = !config.llm.followUp ? undefined
 const fallback = config.llm.provider === 'ollama' ? new ExtractiveAnswerer() : undefined;
 // 비용 상한 — 하루 집계는 저장소에 남아 재시작해도 이어진다
 const budget = new UsageBudget(store, config.usage);
-const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: config.knowledgeMinScore, intentPicker, rewriter, budget, fallback });
+const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: config.knowledgeMinScore, intentPicker, rewriter, budget, fallback, turnBudgetMs: config.llm.turnBudgetMs });
 const app = buildApp({
   knowledge,
   store,

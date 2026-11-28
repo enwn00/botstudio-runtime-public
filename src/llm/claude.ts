@@ -50,11 +50,11 @@ export class ClaudeAnswerer implements Answerer {
     };
   }
 
-  async answer({ question, hits }: { question: string; hits: Hit[] }): Promise<AnswerResult> {
+  async answer({ question, hits, timeoutMs }: { question: string; hits: Hit[]; timeoutMs?: number }): Promise<AnswerResult> {
     const started = Date.now();
     const model = this.options.model;
     try {
-      const res = await this.client.beta.messages.create(this.request(question, hits));
+      const res = await this.client.beta.messages.create(this.request(question, hits), timeoutMs ? { timeout: timeoutMs, maxRetries: 0 } : undefined); // 예산에서 준 시간이 있으면 재시도 없이 그 안에서
       const ms = Date.now() - started;
       if (res.stop_reason === 'refusal') return { kind: 'refused', reason: `모델이 거절함(${res.stop_details?.category ?? '분류 없음'})`, model: res.model, ms };
       const texts = res.content.flatMap((b) => (b.type === 'text' ? [b] : []));

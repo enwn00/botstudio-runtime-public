@@ -187,3 +187,73 @@ test('Ollama 인텐트 보조 · 다시 쓰기: 목록 안에서만 고르고(en
   assert.equal(kept.query, '그럼 판교점은요?');
   assert.match(kept.reason, /원래 말로 찾음/);
 });
+
+/** 끝없이 늦는 모델 — 부른 쪽이 끊을(abort) 때까지 답하지 않는다 */
+const hangingFetch = () => {
+  const waited: number[] = [];
+  const fn = ((_input: string | URL | Request, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    const started = Date.now();
+    init?.signal?.addEventListener('abort', () => { waited.push(Date.now() - started); reject(Object.assign(new Error('aborted'), { name: 'TimeoutError' })); });
+  })) as typeof fetch;
+  return { fn, waited };
+};
+
+test('한 턴의 모델 대기 예산: 느린 모델이어도 다시 쓰기 · 인텐트 보조 · 답 만들기의 합이 예산 안에 끝나고, 조각 옮기기로 떨어진다', async () => {
+  const { KnowledgeService } = await import('../src/knowledge/service.ts');
+  const { ExtractiveAnswerer } = await import('../src/llm/answerer.ts');
+  const { MemoryStore } = await import('../src/store/memory.ts');
+  const { fixture } = await import('./helpers.ts');
+  const slow = hangingFetch();
+  const opts = { ...ollamaOpts(slow.fn), timeoutMs: 40_000 };
+  const service = new KnowledgeService({
+    store: new MemoryStore(), embedder: null, answerer: new OllamaAnswerer(opts), intentPicker: new OllamaIntentPicker(opts), rewriter: new OllamaQueryRewriter(opts),
+    fallback: new ExtractiveAnswerer(), turnBudgetMs: 2_000,
+  });
+  const k = service.knowledgeFor(fixture());
+  const started = Date.now();
+  const rewritten = await k.rewrite!('그럼 취소는요?', [{ who: 'me', text: '환불 규정 알려 주세요' }, { who: 'bot', text: '...' }]);
+  const picked = await k.pickIntent!('취소 수수료 있어요?', [{ name: '예약 변경', desc: '', examples: ['예약 바꾸고 싶어요'] }]);
+  const found = await k.find('취소 수수료 있어요?');
+  const spent = Date.now() - started;
+
+  assert.ok(spent < 2_600, `한 턴이 예산(2초) 안에 끝나야 한다 — ${spent}ms`);
+  assert.equal(slow.waited.length, 3, '세 번 다 불렀고 모두 끊었다');
+  assert.ok(slow.waited[0] <= 600 && slow.waited[1] <= 600, `보조는 짧게(남은 예산의 1/4 이하) — ${slow.waited.join(', ')}`);
+  assert.equal(rewritten.query, '그럼 취소는요?', '다시 쓰기 실패면 원래 말로');
+  assert.equal(picked.intent, null);
+  assert.ok(found.reply, found.notes.join(' / '));
+  assert.ok(found.notes.some((n) => n.includes('시간 초과') && n.includes('한 턴의 대기 예산') && n.includes('조각을 그대로 옮김')), found.notes.join(' / '));
+});
+
+test('한 턴의 모델 대기 예산: 다 썼으면 답 만들기를 부르지 않고 조각 옮기기로 — 보조도 건너뛴다', async () => {
+  const { KnowledgeService } = await import('../src/knowledge/service.ts');
+  const { ExtractiveAnswerer, FakeAnswerer } = await import('../src/llm/answerer.ts');
+  const { MemoryStore } = await import('../src/store/memory.ts');
+  const { fixture } = await import('./helpers.ts');
+  const model = new FakeAnswerer();
+  const service = new KnowledgeService({ store: new MemoryStore(), embedder: null, answerer: model, intentPicker: new OllamaIntentPicker(ollamaOpts(hangingFetch().fn)), fallback: new ExtractiveAnswerer(), turnBudgetMs: 0 });
+  const k = service.knowledgeFor(fixture());
+  const picked = await k.pickIntent!('취소 수수료 있어요?', [{ name: '예약 변경', desc: '', examples: [] }]);
+  const found = await k.find('취소 수수료 있어요?');
+  assert.ok(picked.notes.some((n) => n.includes('예산이 남지 않아 건너뜀')));
+  assert.equal(model.questions.length, 0, '예산이 없으면 모델을 부르지 않는다');
+  assert.ok(found.notes.some((n) => n.includes('한 턴의 모델 대기 예산을 다 씀') && n.includes('조각을 그대로 옮김')), found.notes.join(' / '));
+});
+
+test('Claude: 예산에서 준 시간(timeoutMs)이 있으면 그 안에서 끊고 다시 시도하지 않는다', async () => {
+  const slow = hangingFetch();
+  const started = Date.now();
+  const r = await claude(slow.fn).answer({ question: '취소 수수료?', hits, timeoutMs: 300 });
+  assert.equal(r.kind, 'failed');
+  assert.ok(Date.now() - started < 1_500, `${Date.now() - started}ms`);
+  assert.equal(slow.waited.length, 1, '재시도하지 않는다');
+});
+
+test('Ollama: OLLAMA_KEEP_ALIVE 를 정하면 요청에 keep_alive 를 싣고, 비우면 싣지 않는다', () => {
+  const kept = new OllamaAnswerer({ ...ollamaOpts(fetch), keepAlive: '30m' }).request('질문', hits);
+  const none = new OllamaAnswerer(ollamaOpts(fetch)).request('질문', hits);
+  const forever = new OllamaAnswerer({ ...ollamaOpts(fetch), keepAlive: '-1' }).request('질문', hits);
+  assert.equal((kept as { keep_alive?: unknown }).keep_alive, '30m');
+  assert.equal('keep_alive' in none, false);
+  assert.equal((forever as { keep_alive?: unknown }).keep_alive, -1, '숫자만이면 숫자로(초 · -1 은 계속)');
+});

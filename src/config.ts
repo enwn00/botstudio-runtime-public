@@ -21,7 +21,7 @@ export interface Config {
    * 답을 만드는 곳. anthropic 은 Claude(키 필요), ollama 는 Ollama(OLLAMA_URL, 기본 모델 qwen3:8b — 클라우드로 나가지 않음),
    * extractive 는 조각 옮기기(가장 앞선 근거 조각을 그대로 옮김). 비우면 키가 있으면 anthropic, 없으면 extractive
    */
-  llm: { provider: 'anthropic' | 'ollama' | 'extractive'; apiKey: string; model: string; effort: Effort; timeoutMs: number; intentAssist: boolean; followUp: boolean };
+  llm: { provider: 'anthropic' | 'ollama' | 'extractive'; apiKey: string; model: string; effort: Effort; timeoutMs: number; turnBudgetMs: number; keepAlive: string; intentAssist: boolean; followUp: boolean };
   /**
    * 임베딩. voyage 는 바깥 API(키 필요), ollama 는 이 컴퓨터의 Ollama(바깥으로 나가지 않음),
    * keyword 는 임베딩 없이 낱말로만 찾는다(키가 없을 때의 기본)
@@ -131,6 +131,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       effort: choice(env, 'LLM_EFFORT', EFFORTS, 'low'),
       // Ollama(qwen3:8b)는 이 맥에서 답 하나에 8~25초가 걸렸다 — 기본을 더 길게 둔다
       timeoutMs: wholeNumber(env, 'LLM_TIMEOUT_MS', llmProvider === 'ollama' ? 40_000 : 20_000),
+      // 한 턴(입력 하나)에서 모델을 기다리는 시간의 합 — 화면 · 중계의 시간 제한(30초)보다 짧아야 한다(README 「시간 제한의 순서」)
+      turnBudgetMs: wholeNumber(env, 'LLM_TURN_BUDGET_MS', 25_000),
+      // Ollama 가 모델을 메모리에 붙들어 둘 시간(예: 5m · 30m · -1). 비우면 Ollama 기본값
+      keepAlive: (env.OLLAMA_KEEP_ALIVE ?? '').trim(),
       // 못 알아들은 말의 인텐트 보조 — 진짜 모델이 있을 때만, 끄려면 off
       intentAssist: choice(env, 'LLM_INTENT_ASSIST', ['on', 'off'], 'on') === 'on',
       // 이어지는 질문(「그럼 판교점은요?」)의 검색어 다시 쓰기 — 모델을 한 번 더 부르므로 끌 수 있다

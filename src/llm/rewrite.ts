@@ -8,7 +8,8 @@ export interface Rewrite { query: string; reason: string; model: string; ms: num
 
 export interface QueryRewriter {
   readonly name: string;
-  rewrite(input: { utterance: string; history: Turn[] }): Promise<Rewrite>;
+  /** timeoutMs — 이 호출에 줄 수 있는 시간(한 턴의 대기 예산에서 짧게 떼어 준 것) */
+  rewrite(input: { utterance: string; history: Turn[]; timeoutMs?: number }): Promise<Rewrite>;
 }
 
 export const REWRITE_SYSTEM = [
@@ -47,10 +48,10 @@ export class ClaudeQueryRewriter implements QueryRewriter {
     };
   }
 
-  async rewrite({ utterance, history }: { utterance: string; history: Turn[] }): Promise<Rewrite> {
+  async rewrite({ utterance, history, timeoutMs }: { utterance: string; history: Turn[]; timeoutMs?: number }): Promise<Rewrite> {
     const started = Date.now();
     try {
-      const res = await this.client.beta.messages.create(this.request(utterance, history));
+      const res = await this.client.beta.messages.create(this.request(utterance, history), timeoutMs ? { timeout: timeoutMs, maxRetries: 0 } : undefined);
       const ms = Date.now() - started;
       if (res.stop_reason === 'refusal') return { query: utterance, reason: '모델이 거절함 — 원래 말로 찾음', model: res.model, ms };
       const text = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
