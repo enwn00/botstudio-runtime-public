@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { KnowledgeService } from '../src/knowledge/service.ts';
 import { ExtractiveAnswerer } from '../src/llm/answerer.ts';
 import { MemoryStore } from '../src/store/memory.ts';
-import { fixture, passMemberForm, SECRET, serve, talk } from './helpers.ts';
+import { fixture, passBookingForm, passMemberForm, SECRET, serve, talk } from './helpers.ts';
 
 const NEW_PRICE = '요금표가 바뀌었어요. 새 요금은 홈페이지에서 확인해 주세요.';
 const withPrice = (release: number, answer: string) => {
@@ -175,6 +175,7 @@ test('대화 기록: 고객이 말한 대화만 최근 순으로 주고, 지나�
   const finished = await talk(app);
   await finished.say('판교점 대회의실 예약할래요');
   await passMemberForm(finished);
+  await passBookingForm(finished);
 
   const list = await app.inject({ method: 'GET', url: '/internal/bots/b1/sessions?limit=10', headers: internal });
 
@@ -197,6 +198,7 @@ test('대화 기록: 대화 하나의 메시지와 실행 기록을 주되, 변�
   const t = await talk(app);
   await t.say('판교점 대회의실 예약할래요');
   await passMemberForm(t);
+  await passBookingForm(t);
 
   const detail = await app.inject({ method: 'GET', url: `/internal/sessions/${t.id}`, headers: internal });
   const missing = await app.inject({ method: 'GET', url: '/internal/sessions/' + '0'.repeat(32), headers: internal });
