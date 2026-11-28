@@ -81,8 +81,8 @@ test('대화 하나를 처음부터 끝까지 — 모든 응답이 문서와 같
   await send({ type: 'pick', index: 0 });
   // 폼을 기다리는 중에 다른 것을 물으면 문서로 답하고 하던 폼으로 돌아온다 — 그 응답도 문서와 같아야 한다
   const asked = await send({ type: 'text', text: '주차 되나요?' });
-  const options = asked.json().messages.findLast((m: { type: string }) => m.type === 'form').fields[0].options as string[];
-  const done = await send({ type: 'form', values: { new_time: options[0] } });
+  assert.equal(asked.json().messages.findLast((m: { type: string }) => m.type === 'form').title, '바꿀 일시');
+  const done = await send({ type: 'form', values: { new_date: '모레', new_start: '오후 2시' } });
 
   assert.equal(done.json().closed, true, '시나리오를 끝까지 마쳤다');
 });

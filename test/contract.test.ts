@@ -10,6 +10,8 @@ import { snapshotErrors, type Snapshot } from '../src/snapshot.ts';
 import { dayAfter, passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
 
 const fromDesignService = (): Snapshot => JSON.parse(readFileSync(new URL('./fixtures/snapshot-from-design-service.json', import.meta.url), 'utf8')) as Snapshot;
+/** 「환불 요청」 시나리오가 공개 전인 봇 — 설계 서비스는 공개 전 시나리오를 스냅샷에 싣지 않는다(인텐트와 간편 답변은 실린다) */
+const beforeRefundPublished = (): Snapshot => { const s = fromDesignService(); s.flows = s.flows.filter((f) => f.id !== 'f_refund'); return s; };
 
 test('설계 서비스가 만든 스냅샷은 검사를 통과한다', () => {
   assert.deepEqual(snapshotErrors(fromDesignService()), []);
@@ -30,7 +32,7 @@ test('설계 서비스가 만든 스냅샷을 받아 그 릴리스로 대화한�
 });
 
 test('스냅샷에 없는 것(학습 전 예시 · 공개 전 시나리오)으로는 시나리오를 시작하지 않는다', async () => {
-  const { app } = await serve(fromDesignService());
+  const { app } = await serve(beforeRefundPublished());
   const untrained = await talk(app), unpublished = await talk(app);
 
   const a = await untrained.say('예약 날짜 옮기고 싶어요');
@@ -54,7 +56,7 @@ test('설계 서비스가 실은 지식 문서로 답하고 근거를 붙인다'
 });
 
 test('공개 전인 시나리오의 인텐트는 간편 답변으로 답하고, 감사 인사에는 인사로 답한다', async () => {
-  const { app } = await serve(fromDesignService());
+  const { app } = await serve(beforeRefundPublished());
   const t = await talk(app);
 
   await t.say('환불받고 싶어요');
@@ -79,4 +81,43 @@ test('설계 서비스가 만든 스냅샷으로 새 예약을 끝까지 한다 
 
   assert.equal(t.botTexts().at(-2), `홍길동님, 예약을 접수했어요.\n강남점 중회의실 · ${dayAfter(1)} 14:00\n예약번호: R-2411-0112`, '적은 말(내일 · 오후 2시)이 읽은 값으로 나간다');
   assert.equal(done.closed, true);
+});
+
+test('환불 요청: 고른 예약의 수수료를 안내하고, 접수하겠다고 하면 상담사에게 넘긴다 — 넘긴 값은 고객 응답에 없다', async () => {
+  const { app, store } = await serve(fromDesignService());
+  const t = await talk(app);
+
+  await t.say('환불받고 싶어요');
+  const listed = await passMemberForm(t);
+  assert.equal(listed.wait?.type, 'list', '본인 확인 뒤 이용 내역을 보여 준다');
+  const asked = await t.send({ type: 'pick', index: 0 });
+  const question = asked.messages.at(-1)!;
+  assert.deepEqual(question.type === 'bot' && question.replies, ['접수할게요', '그만둘게요']);
+  assert.match(t.botTexts().at(-2)!, /^환불 금액은 예약 시작까지 남은 시간에 따라 달라요/);
+
+  const handed = await t.choose('접수할게요');
+
+  assert.equal(t.botTexts().at(-1), '상담사에게 연결할게요. 고르신 예약을 함께 넘겨 드려요.');
+  assert.equal(handed.ended, true);
+  assert.equal(t.raw().includes('R-2411-0031') && t.raw().includes('넘긴 값'), false, '상담사에게 넘긴 값은 고객 응답에 싣지 않는다');
+  const state = (await store.session(t.id))!.state;
+  assert.equal(state.vars.selected_reservation_no, 'R-2411-0031');
+  assert.ok(state.msgs.some((m) => m.who === 'sys' && String(m.text).includes('selected_reservation_no=R-2411-0031')), '기록에는 넘긴 값이 남는다');
+});
+
+test('환불 요청: 정기권이라고 말하면 본인 확인 없이 해지 안내로 가고, 접수하지 않겠다고 하면 그대로 끝난다', async () => {
+  const { app } = await serve(fromDesignService());
+  const pass = await talk(app), stop = await talk(app);
+
+  const guided = await pass.say('월 정기권 환불하고 싶어요');
+  await stop.say('결제 취소해 주세요');
+  await passMemberForm(stop);
+  await stop.send({ type: 'pick', index: 1 });
+  const stopped = await stop.choose('그만둘게요');
+
+  assert.match(pass.botTexts().at(-1)!, /^정기 회원권은 다음 결제일 3일 전까지 앱에서 해지하면/);
+  assert.ok(!guided.messages.some((m) => m.type === 'form'), '슬롯(이용권=월 정기권)으로 길이 갈려 회원 확인을 받지 않는다');
+  assert.equal(guided.closed, true);
+  assert.equal(stop.botTexts().at(-1), '환불을 접수하지 않았어요. 필요하시면 다시 불러 주세요.');
+  assert.equal(stopped.closed, true);
 });
