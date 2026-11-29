@@ -171,3 +171,15 @@ test('환경 값 — 기본 상한, 0 은 제한 없음, 잘못된 시간대 · 
   assert.throws(() => readConfig({ ...base, DEMO_NOTICE: '가'.repeat(301) }), /DEMO_NOTICE/);
   assert.throws(() => readConfig({ ...base, LLM_SESSION_LIMIT: '-1' }), /LLM_SESSION_LIMIT/);
 });
+
+test('모델이 아닌 답 제공자(조각 옮기기)는 상한을 세지도 막지도 않는다 — LLM 을 끈 구성이 하루 상한 뒤에도 문서로 답한다', async () => {
+  const { ExtractiveAnswerer } = await import('../src/llm/answerer.ts');
+  const store = new MemoryStore();
+  const budget = new UsageBudget(store, { ...NO_LIMIT, llmDaily: 1 });
+  await budget.takeLlm(); // 오늘 상한을 이미 다 씀
+  const knowledge = new KnowledgeService({ store, embedder: null, answerer: new ExtractiveAnswerer(), budget });
+  const { app } = await serve(fixture(), store, knowledge);
+  const t = await talk(app);
+  await t.say(DOC_QUESTION);
+  assert.notEqual(lastBotText(t), LIMIT_NOTICE.daily, t.raw());
+});

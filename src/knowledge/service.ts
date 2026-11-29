@@ -335,7 +335,8 @@ export class KnowledgeService {
       }
     }
 
-    // 문서가 다루지 않는 것을 물었다 — 질문의 내용 낱말이 찾은 조각 어디에도 없다(근거 뒤 검사를 켰을 때). 모델을 부르면 그럴듯하게 지어낸다
+    // 문서가 다루지 않는 것을 물었다 — 질문의 명사 절반 이상이 찾은 조각 어디에도 없다(근거 뒤 검사를 켰을 때). 모델을 부르면 그럴듯하게 지어낸다.
+    // 낱말 모드(조각 옮기기)에는 걸지 않는다 — 바꿔 말한 질문의 맞는 답까지 막았다(키 없는 모드 평가 기준선이 깨짐). 그 모드는 원문을 옮길 뿐 지어내지 않는다
     if (this.groundCheck) {
       const words = absentQuestionWords(masked, hits, { predicates: predicateWords(masked), groups });
       if (mostlyAbsent(words)) return none(`답하지 않음 — 질문의 ${words.absent.slice(0, 3).map((w) => `「${w}」`).join(' · ')}이 찾은 문서 어디에도 없음(질문의 명사 ${words.nouns.length}개 중 ${words.absent.length}개 — 문서가 다루지 않는 것)`);
@@ -344,8 +345,9 @@ export class KnowledgeService {
 
     if (!generate) return { reply: this.replyOf(hits[0].chunk.text, [hits[0]], best), notes };
 
-    // 근거가 충분할 때만 상한을 쓴다 — 답할 근거가 없는 말에는 모델을 부르지도 세지도 않는다
-    const refused = await this.takeLlm(session);
+    // 근거가 충분할 때만 상한을 쓴다 — 답할 근거가 없는 말에는 모델을 부르지도 세지도 않는다.
+    // 모델이 아닌 답 제공자(조각 옮기기)는 세지 않는다 — LLM 을 끈 운영 데모가 하루 300번 뒤 문서 답을 모두 막던 것
+    const refused = this.answerer.verifies ? await this.takeLlm(session) : null;
     if (refused) return { reply: null, notes: [...notes, `언어 모델 ${refused === 'daily' ? '하루' : '대화당'} 상한에 닿아 답을 만들지 않음`], limited: refused };
     // 남은 예산만 준다 — 다 썼으면 부르지 않고 모델 실패와 같은 길(조각 옮기기)로
     const timeoutMs = clock.answer();
