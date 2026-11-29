@@ -3,7 +3,7 @@
 import { ENDABLE, LIST_COLUMNS, listColumnsOf, partById, portTone, portsOf } from './catalog.ts';
 import { listCfgErrors, listSpec, listVars, templateTokens } from './list.ts';
 import { webCfgErrors } from './web.ts';
-import { formCfgErrors, formPublishErrors } from './form.ts';
+import { NO, PICK_TYPES, YES, derivedVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
 import { evalRow, type CondRow } from './cond.ts';
 import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
 import { eulreul, euro, iga } from './josa.ts';
@@ -34,9 +34,11 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
       return mf ? mf.graph.nodes.filter((x) => x.type !== 'module' && x.type !== 'start').flatMap((x) => varsProduced(x, bot)) : [];
     }
     case 'form':
-      return (c.fields || []).flatMap((f: { key: string; label: string; type: string; options?: string[] }) => {
-        const own: Produced = { key: f.key, label: f.label, type: ['radio', 'select'].includes(f.type) ? 'choice' : f.type === 'number' ? 'number' : 'text', options: f.options };
-        return f.type === 'phone_verify' ? [own, { key: f.key + '_verified', label: f.label + ' 인증 여부', type: 'choice', options: ['예', '아니오'] }] : [own];
+      // 항목의 저장 이름과, 항목이 함께 만드는 변수(표시명 · 날짜 YYYY-MM-DD · 상세주소 · 우편번호 · 인증 여부 · 가린 값)
+      return formSpec(c).fields.flatMap((f) => {
+        const choice = PICK_TYPES.includes(f.type) || f.type === 'consent';
+        const own: Produced = { key: f.key, label: f.label, type: choice ? 'choice' : f.type === 'number' ? 'number' : 'text', options: f.type === 'consent' ? [YES, NO] : PICK_TYPES.includes(f.type) ? f.choices.map((o) => o.value) : undefined };
+        return [own, ...derivedVars(f).map((d): Produced => ({ key: d.key, label: `${f.label} ${d.label}`, type: d.key.endsWith('_verified') ? 'choice' : 'text', ...(d.key.endsWith('_verified') ? { options: [YES, NO] } : d.key.endsWith('_label') ? { options: [...new Set(f.choices.map((o) => o.label))] } : {}) }))];
       });
     case 'choice': return c.saveTo ? [{ key: c.saveTo, label: '고른 보기', type: 'choice', options: (c.options || []).map((o: { label: string }) => o.label) }] : [];
     case 'tool': { const p = partById(c.part); return p ? p.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })) : []; }

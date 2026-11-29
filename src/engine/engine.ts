@@ -14,7 +14,9 @@ import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch } from './rules.ts';
 import { visibleOf, type Visible } from './cond.ts';
-import { CODE_DELIVERY, CODE_MAX_SENDS, CODE_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey, toolHttp } from './context.ts';
+import { FORM_LIMITS, NO as FORM_NO, PICK_TYPES, YES as FORM_YES, choicesFor, formSpec, inputKeys, type FormField } from './form.ts';
+import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
+import { CODE_DELIVERY, CODE_MAX_SENDS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
 import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
@@ -40,7 +42,7 @@ export interface Msg {
    * 휴대폰 인증 상태(항목마다). to 는 인증번호를 보낸 번호의 대조 값, code 는 인증번호의 대조 값, until 은 만료 시각(ms), sends 는 받은 횟수.
    * shown 은 화면에 보여 줄 인증번호 원문 — 문자를 보내지 않는 시험 방식(CODE_DELIVERY 'screen')에서만, 인증을 마치기 전까지만 둔다.
    */
-  verify?: Record<string, { sent?: boolean; ok?: boolean; tries?: number; code?: string; to?: string; until?: number; sends?: number; shown?: string }>;
+  verify?: Record<string, { sent?: boolean; ok?: boolean; tries?: number; code?: string; to?: string; until?: number; sends?: number; shown?: string; at?: number }>;
   /** 목록: 누를 때 쓸 행(그린 항목만). 옛 대화에는 받은 항목 그대로만 있다(cards 없음 — 볼 때 옛 모양으로 그린다) */
   items?: ListItem[] | Record<string, string>[];
   chosen?: number | null;
@@ -220,7 +222,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       say(s, 'bot', fill(s, c.text), { via, replies: (c.options || []).map((o: { label: string }) => o.label) });
       s.wait = { type: 'choice', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
     case 'form': {
-      const { values, filled } = prefilled((c.fields || []) as Field[], s.vars);
+      const { values, filled } = prefilled(formSpec(c).fields, s.vars);
       if (filled.length) tr(s, '채움', `${filled.join(', ')} — 대화에서 이미 받은 값을 미리 채움`);
       s.msgs.push({ who: 'form', flow: flow.id, node: n.id, values, errors: {}, verify: {}, done: false });
       s.wait = { type: 'form', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
@@ -554,12 +556,8 @@ export async function userText(s: Session, raw: string) {
 }
 
 /* ── 입력 폼 · 목록 ── */
-const digitsOf = (v: unknown) => String(v ?? '').replace(/[-\s]/g, '');
-/** 제 모양이 아닌 값은 끝 네 글자만 남기고 가린다(원문을 그대로 돌려주지 않는다) */
-const maskTail = (v: string) => String(v).replace(/[^\s-](?=(?:[\s-]*[^\s-]){4})/g, '*');
-/** 휴대폰 번호는 가운데를, 사업자등록번호는 뒤 다섯 자리를 가린다 */
-export const maskPhone = (p: string) => { const d = digitsOf(p); return d.length === 11 ? `${d.slice(0, 3)}-****-${d.slice(7)}` : maskTail(p); };
-export const maskBiz = (b: string) => { const d = digitsOf(b); return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 5)}-*****` : maskTail(b); };
+// 가리기 규칙은 mask.ts 에 모았다(휴대폰 · 사업자등록번호 · 항목별 마스킹이 같은 규칙)
+export { maskPhone, maskBiz };
 /** 발화에서 뽑은 값 중 개인정보는 가린다 — 휴대폰 번호 · 사업자등록번호는 입력 폼과 같은 모양으로 */
 const hideEntity = (entity: string, value: string) => (entity === 'sys.phone' ? maskPhone(value) : entity === 'sys.bizno' ? maskBiz(value) : isMasked(entity) ? maskValue(value) : value);
 
@@ -572,18 +570,18 @@ export function fieldVisible(field: { visible?: Visible | null }, values: Record
   return visibleOf(field, values, s.vars);
 }
 
-type Field = { key: string; label: string; type: string; required?: boolean; options?: string[]; visible?: { target: string; op: string; value: string } | null };
-const PICK_TYPES = ['radio', 'select'];
-
 /**
- * 낸 값 중 검사에 쓸 값만 남긴다. 고르는 항목(radio · select)은 보기 안의 값만 받고, 보기 밖 값은 고르지 않은 것으로 본다.
- * 「앞 항목이 ○○일 때만 보인다」도 이 값으로 판단한다 — 보기 밖 값을 내서 조건부 필수 항목을 건너뛸 수 없게 한다.
+ * 낸 값 중 검사에 쓸 값만 남긴다. 고르는 항목(radio · select)은 보기 안의 값만(상위 항목이 있으면 고른 상위값의 보기만) 받고, 보기 밖 값은 고르지 않은 것으로 본다.
+ * 「앞 항목이 ○○일 때만 보인다」도 이 값으로 판단한다 — 보기 밖 값을 내서 조건부 필수 항목을 건너뛸 수 없게 한다. 동의는 「예」만 받는다.
  */
-function acceptedValues(fields: Field[], given: Record<string, string>): Record<string, string> {
+function acceptedValues(fields: FormField[], given: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   fields.forEach((f) => {
     const v = String(given[f.key] ?? '').trim();
-    out[f.key] = PICK_TYPES.includes(f.type) && !(f.options || []).includes(v) ? '' : v;
+    if (PICK_TYPES.includes(f.type)) out[f.key] = choicesFor(f, out).some((c) => c.value === v) ? v : '';
+    else if (f.type === 'consent') out[f.key] = v === FORM_YES ? FORM_YES : '';
+    else out[f.key] = v;
+    if (f.type === 'address') for (const k of [`${f.key}_detail`, `${f.key}_zip`]) out[k] = String(given[k] ?? '').trim();
   });
   return out;
 }
@@ -591,28 +589,57 @@ function acceptedValues(fields: Field[], given: Record<string, string>): Record<
 /**
  * 폼을 띄울 때 미리 채울 값 — 항목의 변수에 대화에서 이미 받은 값(인텐트 슬롯 · 앞 단계에서 낸 값)이 있으면 그것으로 채운다.
  * 「판교점 대회의실 내일 예약할래요」라고 한 고객에게 지점과 회의실을 다시 묻지 않으려는 것이다. 고객은 채워진 값을 고칠 수 있다.
- * 고르는 항목은 보기 안의 값만, 숫자 항목은 숫자만 채운다. 휴대폰 인증 · 사업자등록번호는 채우지 않는다 — 변수에는 가린 값이 들어 있고, 인증은 다시 받아야 한다.
+ * 고르는 항목은 보기 안의 값만, 숫자 항목은 숫자만 채운다. 휴대폰 인증 · 사업자등록번호 · 가린 항목 · 동의는 채우지 않는다 — 변수에는 가린 값이 들어 있고, 인증 · 동의는 다시 받아야 한다.
  */
-function prefilled(fields: Field[], vars: Record<string, unknown>): { values: Record<string, string>; filled: string[] } {
+function prefilled(fields: FormField[], vars: Record<string, unknown>): { values: Record<string, string>; filled: string[] } {
   const values: Record<string, string> = {}, filled: string[] = [];
   fields.forEach((f) => {
-    if (f.type === 'phone_verify' || f.type === 'bizno') return;
+    if (f.type === 'phone_verify' || f.type === 'bizno' || f.type === 'consent' || (f.mask && !f.keepRaw)) return;
     const held = vars[f.key];
     const v = typeof held === 'string' || typeof held === 'number' ? String(held).trim() : '';
     if (!v) return;
-    if (PICK_TYPES.includes(f.type) && !(f.options || []).includes(v)) return;
+    if (PICK_TYPES.includes(f.type) && !choicesFor(f, values).some((c) => c.value === v)) return;
     if (f.type === 'number' && !/^\d+$/.test(v)) return;
     values[f.key] = v; filled.push(`${f.label}=${v}`);
   });
   return { values, filled };
 }
 
+/** 한 항목의 값 검사 — 오류 문장, 없으면 null */
+function fieldError(f: FormField, values: Record<string, string>): string | null {
+  const v = String(values[f.key] || '').trim();
+  if (f.type === 'consent') return f.required && v !== FORM_YES ? '동의해 주세요.' : null;
+  if (f.required && !v) return PICK_TYPES.includes(f.type) ? '하나를 골라 주세요.' : `${f.label}${eulreul(f.label)} 입력해 주세요.`;
+  if (!v) return null;
+  if (f.type === 'text' && [...v].length > f.maxLength) return `${f.maxLength}자까지 입력할 수 있어요.`;
+  if (f.type === 'bizno' && !/^\d{10}$/.test(v.replace(/-/g, ''))) return '숫자 10자리로 입력해 주세요.';
+  if (f.type === 'number') {
+    if (!/^\d+$/.test(v)) return '숫자만 입력해 주세요.';
+    if (f.digits && (v.length < f.digits.min || v.length > f.digits.max)) return f.digits.min === f.digits.max ? `${f.digits.min}자리 숫자로 입력해 주세요.` : `${f.digits.min}~${f.digits.max}자리 숫자로 입력해 주세요.`;
+  }
+  if (f.type === 'date') {
+    const day = readDate(v);
+    if (!day) return '날짜를 알아볼 수 없어요. 「내일」 · 「12월 3일」처럼 적거나 달력에서 골라 주세요.';
+    if (f.range === 'future' && day < kstDay()) return '지난 날짜예요. 오늘이나 그 뒤로 적어 주세요.';
+  }
+  if (f.type === 'time') {
+    const read = readTime(v);
+    if (read === null) return '시간을 알아볼 수 없어요. 「오후 2시」 · 「14:30」처럼 적어 주세요.';
+    if (read === 'ampm') return '오전인지 오후인지 함께 적어 주세요. 예: 오후 2시';
+  }
+  if (f.type === 'address' && [v, values[`${f.key}_detail`] || '', values[`${f.key}_zip`] || ''].some((x) => [...x].length > FORM_LIMITS.address)) return `주소는 칸마다 ${FORM_LIMITS.address}자까지 입력할 수 있어요.`;
+  return null;
+}
+
 export async function submitForm(s: Session, mi: number) {
   const m = s.msgs[mi], n = formNodeOf(s, m); if (!n) return;
   m.errors = {};
-  const fields = (n.cfg.fields || []) as Field[];
+  const spec = formSpec(n.cfg);
+  const fields = spec.fields;
   m.values = acceptedValues(fields, m.values || {});
   const vis = fields.filter((f) => fieldVisible(f, m.values!, s));
+  // 숨겨진 항목의 값은 버린다 — 화면이 들고 있던 값이 저장되지 않게(서버가 보이는지 다시 판정한다)
+  fields.filter((f) => !vis.includes(f)).forEach((f) => inputKeys([f]).forEach((k) => { delete m.values![k]; }));
   vis.forEach((f) => {
     const v = String(m.values![f.key] || '').trim();
     if (f.type === 'phone_verify') {
@@ -622,33 +649,46 @@ export async function submitForm(s: Session, mi: number) {
       else if (st.to !== phoneKey(digitsOf(v))) { m.verify![f.key] = { tries: st.tries || 0 }; m.errors![f.key] = '인증한 번호와 달라요. 번호를 확인하고 다시 인증해 주세요.'; }
       return;
     }
-    if (f.required && !v) { m.errors![f.key] = PICK_TYPES.includes(f.type) ? '하나를 골라 주세요.' : `${f.label}${eulreul(f.label)} 입력해 주세요.`; return; }
-    if (f.type === 'bizno' && v && !/^\d{10}$/.test(v.replace(/-/g, ''))) m.errors![f.key] = '숫자 10자리로 입력해 주세요.';
-    if (f.type === 'number' && v && !/^\d+$/.test(v)) m.errors![f.key] = '숫자만 입력해 주세요.';
-    if (f.type === 'date' && v) {
-      const day = readDate(v);
-      if (!day) m.errors![f.key] = '날짜를 알아볼 수 없어요. 「내일」 · 「12월 3일」처럼 적어 주세요.';
-      else if (day < kstDay()) m.errors![f.key] = '지난 날짜예요. 오늘이나 그 뒤로 적어 주세요.';
-    }
-    if (f.type === 'time' && v) {
-      const read = readTime(v);
-      if (read === null) m.errors![f.key] = '시간을 알아볼 수 없어요. 「오후 2시」 · 「14:30」처럼 적어 주세요.';
-      else if (read === 'ampm') m.errors![f.key] = '오전인지 오후인지 함께 적어 주세요. 예: 오후 2시';
-    }
+    const error = fieldError(f, m.values!);
+    if (error) m.errors![f.key] = error;
   });
   if (Object.keys(m.errors).length) return;
   const shown: string[] = [];
   vis.forEach((f) => {
     let v = String(m.values![f.key] || '').trim();
-    if (f.type === 'phone_verify') { v = maskPhone(v); s.vars[f.key + '_verified'] = '예'; }
-    if (f.type === 'bizno') v = maskBiz(v);
-    // 날짜 · 시간은 적은 말(「내일」 · 「오후 2시」)이 아니라 읽은 값(「11/29(일)」 · 「14:00」)으로 남긴다 — 뒤의 도구와 안내가 같은 값을 쓰고, 고객도 어떻게 읽혔는지 본다
-    if (f.type === 'date' && v) v = m.values![f.key] = dayText(readDate(v)!);
-    if (f.type === 'time' && v) v = m.values![f.key] = clockText(readTime(v) as number);
-    s.vars[f.key] = v; shown.push(v);
+    let show = v;
+    if (f.type === 'phone_verify') { v = show = maskPhone(v); s.vars[f.key + '_verified'] = FORM_YES; }
+    if (f.type === 'bizno') v = show = maskBiz(v);
+    // 날짜 · 시간은 적은 말(「내일」 · 「오후 2시」)이 아니라 읽은 값(「11/29(일)」 · 「14:00」)으로 남긴다 — 뒤의 도구와 안내가 같은 값을 쓰고, 고객도 어떻게 읽혔는지 본다.
+    // 날짜는 도구에 넘길 「YYYY-MM-DD」도 {key}_iso 로 함께 남긴다
+    if (f.type === 'date') { const day = v ? readDate(v) : null; if (day) { v = show = m.values![f.key] = dayText(day); } s.vars[f.key + '_iso'] = day ? isoDay(day) : ''; }
+    if (f.type === 'time' && v) v = show = m.values![f.key] = clockText(readTime(v) as number);
+    if (PICK_TYPES.includes(f.type)) {
+      const choice = choicesFor(f, m.values!).find((c) => c.value === v);
+      show = choice?.label ?? v;
+      // 표시명은 보기에 적힌 것으로 서버가 정한다(화면이 보낸 글을 쓰지 않는다)
+      if (f.labeled) s.vars[f.key + '_label'] = choice?.label ?? '';
+    }
+    if (f.type === 'consent') v = show = v === FORM_YES ? FORM_YES : FORM_NO;
+    if (f.type === 'address') {
+      const detail = m.values![`${f.key}_detail`] || '', zip = m.values![`${f.key}_zip`] || '';
+      s.vars[f.key + '_detail'] = f.mask && !f.keepRaw && detail ? '***' : detail;
+      s.vars[f.key + '_zip'] = zip;
+    }
+    // 마스킹 — 기본은 가린 값만 변수에. 「원본도 보관」이면 변수는 원본, {key}_masked 는 가린 값
+    if (f.mask) {
+      const masked = maskAs(f.mask, v);
+      if (f.keepRaw) s.vars[f.key + '_masked'] = masked; else v = masked;
+      show = masked;
+    }
+    s.vars[f.key] = v;
+    if (show) shown.push(show);
   });
   tr(s, '저장', vis.map((f) => f.key).join(', ') + ' (개인정보는 가려서 저장)');
-  m.done = true; say(s, 'me', shown.join(' · ')); s.wait = null;
+  m.done = true;
+  // 낸 값을 「나」의 말풍선으로 남긴다(가린 값 · 표시명) — 폼 설정에서 끄면 완료 카드만 남는다
+  if (spec.echo) say(s, 'me', shown.join(' · '));
+  s.wait = null;
   await follow(s, m.flow!, m.node!, '완료');
 }
 
@@ -663,19 +703,30 @@ export async function exitForm(s: Session, mi: number) {
  */
 export function sendCode(s: Session, mi: number, key: string) {
   const m = s.msgs[mi], v = digitsOf(m.values![key]), before = m.verify![key] || {};
+  const f = verifyFieldOf(s, m, key);
   if (!/^010\d{8}$/.test(v)) { m.errors![key] = '010으로 시작하는 11자리 번호를 넣어 주세요.'; return; }
   if ((before.sends || 0) >= CODE_MAX_SENDS) { m.errors![key] = `인증번호는 ${CODE_MAX_SENDS}번까지 받을 수 있어요. 「나가기」 후 처음부터 다시 해 주세요.`; return; }
+  // 다시 받기 간격 — 항목 설정(기본 0초). 문자 비용 · 남용을 막는다
+  const wait = Math.ceil(((before.at || 0) + f.verify.resendSec * 1000 - Date.now()) / 1000);
+  if (before.sent && wait > 0) { m.errors![key] = `${wait}초 뒤에 다시 받을 수 있어요.`; return; }
   const code = newCode(), to = phoneKey(v);
   delete m.errors![key];
-  m.verify![key] = { sent: true, ok: false, tries: before.tries || 0, sends: (before.sends || 0) + 1, to, code: codeKey(to, code), until: Date.now() + CODE_TTL_MS, ...(CODE_DELIVERY === 'screen' ? { shown: code } : {}) };
+  m.verify![key] = { sent: true, ok: false, tries: before.tries || 0, sends: (before.sends || 0) + 1, to, code: codeKey(to, code), at: Date.now(), until: Date.now() + f.verify.ttlMin * 60_000, ...(CODE_DELIVERY === 'screen' ? { shown: code } : {}) };
   // 실행 기록에는 인증번호를 적지 않는다 — 관리자의 대화 기록으로 나간다
   tr(s, '인증', CODE_DELIVERY === 'screen' ? '인증번호를 만듦(문자를 보내지 않고 화면에 보여 줌)' : '인증번호 발송');
 }
 
-/** 받은 인증번호를 확인한다. 맞으면 인증번호(대조 값 · 원문)는 대화 상태에서 지운다. */
+/** 휴대폰 인증 항목의 설정(횟수 · 유효 시간 · 다시 받기 간격) — 없으면 기본값 */
+function verifyFieldOf(s: Session, m: Msg, key: string): FormField {
+  const n = formNodeOf(s, m);
+  return formSpec(n?.cfg ?? {}).fields.find((x) => x.key === key) ?? formSpec({ fields: [{ key, type: 'phone_verify' }] }).fields[0];
+}
+
+/** 받은 인증번호를 확인한다. 맞으면 인증번호(대조 값 · 원문)는 대화 상태에서 지운다. 정한 횟수만큼 틀리면 「인증 3회 실패」 출구(출구 이름은 그대로 둔다) */
 export async function checkCode(s: Session, mi: number, key: string, code: string) {
   const m = s.msgs[mi], vs = m.verify![key];
   if (!vs || !vs.sent) return;
+  const f = verifyFieldOf(s, m, key);
   if (!vs.code || !vs.to || (vs.until || 0) < Date.now()) {
     delete vs.code; delete vs.shown; delete vs.until;
     m.errors![key] = '인증번호가 만료됐어요. 다시 받아 주세요.'; tr(s, '인증', '만료'); return;
@@ -684,8 +735,8 @@ export async function checkCode(s: Session, mi: number, key: string, code: strin
     vs.ok = true; delete vs.code; delete vs.shown; delete vs.until; delete m.errors![key]; tr(s, '인증', '확인 완료'); return;
   }
   vs.tries = (vs.tries || 0) + 1;
-  if (vs.tries >= 3) { delete vs.code; delete vs.shown; delete vs.until; m.done = true; s.wait = null; tr(s, '인증', '3회 실패'); await follow(s, m.flow!, m.node!, '인증 3회 실패'); }
-  else m.errors![key] = '인증번호가 맞지 않아요.';
+  if (vs.tries >= f.verify.tries) { delete vs.code; delete vs.shown; delete vs.until; m.done = true; s.wait = null; tr(s, '인증', `${f.verify.tries}회 실패`); await follow(s, m.flow!, m.node!, '인증 3회 실패'); }
+  else m.errors![key] = `인증번호가 맞지 않아요. ${f.verify.tries - vs.tries}번 더 시도할 수 있어요.`;
 }
 
 export async function pickItem(s: Session, mi: number, j: number) {

@@ -187,6 +187,7 @@ export const openapi = {
         properties: {
           index,
           type: { const: 'form' },
+          submitLabel: { ...text, description: '확인 버튼 문구(없으면 화면의 기본 문구)' },
           fixed: { type: 'object', additionalProperties: { type: 'boolean' }, description: '폼 밖 대화 변수를 보는 보이는 조건을 서버가 판정한 값(항목 열쇠 → 보임). 화면은 이 항목들을 이 값대로, 나머지는 cond.ts visibleOf 로 판정한다' },
           title: text,
           desc: text,
@@ -195,9 +196,16 @@ export const openapi = {
             items: {
               type: 'object', required: ['key', 'label', 'type'],
               properties: {
-                key: text, label: text, type: { ...text, description: 'text · number · radio · select · date · time · phone_verify · bizno. date · time 은 고객이 말로 적으면(「내일」 · 「오후 2시」) 서버가 읽어 「11/29(일)」 · 「14:00」으로 남긴다' }, required: { type: 'boolean' },
-                options: { type: 'array', items: text },
-                visible: { description: '다른 항목의 값에 따라 보일 때의 조건', oneOf: [{ type: 'null' }, { type: 'object', required: ['target', 'op', 'value'], properties: { target: text, op: text, value: text } }] },
+                key: text, label: text, type: { ...text, description: 'text · number · radio · select · date · time · phone_verify · bizno · consent · address. date · time 은 고객이 말로 적으면(「내일」 · 「오후 2시」) 서버가 읽어 「11/29(일)」 · 「14:00」으로 남긴다. consent 는 동의하면 「예」, address 는 {key} · {key}_detail · {key}_zip 세 칸' }, required: { type: 'boolean' },
+                options: { type: 'array', items: text, description: '보기의 저장값(옛 화면용). 새 화면은 choices' },
+                choices: { type: 'array', items: { type: 'object', required: ['value', 'label'], properties: { value: text, label: text, parent: text, wide: { type: 'boolean' } } }, description: '보기 — 표시명 · 저장값 · 상위값(parent 항목의 저장값) · 한 줄 전체' },
+                parent: { ...text, description: '상위 선택 항목 — 고른 상위값의 보기만 보여 주고 받는다' },
+                hint: text,
+                maxLength: { type: 'integer', description: '글자 항목의 최대 글자 수' },
+                digits: { type: 'object', properties: { min: { type: 'integer' }, max: { type: 'integer' } }, description: '숫자 항목의 자릿수' },
+                range: { const: 'any', description: '날짜 항목이 지난 날도 받으면' },
+                columns: { type: 'integer', description: '선택 버튼을 한 줄에 몇 개(없으면 자동)' },
+                visible: { description: '다른 항목의 값에 따라 보일 때의 조건(op in 이면 values 중 하나)', oneOf: [{ type: 'null' }, { type: 'object', required: ['target', 'op', 'value'], properties: { target: text, op: text, value: text, values: { type: 'array', items: text } } }] },
               },
             },
           },
@@ -210,6 +218,9 @@ export const openapi = {
               properties: {
                 sent: { type: 'boolean' }, ok: { type: 'boolean' },
                 testCode: { type: 'string', pattern: '^[0-9]{6}$', description: '문자를 보내지 않는 시험 방식에서만 — 화면에 보여 줄 인증번호. 인증을 마쳤거나 만료되면 없다. 실제 발송기를 붙이면 내려가지 않는다' },
+                until: { type: 'integer', description: '받은 인증번호의 유효 시각(밀리초). 남은 시간 표시용' },
+                left: { type: 'integer', description: '남은 확인 횟수' },
+                wait: { type: 'integer', description: '다시 받기까지 남은 초' },
               },
             },
           },
