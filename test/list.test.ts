@@ -112,6 +112,19 @@ test('누르면 — 고른 번호(saveTo) · 누른 값 전부(picked_*) · 매�
   await assert.rejects(t.send({ type: 'pick', index: 1 }), /409/, '한 목록에서 한 번만 누른다');
 });
 
+test('목록을 기다리는 중에 다른 말을 하면 답만 하고, 목록은 그 자리에 둔 채(맨 아래로 옮기지 않고 「이어서 골라 주세요」도 없이) 계속 누를 수 있다', async () => {
+  const { app } = await serve(snapWith(BRANCHES, '{picked_name}'));
+  const t = await talk(app);
+  const before = listOf(t.view())!.index;
+  const after = await t.say('가가가가');
+  assert.equal(after.wait?.type, 'list');
+  assert.equal(listOf(after)!.index, before, '목록 메시지 자리가 그대로다');
+  assert.ok(!t.botTexts().includes('이어서 골라 주세요.'), t.raw());
+  assert.ok(after.messages.findIndex((m) => m.type === 'list') < after.messages.length - 1, '목록 뒤에 방금 한 말과 답이 온다');
+  await t.send({ type: 'pick', index: 1 });
+  assert.ok(t.botTexts().includes('판교점'), t.raw());
+});
+
 test('다시 고르면 틀의 모든 칸을 다시 쓴다 — 앞에서 고른 항목의 값이 남지 않는다', () => {
   const spec = listSpec(BRANCHES, () => []);
   const [first, , third] = listRows(spec, spec.rows);

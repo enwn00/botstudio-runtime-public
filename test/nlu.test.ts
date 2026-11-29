@@ -1,7 +1,7 @@
 // 추론(낱말 단위) 테스트 — 관계없는 말을 알아듣지 않는지, 같은 말의 활용은 알아듣는지 본다.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { extractEntities, scoreIntents, tokens, wordSim } from '../src/engine/nlu.ts';
+import { ENTITY_ONLY_CONF, extractEntities, scoreIntents, tokens, wordSim } from '../src/engine/nlu.ts';
 import { toBot } from '../src/snapshot.ts';
 import { fixture, serve, talk } from './helpers.ts';
 
@@ -31,6 +31,17 @@ test('확신도가 같으면 발화의 엔터티를 슬롯으로 더 많이 받�
 
   assert.equal(first.conf, second.conf);
   assert.equal(first.intent.name, '회의실 예약');
+});
+
+test('엔터티만 말한 문장 — 낱말이 남지 않으면 말한 봇 엔터티를 슬롯으로 받는 인텐트를 고르고, 기본 엔터티만으로는 고르지 않는다', () => {
+  const bot = toBot(fixture());
+  assert.deepEqual(tokens('강남점 대회의실 있나요', bot.entities), []);
+  const [first] = scoreIntents('강남점 대회의실 있나요', bot.intents, bot.entities);
+  assert.equal(first.conf, ENTITY_ONLY_CONF);
+  const own = new Set(extractEntities('강남점 대회의실', bot.entities).map((g) => g.entity).filter((id) => !id.startsWith('sys.')));
+  assert.ok([...own].every((id) => first.intent.slots.some((slot) => slot.entity === id)), first.intent.name);
+  for (const said of ['내일', '3명', '내일 오후 2시']) assert.equal(scoreIntents(said, bot.intents, bot.entities)[0].conf, 0, said);
+  assert.ok(scoreIntents('강남점 예약하고 싶어요', bot.intents, bot.entities)[0].example !== '' && !scoreIntents('강남점 예약하고 싶어요', bot.intents, bot.entities)[0].example.startsWith('(엔터티만'), '낱말이 남으면 예전처럼 예시와 견준다');
 });
 
 test('관계없는 말은 간편 답변으로 답하지 않고 모른다고 안내한다', async () => {
