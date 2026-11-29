@@ -11,6 +11,14 @@ export const setRenderLimit = (ms: number) => { limitMs = ms; };
 
 export class RenderError extends Error {}
 
+/** 정리 스레드의 메시지를 읽는다 — 표식이 없는 메시지(개발용 node --watch 의 모듈 보고 등)는 null(무시). 어떤 값이 와도 던지지 않는다 */
+export function readRenderMessage(m: unknown): { page: RenderedPage } | { error: string } | null {
+  const got = (m && typeof m === 'object' ? m : {}) as { tag?: unknown; ok?: unknown; page?: unknown; error?: unknown };
+  if (got.tag !== 'botstudio-render') return null;
+  if (got.ok === true && got.page && typeof got.page === 'object') return { page: got.page as RenderedPage };
+  return { error: String(got.error ?? '까닭 모름').slice(0, 120) };
+}
+
 export async function runRenderPage(input: { html: string; selector: string; base?: string; images: boolean; title: string }): Promise<RenderedPage> {
   const depth = nestingDepth(input.html);
   if (depth > MAX_NESTING) throw new RenderError(`문서가 너무 깊게 겹쳐 있음(${depth.toLocaleString()}겹 > ${MAX_NESTING.toLocaleString()}겹)`);
@@ -18,11 +26,14 @@ export async function runRenderPage(input: { html: string; selector: string; bas
   try {
     return await new Promise<RenderedPage>((resolve, reject) => {
       const timer = setTimeout(() => reject(new RenderError(`문서가 너무 복잡해 ${limitMs / 1000}초 안에 정리하지 못함`)), limitMs);
-      worker.once('message', (m: { ok: true; page: RenderedPage } | { ok: false; error: string }) => {
+      // 표식이 있는 결과만 받는다 — 같은 통로로 다른 메시지(개발용 node --watch 의 모듈 보고 등)가 올 수 있고, 처리기는 어떤 경우에도 던지지 않는다
+      worker.on('message', (m: unknown) => {
+        const got = readRenderMessage(m);
+        if (!got) return;
         clearTimeout(timer);
-        if (m.ok) resolve(m.page); else reject(new RenderError(`문서를 정리하지 못함(${m.error.slice(0, 120)})`));
+        if ('page' in got) resolve(got.page); else reject(new RenderError(`문서를 정리하지 못함(${got.error})`));
       });
-      worker.once('error', (error: Error) => { clearTimeout(timer); reject(new RenderError(`문서를 정리하지 못함(${error.message.slice(0, 120)})`)); });
+      worker.once('error', (error: unknown) => { clearTimeout(timer); reject(new RenderError(`문서를 정리하지 못함(${String(error instanceof Error ? error.message : error).slice(0, 120)})`)); });
       worker.once('exit', (code) => { clearTimeout(timer); reject(new RenderError(`문서를 정리하지 못함(정리 스레드가 끝남 ${code})`)); });
     });
   } finally {
