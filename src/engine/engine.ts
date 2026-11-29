@@ -669,7 +669,8 @@ export async function submitForm(s: Session, mi: number) {
       // 표시명은 보기에 적힌 것으로 서버가 정한다(화면이 보낸 글을 쓰지 않는다)
       if (f.labeled) s.vars[f.key + '_label'] = choice?.label ?? '';
     }
-    if (f.type === 'consent') v = show = v === FORM_YES ? FORM_YES : FORM_NO;
+    // 동의는 말풍선에 넣지 않는다(「예 · 아니오」만 늘어서 읽기 어렵다) — 변수에는 예 · 아니오
+    if (f.type === 'consent') { v = v === FORM_YES ? FORM_YES : FORM_NO; show = ''; }
     if (f.type === 'address') {
       const detail = m.values![`${f.key}_detail`] || '', zip = m.values![`${f.key}_zip`] || '';
       s.vars[f.key + '_detail'] = f.mask && !f.keepRaw && detail ? '***' : detail;
