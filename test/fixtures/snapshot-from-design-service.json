@@ -209,6 +209,19 @@
             ],
             "slots": [],
             "answer": "도움이 되었다니 다행이에요. 더 궁금한 점이 있으면 편하게 물어봐 주세요."
+        },
+        {
+            "name": "쿠폰 등록",
+            "examples": [
+                "쿠폰 등록할게요",
+                "할인 쿠폰 번호가 있어요",
+                "쿠폰 코드 넣고 싶어요",
+                "쿠폰 쓰려고요",
+                "프로모션 코드 입력할래요",
+                "쿠폰 번호 확인해 주세요"
+            ],
+            "slots": [],
+            "answer": ""
         }
     ],
     "entities": [
@@ -2294,6 +2307,166 @@
                         "from": "n52",
                         "port": "상담 시간 아님",
                         "to": "n53"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "f_coupon",
+            "name": "쿠폰 등록",
+            "kind": "일반",
+            "ver": 1,
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "nc1",
+                        "type": "start",
+                        "title": "쿠폰 등록",
+                        "cfg": {
+                            "intent": "쿠폰 등록"
+                        },
+                        "x": 40,
+                        "y": 60
+                    },
+                    {
+                        "id": "nc2",
+                        "type": "form",
+                        "title": "쿠폰 확인",
+                        "cfg": {
+                            "title": "쿠폰 등록",
+                            "desc": "쿠폰 번호를 넣으면 바로 확인해 드려요(예시 API — 흉내 응답).",
+                            "submitLabel": "쿠폰 확인",
+                            "fields": [
+                                {
+                                    "key": "coupon_code",
+                                    "label": "쿠폰 번호",
+                                    "type": "text",
+                                    "required": true,
+                                    "visible": null,
+                                    "hint": "예: WELCOME20",
+                                    "maxLength": 20
+                                },
+                                {
+                                    "key": "coupon_branch",
+                                    "label": "쓸 지점",
+                                    "type": "select",
+                                    "required": true,
+                                    "visible": null,
+                                    "choices": [
+                                        {
+                                            "value": "GN",
+                                            "label": "강남점"
+                                        },
+                                        {
+                                            "value": "PG",
+                                            "label": "판교점"
+                                        },
+                                        {
+                                            "value": "SS",
+                                            "label": "성수점"
+                                        }
+                                    ]
+                                }
+                            ],
+                            "check": {
+                                "tool": "sample_coupon",
+                                "inputs": {
+                                    "쿠폰 번호": "coupon_code",
+                                    "지점": "coupon_branch"
+                                },
+                                "pass": {
+                                    "path": "result",
+                                    "value": "OK"
+                                },
+                                "messagePath": "message",
+                                "map": [
+                                    {
+                                        "path": "coupon.name",
+                                        "key": "coupon_name"
+                                    },
+                                    {
+                                        "path": "coupon.until",
+                                        "key": "coupon_until"
+                                    }
+                                ],
+                                "maxTries": 3,
+                                "field": "coupon_code"
+                            }
+                        },
+                        "x": 300,
+                        "y": 40
+                    },
+                    {
+                        "id": "nc3",
+                        "type": "message",
+                        "title": "등록 안내",
+                        "cfg": {
+                            "text": "「{coupon_name}」 쿠폰을 {coupon_branch_label}에 등록했어요. {coupon_until}까지 쓸 수 있어요."
+                        },
+                        "x": 580,
+                        "y": 40
+                    },
+                    {
+                        "id": "nc4",
+                        "type": "end",
+                        "title": "끝",
+                        "cfg": {
+                            "text": "더 궁금한 점이 있으면 편하게 물어보세요."
+                        },
+                        "x": 860,
+                        "y": 40
+                    },
+                    {
+                        "id": "nc5",
+                        "type": "end",
+                        "title": "확인 실패",
+                        "cfg": {
+                            "text": "쿠폰을 확인하지 못했어요. 쿠폰 번호를 다시 확인하시거나 상담사 연결을 요청해 주세요."
+                        },
+                        "x": 580,
+                        "y": 200
+                    },
+                    {
+                        "id": "nc6",
+                        "type": "end",
+                        "title": "그만둠",
+                        "cfg": {
+                            "text": "쿠폰 등록을 그만뒀어요. 필요하시면 다시 불러 주세요."
+                        },
+                        "x": 580,
+                        "y": 340
+                    }
+                ],
+                "edges": [
+                    {
+                        "id": "ec1",
+                        "from": "nc1",
+                        "port": "다음",
+                        "to": "nc2"
+                    },
+                    {
+                        "id": "ec2",
+                        "from": "nc2",
+                        "port": "완료",
+                        "to": "nc3"
+                    },
+                    {
+                        "id": "ec3",
+                        "from": "nc3",
+                        "port": "다음",
+                        "to": "nc4"
+                    },
+                    {
+                        "id": "ec4",
+                        "from": "nc2",
+                        "port": "검증 실패",
+                        "to": "nc5"
+                    },
+                    {
+                        "id": "ec5",
+                        "from": "nc2",
+                        "port": "나가기",
+                        "to": "nc6"
                     }
                 ]
             }

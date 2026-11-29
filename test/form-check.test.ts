@@ -70,12 +70,7 @@ const couponForm = (check: Record<string, unknown> = COUPON_CHECK) => ({
   check,
 });
 
-test('예시 API — 네트워크 없이 진짜 API 처럼 상태 코드와 JSON 을 돌려준다(선택지 · 주소 찾기 · 쿠폰 확인)', async () => {
-  assert.equal(((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches' })).data as { items: unknown[] }).items.length, 4);
-  assert.deepEqual((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches/gn/rooms' })).status, 200);
-  const found = (await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/address?q=' + encodeURIComponent('새봄로') })).data as { items: { zip: string }[] };
-  assert.deepEqual(found.items.map((a) => a.zip), ['06100', '06101']);
-  assert.equal((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/address?q=a' })).status, 400, '한 글자는 찾지 않는다');
+test('예시 API — 네트워크 없이 진짜 API 처럼 상태 코드와 JSON 을 돌려준다(쿠폰 확인)', async () => {
   const ok = await sampleApi({ method: 'POST', url: 'https://sample-api.invalid/coupons/check', body: '{"code":"welcome20"}' });
   assert.deepEqual([ok.status, (ok.data as { result: string }).result], [200, 'OK']);
   assert.equal((await sampleApi({ method: 'POST', url: 'https://sample-api.invalid/coupons/check', body: '{"code":"nope"}' })).status, 404);

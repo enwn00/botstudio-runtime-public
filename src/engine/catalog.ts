@@ -132,23 +132,11 @@ export interface Part {
 }
 
 /**
- * 예시 API 도구 — 등록 도구와 같은 꼴의 예로, 어느 봇이든 쓸 수 있다(입력 폼의 제출 시 검증 · API 선택지 · 주소 찾기, 도구 노드).
+ * 예시 API 도구 — 등록 도구와 같은 꼴의 예로, 어느 봇이든 쓸 수 있다(입력 폼의 제출 시 검증, 도구 노드).
  * 주소의 sample-api.invalid 는 실제로 있을 수 없는 이름이고, 실행 서비스가 흉내 응답(src/fetch/sample-api.ts)으로 답한다.
  * 흉내 응답은 이 목록의 도구만 탄다 — 관리자가 등록한 도구가 같은 주소를 적으면 평소처럼 허용 호스트 검사에서 막힌다
  */
 export const SAMPLE_TOOLS: ApiTool[] = [
-  {
-    id: 'sample_branches', name: '예시 · 지점 목록', desc: '지점 코드와 이름 목록을 줍니다(API 선택지의 예).', method: 'GET', url: 'https://sample-api.invalid/branches',
-    inputs: [], outputs: [{ key: 'branch_list', label: '지점 목록', type: 'list', path: 'items', idPath: 'code', columns: [{ key: 'name', label: '지점' }, { key: 'code', label: '코드' }] }],
-  },
-  {
-    id: 'sample_rooms', name: '예시 · 지점의 공간', desc: '고른 지점의 공간 목록을 줍니다(앞 항목에 따라 바뀌는 API 선택지의 예).', method: 'GET', url: 'https://sample-api.invalid/branches/{지점}/rooms',
-    inputs: [{ label: '지점', req: true }], outputs: [{ key: 'room_list', label: '공간 목록', type: 'list', path: 'items', idPath: 'code', columns: [{ key: 'name', label: '공간' }, { key: 'code', label: '코드' }] }],
-  },
-  {
-    id: 'sample_address', name: '예시 · 주소 찾기', desc: '두 글자 이상의 검색어로 도로명 주소와 우편번호를 찾습니다(지어낸 주소).', method: 'GET', url: 'https://sample-api.invalid/address?q={검색어}',
-    inputs: [{ label: '검색어', req: true }], outputs: [{ key: 'address_list', label: '주소 목록', type: 'list', path: 'items', idPath: 'zip', columns: [{ key: 'road', label: '도로명 주소' }, { key: 'jibun', label: '지번 주소' }, { key: 'zip', label: '우편번호' }] }],
-  },
   {
     id: 'sample_coupon', name: '예시 · 쿠폰 확인', desc: '쿠폰 번호를 확인합니다 — result 가 OK 면 통과(제출 시 검증의 예). WELCOME20 · GANGNAM10(강남점만) · USED10(사용함) · ERROR · TIMEOUT', method: 'POST', url: 'https://sample-api.invalid/coupons/check',
     body: '{"code":"{쿠폰 번호}","branch":"{지점}"}', inputs: [{ label: '쿠폰 번호', req: true }, { label: '지점', req: false }],
