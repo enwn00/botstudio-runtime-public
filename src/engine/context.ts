@@ -34,6 +34,11 @@ export interface Knowledge {
   pickIntent?(utterance: string, intents: { name: string; desc: string; examples: string[] }[]): Promise<{ intent: string | null; notes: string[] }>;
   /** 앞 말에 기대는 말(「그럼 판교점은요?」)을 앞 대화를 보고 혼자 통하는 검색어로 다시 쓴다. 언어 모델이 없으면 없다 */
   rewrite?(utterance: string, history: { who: 'me' | 'bot'; text: string }[]): Promise<{ query: string; notes: string[] }>;
+  /**
+   * 임베딩으로 고객의 말과 가장 가까운 인텐트 예시를 찾는다(말과 예시는 intentShape 로 바꾼 모양). 임베딩이 없으면 없다.
+   * 모델 답 없이 임베딩 한 번이라 빨라, 시나리오 중간에도 쓴다. confident 는 기준(INTENT_EMBED_MIN) 이상인지
+   */
+  matchIntent?(utterance: string, intents: { name: string; examples: string[] }[]): Promise<{ intent: string | null; score: number; example: string; confident: boolean; notes: string[] }>;
 }
 
 interface Scope { bot: Bot; knowledge?: Knowledge }
