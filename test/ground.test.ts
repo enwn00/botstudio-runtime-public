@@ -48,13 +48,14 @@ const ask = async (question: string, answer: string, heading: string, groundChec
 test('지어낸 답 — 질문의 규격(L)을 근거 없이 되풀이한 답은 내보내지 않는다', async () => {
   const { reply, notes } = await ask('후드 18 L 사이즈 재고 몇 개 남았어?', '후드 18 L 사이즈의 재고는 구매 가능하지만, 구체적인 수량은 제공되지 않았습니다.', '후드 18 › 가격 · 재고');
   assert.equal(reply, null, notes.join(' / '));
-  assert.ok(notes.some((n) => n.includes('근거 뒤 검사') && n.includes('「l」')), notes.join(' / '));
+  // 문서가 다루지 않는 「L」(사이즈별 재고)이라 모델 전에 막히거나, 모델이 답하면 근거 뒤 검사가 막는다
+  assert.ok(notes.some((n) => (n.includes('근거 뒤 검사') || n.includes('문서 어디에도 없음')) && n.includes('「l」')), notes.join(' / '));
 });
 
 test('지어낸 답 — 몸에 맞춘 추천(키 · 몸무게)은 인용한 조각이 질문의 근거가 아니어서 내보내지 않는다', async () => {
   const { reply, notes } = await ask('키 175에 70kg인데 코트 15 무슨 사이즈 사야 돼?', '코트 15는 일반적으로 키 175cm, 체중 70kg인 경우에 적합한 사이즈입니다.', '코트 15');
   assert.equal(reply, null, notes.join(' / '));
-  assert.ok(notes.some((n) => n.includes('근거 뒤 검사')), notes.join(' / '));
+  assert.ok(notes.some((n) => n.includes('근거 뒤 검사') || n.includes('문서 어디에도 없음')), notes.join(' / '));
   // 인용한 조각이 질문의 근거라 해도, 답의 「175」 · 「70」은 조각에 없다
   const verdict = checkAnswer({ answer: '코트 15는 키 175cm, 체중 70kg에 맞습니다.', cited: [hitOf('코트 15', '상품 번호 15. 분류: 아우터.')], groundedQuestion: true, missingQuestionWords: [] });
   assert.equal(verdict.ok, false);
@@ -110,4 +111,28 @@ test('용언은 「다른 것을 답함」으로 세지 않는다 — 「배송�
   assert.deepEqual(predicateWords('배송은 보통 며칠 걸리나요'), ['걸리']);
   assert.deepEqual(predicateWords('환불되나요 세탁해도 돼요?'), [], '「하다 · 되다」가 붙은 명사는 용언으로 보지 않는다');
   assert.deepEqual(predicateWords('가디건 세탁은 어떻게 해?'), [], '조사가 붙은 명사는 용언이 아니다');
+});
+
+test('문서가 다루지 않는 것을 물으면 모델 전에 답하지 않는다 — 명사 꼴만 보고, 용언 · 기능어 · 같은 무리의 다른 말은 세지 않는다', async () => {
+  const { absentQuestionWords } = await import('../src/knowledge/ground.ts');
+  const absentOf = (...a: Parameters<typeof absentQuestionWords>) => absentQuestionWords(...a).absent;
+  const hit = (heading: string, text: string) => ({ chunk: { id: 'c', heading, text }, title: heading, cosine: 0.7, bm25: 1, rrf: 0, coverage: 0.5, specific: true }) as never;
+  const reserve = [hit('FAQ · 결제 › 적립금 적립 기준', '적립금은 실 결제금액 기준 2%가 적립됩니다. 배송 완료 7일 이후 사용 가능합니다.')];
+  assert.deepEqual(absentOf('적립금 유효기간 있어요?', reserve), ['유효기간']);
+  assert.deepEqual(absentOf('적립금은 몇 퍼센트 쌓여요', reserve), [], '용언(쌓여요) · 묻는 말(몇 퍼센트)은 세지 않는다');
+  assert.deepEqual(absentOf('적립금 쓰려면 최소 얼마 있어야 돼요', reserve), []);
+  const ship = [hit('FAQ · 배송 › 해외배송', '해외배송은 DHL Express 로 보냅니다.')];
+  assert.deepEqual(absentOf('군부대로도 배송돼요?', ship), ['군부대'], '「로도」는 조사 — 명사로 본다');
+  const wash = [hit('Coat › 세탁 · 취급', '물세탁이 불가합니다.')];
+  assert.deepEqual(absentOf('드라이클리닝 돼요?', wash), ['드라이클리닝']);
+  assert.deepEqual(absentOf('드라이클리닝 돼요?', wash, { groups: [['세탁', '드라이클리닝', '물세탁']] }), [], '같은 무리의 다른 말(물세탁)이 있으면 있다고 본다');
+  assert.deepEqual(absentOf('재입고 알림 받을 수 있어?', [hit('재입고 알림', '재입고 알림을 신청하면 문자로 알려 드립니다.')]), [], '관형형 용언(받을)은 세지 않는다');
+});
+
+test('문서가 다루지 않는다고 보는 몫 — 질문의 명사 가운데 절반 이상이 문서에 없을 때만', async () => {
+  const { mostlyAbsent } = await import('../src/knowledge/ground.ts');
+  assert.equal(mostlyAbsent({ absent: ['유효기간'], nouns: ['적립금', '유효기간'] }), true);
+  assert.equal(mostlyAbsent({ absent: ['군부대'], nouns: ['군부대'] }), true);
+  assert.equal(mostlyAbsent({ absent: ['상자'], nouns: ['주문', '건', '상자'] }), false, '표기 차이 하나로 맞는 답을 막지 않는다');
+  assert.equal(mostlyAbsent({ absent: [], nouns: ['배송'] }), false);
 });

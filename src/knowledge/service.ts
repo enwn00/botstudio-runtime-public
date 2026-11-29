@@ -23,7 +23,7 @@ import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
 import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './search.ts';
 import { maskForModel, predicateWords } from './text.ts';
-import { bestForCopy, checkAnswer, missingWords } from './ground.ts';
+import { absentQuestionWords, bestForCopy, checkAnswer, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
 
 export interface KnowledgeServiceOptions {
   store: Store;
@@ -185,6 +185,7 @@ export class KnowledgeService {
   knowledgeFor(snapshot: Snapshot, { generate = true, session }: { generate?: boolean; session?: SessionUsage } = {}): Knowledge {
     const k = knowledgeOf(snapshot);
     const allDocs = k.docs.map((d) => d.id);
+    const groups = synonymGroups(snapshot);
     const memo = new Map<string, Promise<DocLookup>>();
     const picker = generate ? this.intentPicker : undefined;
     const rewriter = generate ? this.rewriter : undefined;
@@ -237,7 +238,7 @@ export class KnowledgeService {
         const key = JSON.stringify([query, minScore ?? null, scope]);
         let found = memo.get(key);
         if (!found) {
-          found = this.find(k, query, { minScore: minScore ?? this.minScore, sources: scope, generate, session, clock });
+          found = this.find(k, query, { minScore: minScore ?? this.minScore, sources: scope, generate, session, clock, groups });
           memo.set(key, found);
         }
         const result = await found;
@@ -260,7 +261,7 @@ export class KnowledgeService {
       const [queryVector] = this.embedder ? await this.embedder.embed([masked], 'query').catch(() => [null]) : [null];
       hits = index.search(masked, queryVector, { limit: 5 });
     }
-    const { reply, notes } = await this.find(k, query, { minScore: minScore ?? this.minScore, sources: null, generate, clock: TurnClock.start(this.turnBudgetMs) });
+    const { reply, notes } = await this.find(k, query, { minScore: minScore ?? this.minScore, sources: null, generate, clock: TurnClock.start(this.turnBudgetMs), groups: synonymGroups(snapshot) });
     return {
       minScore: minScore ?? this.minScore,
       minCoverage: MIN_COVERAGE,
@@ -270,7 +271,7 @@ export class KnowledgeService {
     };
   }
 
-  private async find(k: SnapshotKnowledge, query: string, { minScore, sources, generate, session, clock }: { minScore: number; sources: string[] | null; generate: boolean; session?: SessionUsage; clock: TurnClock }): Promise<DocLookup> {
+  private async find(k: SnapshotKnowledge, query: string, { minScore, sources, generate, session, clock, groups = [] }: { minScore: number; sources: string[] | null; generate: boolean; session?: SessionUsage; clock: TurnClock; groups?: string[][] }): Promise<DocLookup> {
     const notes: string[] = [];
     const none = (why: string): DocLookup => ({ reply: null, notes: [...notes, why] });
     if (!k.chunks.length) return none('지식 문서가 없음');
@@ -334,6 +335,13 @@ export class KnowledgeService {
       }
     }
 
+    // 문서가 다루지 않는 것을 물었다 — 질문의 내용 낱말이 찾은 조각 어디에도 없다(근거 뒤 검사를 켰을 때). 모델을 부르면 그럴듯하게 지어낸다
+    if (this.groundCheck) {
+      const words = absentQuestionWords(masked, hits, { predicates: predicateWords(masked), groups });
+      if (mostlyAbsent(words)) return none(`답하지 않음 — 질문의 ${words.absent.slice(0, 3).map((w) => `「${w}」`).join(' · ')}이 찾은 문서 어디에도 없음(질문의 명사 ${words.nouns.length}개 중 ${words.absent.length}개 — 문서가 다루지 않는 것)`);
+      if (words.absent.length) notes.push(`문서에 없는 질문 낱말 ${words.absent.map((w) => `「${w}」`).join(' · ')}(명사 ${words.nouns.length}개 중 ${words.absent.length}개 — 절반에 못 미쳐 답을 만듦)`);
+    }
+
     if (!generate) return { reply: this.replyOf(hits[0].chunk.text, [hits[0]], best), notes };
 
     // 근거가 충분할 때만 상한을 쓴다 — 답할 근거가 없는 말에는 모델을 부르지도 세지도 않는다
@@ -364,8 +372,10 @@ export class KnowledgeService {
     if (this.groundCheck) {
       const cited = result.cited.map((i) => hits[i]);
       const strong = Math.min(0.99, minScore + UNVERIFIED_MARGIN);
-      const groundedQuestion = cited.some((h) => lexicallyGrounded(h) || (queryVector !== null && h.cosine >= strong));
-      const verdict = checkAnswer({ answer: result.text, cited, groundedQuestion, missingQuestionWords: missingWords(masked, cited), others: hits.filter((_h, i) => !result.cited.includes(i)), predicates: predicateWords(masked) });
+      const predicates = predicateWords(masked);
+      // 낱말 겹침 · 유사도가 약해도 인용한 조각이 질문의 명사를 절반 이상 덮으면 근거로 본다(군말이 많은 질문: 「입었던 옷인데 불량이면 수선 받을 수 있나요」)
+      const groundedQuestion = cited.some((h) => lexicallyGrounded(h) || (queryVector !== null && h.cosine >= strong)) || nounCoverage(masked, cited, { predicates, groups }) >= 0.5;
+      const verdict = checkAnswer({ answer: result.text, cited, groundedQuestion, missingQuestionWords: missingWords(masked, cited, { predicates, groups }), others: hits.filter((_h, i) => !result.cited.includes(i)), predicates });
       if (!verdict.ok) return none(`답하지 않음 — ${verdict.reason} (${spent})`);
       notes.push(`근거 뒤 검사 통과 — 답 낱말의 ${Math.round(verdict.support * 100)}% 가 인용한 조각에 있음`);
     }
@@ -412,4 +422,9 @@ export class KnowledgeService {
     await this.store.putVectors(this.embedder.key, missing.map((c, i) => ({ hash: c.hash, vector: vectors[i] })));
     return missing.length;
   }
+}
+
+/** 같은 뜻으로 보는 말 무리 — 봇 목록 엔터티의 값마다 대표값 + 동의어(「세탁」 · 「빨래」 · 「물세탁」). 근거 뒤 검사가 고객과 문서의 다른 말을 맞출 때 쓴다 */
+function synonymGroups(snapshot: Snapshot): string[][] {
+  return (snapshot.entities ?? []).filter((e) => e.type === 'list').flatMap((e) => e.values.map((v) => [v.value, ...v.synonyms].filter(Boolean)));
 }

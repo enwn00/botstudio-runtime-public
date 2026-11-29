@@ -6,12 +6,64 @@
 //   3. 답의 내용 낱말 가운데 인용한 조각에 있는 몫이 기준 이상인가.
 // 어느 제공자에나 걸 수 있다. Claude 는 자체 인용이 있어 기본으로 끄고, Ollama 는 기본으로 켠다(LLM_GROUND_CHECK).
 import type { Hit } from './search.ts';
-import { contentWords, isQuantity, wordIn, wordSource } from './text.ts';
+import { contentWords, isQuantity, wordIn, wordSource, type WordSource } from './text.ts';
 
 /** 답의 내용 낱말 가운데 인용한 조각에 있어야 하는 몫. 사례 셋(지어낸 답 0.31 · 0.64, 멀쩡한 답 0.8 이상)으로 고른 값 — 실제 모델 답으로 다시 잰다 */
 export const MIN_ANSWER_SUPPORT = 0.5;
 
 export type GroundVerdict = { ok: true; support: number } | { ok: false; reason: string; support: number };
+
+/**
+ * 질문의 내용 낱말 가운데 찾은 조각 어디에도 없는 것 — 「적립금 유효기간 있어요?」의 「유효기간」. 문서가 다루지 않는 것을 물은 것이라
+ * 언어 모델에 넘기면 「명시되지 않았다」거나 옆 조각(생일 바우처 · 해외배송)으로 그럴듯하게 답한다 — 모델을 부르기 전에 답하지 않는다.
+ * 용언(걸리나요) · 수량은 세지 않는다. 고객과 문서가 다르게 쓰는 말(물빨래 ↔ 물세탁)은 같은 무리(봇 엔터티의 대표값 · 동의어)의 다른 말이 있으면 있다고 본다
+ */
+export function absentQuestionWords(question: string, hits: Hit[], { predicates = [], groups = [] }: { predicates?: string[]; groups?: string[][] } = {}): { absent: string[]; nouns: string[] } {
+  const source = sourceOf(hits);
+  const kept = questionNouns(question, predicates);
+  return { absent: kept.filter((w) => !nounIn(w, source, groups)), nouns: kept };
+}
+
+/** 질문의 명사 꼴 낱말 — 용언 어미로 끝나는 말(쌓여요 · 쓰려면 · 받을 · 입었던)과 기능어(따로 · 만에)는 문서가 무엇을 다루는지와 관계없다. 수량도 뺀다 */
+export function questionNouns(question: string, predicates: string[] = []): string[] {
+  const nouns = [...String(question).toLowerCase().matchAll(/[가-힣a-z0-9]+/g)].map((m) => m[0]).filter((raw) => !PREDICATE_END.test(raw) && !rieulEnding(raw) && !FUNCTION_WORDS.has(raw)).flatMap((raw) => contentWords(raw));
+  return [...new Set(nouns)].filter((w) => !isQuantity(w) && !predicates.includes(w));
+}
+
+/**
+ * 명사 하나가 글에 있는가 — 그대로 있거나, 같은 무리(봇 엔터티의 대표값 · 동의어: 물빨래 ↔ 물세탁 · 반팔 ↔ t-shirt)의 다른 말이 있거나,
+ * 합성어의 뒷부분(세 글자 이상: 롱스커트 ↔ 스커트)이 있으면. 두 글자 뒷부분은 너무 흔해(유효기간 ↔ 배송 기간) 보지 않는다
+ */
+function nounIn(w: string, source: WordSource, groups: string[][]): boolean {
+  if (wordIn(w, source)) return true;
+  if (groups.filter((g) => g.some((m) => m.replace(/\s+/g, '').toLowerCase() === w || contentWords(m).includes(w))).flat().some((m) => contentWords(m).some((c) => wordIn(c, source)))) return true;
+  return w.length >= 4 && Array.from({ length: w.length - 3 }, (_, i) => w.slice(i + 1)).some((t) => wordIn(t, source));
+}
+
+/** 인용한 조각이 질문의 명사를 덮는 몫(명사가 없으면 1) — 낱말 겹침 · 유사도로는 근거가 약해 보여도(군말이 많은 질문) 명사를 대부분 덮으면 근거로 본다 */
+export function nounCoverage(question: string, cited: Hit[], { predicates = [], groups = [] }: { predicates?: string[]; groups?: string[][] } = {}): number {
+  const nouns = questionNouns(question, predicates);
+  if (!nouns.length) return 1;
+  const source = sourceOf(cited);
+  return nouns.filter((w) => nounIn(w, source, groups)).length / nouns.length;
+}
+
+/**
+ * 문서가 다루지 않는 것을 물었다고 볼 만큼 빠졌는가 — 질문의 명사 가운데 절반 이상이 찾은 조각 어디에도 없을 때.
+ * 하나라도 빠지면 막는 규칙은 고객과 문서의 표기 차이(상자 ↔ 박스 · 블루태그 ↔ Blue Tag)로 맞는 답을 절반 가까이 막았다(평가 44문항 30 → 17).
+ * 「적립금 유효기간」(2개 중 1개) · 「군부대로도 배송돼요」(1개 중 1개)는 막고, 「따로 주문한 두 건을 한 상자로」(3개 중 1개)는 통과시킨다
+ */
+export const ABSENT_SHARE = 0.5;
+export const mostlyAbsent = ({ absent, nouns }: { absent: string[]; nouns: string[] }): boolean => absent.length > 0 && absent.length / nouns.length >= ABSENT_SHARE;
+
+/** 용언 어미로 끝나는 말(한국어 문의에 흔한 꼴) — 「무게 · 재고」처럼 이 글자로 끝나는 명사도 빠지지만, 빠지면 검사가 느슨해질 뿐 맞는 답을 막지는 않는다 */
+// 「도 · 서」는 조사(로도 · 에서)로도 끝나므로 용언 꼴(어도 · 해서)일 때만
+const PREDICATE_END = /(요|려면|으면|면|나|니|까|죠|지|고|야|래|게|네|는데|은데|인데|던|든|다|어|아|여|해|돼|봐|줘|함|음|[어아여해와워]서|[어아여해와워]도)$/;
+/** 「ㄹ」 받침으로 끝나는 두 글자 이상의 말 — 관형형 용언(받을 · 할 · 쓸 · 입을). 「겨울 · 가을」 같은 명사도 빠지지만 검사가 느슨해질 뿐이다 */
+const rieulEnding = (raw: string) => { const c = raw.charCodeAt(raw.length - 1) - 0xac00; return raw.length >= 2 && c >= 0 && c < 11172 && c % 28 === 8; };
+/** 기능어 — 조사가 붙은 대명사 · 묻는 말 */
+const FUNCTION_WORDS = new Set(['안에', '안으로', '뭘로', '뭐로', '무엇으로', '어디로', '어디서', '어디에', '언제까지', '얼마까지', '얼마나', '몇일', '며칠', '이걸로', '그걸로', '저걸로', '여기서', '거기서',
+  '만에', '걸로', '나서', '바로', '따로', '같이', '함께', '먼저', '나중에', '다른', '다른걸로', '이번', '이번에', '정말', '진짜', '혹시', '아직', '벌써', '계속', '그냥', '이미', '느낌', '한번', '두번']);
 
 const sourceOf = (hits: Hit[]) => wordSource(hits.map((h) => `${h.chunk.heading}\n${h.chunk.text}`).join('\n'));
 const flat = (text: string) => text.toLowerCase().replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
@@ -52,9 +104,10 @@ export function checkAnswer({ answer, cited, groundedQuestion, missingQuestionWo
 }
 
 /** 질문의 내용 낱말 가운데 조각들에 없는 것(실행 기록에 「질문의 ○○ 가 근거 조각에 없음」으로) */
-export function missingWords(question: string, hits: Hit[]): string[] {
+export function missingWords(question: string, hits: Hit[], { predicates = [], groups = [] }: { predicates?: string[]; groups?: string[][] } = {}): string[] {
   const source = sourceOf(hits);
-  return contentWords(question).filter((w) => !wordIn(w, source));
+  // 명사 꼴만 — 「받을 · 만든」 같은 용언이 다른 조각에만 있다고 「다른 것을 답함」으로 보지 않는다
+  return questionNouns(question, predicates).filter((w) => !nounIn(w, source, groups));
 }
 
 /**
