@@ -265,11 +265,12 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
           const live = !!v.sent && !v.ok && (v.until || 0) >= Date.now();
           return [k, { sent: !!v.sent, ok: !!v.ok, ...(live && v.shown ? { testCode: v.shown } : {}), ...(live ? { until: v.until } : {}), left: Math.max(0, tries - (v.tries || 0)), ...(v.sent && wait ? { wait } : {}), ...(debug ? { tries: v.tries || 0 } : {}) }];
         }));
+        // 끝난 폼의 낸 값은 고객 응답에 다시 싣지 않는다(닫힌 카드는 값을 보여 주지 않는다 — 관리자 대화 기록에는 남는다)
         // 폼 밖 변수를 보는 보이는 조건은 화면이 판정할 수 없다(대화 변수를 보내지 않는다) — 서버가 판정한 값만 실어 보낸다(fixed)
         const fields = spec.fields.map(viewField);
         const keys = new Set(fields.map((f) => f.key));
         const fixed = Object.fromEntries(spec.fields.filter((f) => f.visible?.target && !keys.has(f.visible.target)).map((f) => [f.key, visibleOf(f, {}, s.vars)]));
-        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), fields, values: m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}) });
+        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), fields, values: m.done && !debug ? {} : m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}) });
         return;
       }
     });

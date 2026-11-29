@@ -159,6 +159,19 @@
             "answer": ""
         },
         {
+            "name": "입주 상담",
+            "examples": [
+                "입주 상담 받고 싶어요",
+                "사무실 입주 문의할게요",
+                "고정석 계약 상담 신청할래요",
+                "전용 사무실 알아보고 있어요",
+                "입주 신청하려고요",
+                "자리 계약하고 싶어요"
+            ],
+            "slots": [],
+            "answer": ""
+        },
+        {
             "name": "이용 요금 문의",
             "examples": [
                 "요금이 얼마예요",
@@ -1707,6 +1720,266 @@
                         "from": "nb4",
                         "port": "그 외",
                         "to": "nb6"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "f_move_in",
+            "name": "입주 상담 신청",
+            "kind": "일반",
+            "ver": 1,
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "nm1",
+                        "type": "start",
+                        "title": "입주 상담 신청",
+                        "cfg": {
+                            "intent": "입주 상담"
+                        },
+                        "x": 40,
+                        "y": 60
+                    },
+                    {
+                        "id": "nm2",
+                        "type": "form",
+                        "title": "상담 신청서",
+                        "cfg": {
+                            "title": "입주 상담 신청",
+                            "desc": "남겨 주시면 담당자가 연락드려요. 이름 · 연락처 · 주소는 가려서 보관해요.",
+                            "submitLabel": "신청하기",
+                            "fields": [
+                                {
+                                    "key": "space",
+                                    "label": "공간",
+                                    "type": "radio",
+                                    "required": true,
+                                    "visible": null,
+                                    "columns": 2,
+                                    "choices": [
+                                        {
+                                            "value": "desk",
+                                            "label": "고정석"
+                                        },
+                                        {
+                                            "value": "hot",
+                                            "label": "자유석"
+                                        },
+                                        {
+                                            "value": "room",
+                                            "label": "전용 사무실",
+                                            "wide": true
+                                        }
+                                    ]
+                                },
+                                {
+                                    "key": "space_size",
+                                    "label": "규모",
+                                    "type": "select",
+                                    "required": true,
+                                    "visible": null,
+                                    "parent": "space",
+                                    "choices": [
+                                        {
+                                            "value": "desk_1",
+                                            "label": "1석",
+                                            "parent": "desk"
+                                        },
+                                        {
+                                            "value": "desk_2",
+                                            "label": "2석",
+                                            "parent": "desk"
+                                        },
+                                        {
+                                            "value": "desk_4",
+                                            "label": "4석",
+                                            "parent": "desk"
+                                        },
+                                        {
+                                            "value": "hot_month",
+                                            "label": "월 이용권",
+                                            "parent": "hot"
+                                        },
+                                        {
+                                            "value": "hot_day",
+                                            "label": "일 이용권",
+                                            "parent": "hot"
+                                        },
+                                        {
+                                            "value": "room_2",
+                                            "label": "2인실",
+                                            "parent": "room"
+                                        },
+                                        {
+                                            "value": "room_4",
+                                            "label": "4인실",
+                                            "parent": "room"
+                                        },
+                                        {
+                                            "value": "room_8",
+                                            "label": "8인실",
+                                            "parent": "room"
+                                        },
+                                        {
+                                            "value": "room_16",
+                                            "label": "16인실",
+                                            "parent": "room"
+                                        }
+                                    ]
+                                },
+                                {
+                                    "key": "company",
+                                    "label": "회사명",
+                                    "type": "text",
+                                    "required": false,
+                                    "maxLength": 40,
+                                    "hint": "사업자 이름 그대로",
+                                    "visible": {
+                                        "target": "space",
+                                        "op": "in",
+                                        "value": "",
+                                        "values": [
+                                            "desk",
+                                            "room"
+                                        ]
+                                    }
+                                },
+                                {
+                                    "key": "applicant",
+                                    "label": "담당자 이름",
+                                    "type": "text",
+                                    "required": true,
+                                    "maxLength": 20,
+                                    "mask": "name",
+                                    "visible": null
+                                },
+                                {
+                                    "key": "contact",
+                                    "label": "연락처",
+                                    "type": "number",
+                                    "required": true,
+                                    "digits": {
+                                        "min": 10,
+                                        "max": 11
+                                    },
+                                    "mask": "phone",
+                                    "hint": "숫자만, 01012345678",
+                                    "visible": null
+                                },
+                                {
+                                    "key": "contact_email",
+                                    "label": "이메일",
+                                    "type": "text",
+                                    "required": false,
+                                    "maxLength": 100,
+                                    "mask": "email",
+                                    "keepRaw": true,
+                                    "hint": "견적서를 받을 주소",
+                                    "visible": null
+                                },
+                                {
+                                    "key": "branch",
+                                    "label": "희망 지점",
+                                    "type": "select",
+                                    "required": true,
+                                    "options": [
+                                        "강남점",
+                                        "판교점",
+                                        "여의도점",
+                                        "성수점"
+                                    ],
+                                    "visible": null
+                                },
+                                {
+                                    "key": "visit_date",
+                                    "label": "방문 희망일",
+                                    "type": "date",
+                                    "required": true,
+                                    "visible": null
+                                },
+                                {
+                                    "key": "mail_addr",
+                                    "label": "우편물 받을 주소",
+                                    "type": "address",
+                                    "required": false,
+                                    "mask": "address",
+                                    "visible": null
+                                },
+                                {
+                                    "key": "agree",
+                                    "label": "개인정보 수집 · 이용에 동의합니다(상담 후 3개월 보관)",
+                                    "type": "consent",
+                                    "required": true,
+                                    "visible": null
+                                },
+                                {
+                                    "key": "news",
+                                    "label": "새 지점 소식을 받겠습니다(선택)",
+                                    "type": "consent",
+                                    "required": false,
+                                    "visible": null
+                                }
+                            ]
+                        },
+                        "x": 300,
+                        "y": 40
+                    },
+                    {
+                        "id": "nm3",
+                        "type": "message",
+                        "title": "신청 안내",
+                        "cfg": {
+                            "text": "{applicant}님, {visit_date} {branch} 방문 상담을 신청했어요.\n공간: {space_label} · {space_size_label}\n담당자가 {contact}(으)로 연락드릴게요."
+                        },
+                        "x": 580,
+                        "y": 40
+                    },
+                    {
+                        "id": "nm4",
+                        "type": "end",
+                        "title": "끝",
+                        "cfg": {
+                            "text": "더 궁금한 점이 있으면 편하게 물어보세요."
+                        },
+                        "x": 860,
+                        "y": 40
+                    },
+                    {
+                        "id": "nm5",
+                        "type": "end",
+                        "title": "그만둠",
+                        "cfg": {
+                            "text": "신청을 그만뒀어요. 필요하시면 다시 불러 주세요."
+                        },
+                        "x": 580,
+                        "y": 260
+                    }
+                ],
+                "edges": [
+                    {
+                        "id": "em1",
+                        "from": "nm1",
+                        "port": "다음",
+                        "to": "nm2"
+                    },
+                    {
+                        "id": "em2",
+                        "from": "nm2",
+                        "port": "완료",
+                        "to": "nm3"
+                    },
+                    {
+                        "id": "em3",
+                        "from": "nm2",
+                        "port": "나가기",
+                        "to": "nm5"
+                    },
+                    {
+                        "id": "em4",
+                        "from": "nm3",
+                        "port": "다음",
+                        "to": "nm4"
                     }
                 ]
             }

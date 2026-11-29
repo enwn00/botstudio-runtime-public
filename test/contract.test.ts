@@ -155,3 +155,34 @@ test('지점 둘러보기: 직접 입력 바둑판(코드 값 · 숫자 형식)�
   const form = booking.messages.at(-1)!;
   assert.equal(form.type === 'form' && form.values.branch, '판교점', '고른 지점이 회의실 예약 폼에 미리 채워진다');
 });
+
+test('입주 상담 신청: 새 폼 기능을 한 폼에 — 상위값 연동 · 「그중 하나」 조건 · 동의 · 주소 · 달력 날짜, 가린 항목의 원문은 응답 · 대화 상태 · 대화 기록 어디에도 없다', async () => {
+  const { app, store } = await serve(fromDesignService());
+  const t = await talk(app);
+  const opened = await t.say('입주 상담 받고 싶어요');
+  const form = opened.messages.at(-1)!;
+  assert.ok(form.type === 'form' && form.title === '입주 상담 신청', t.raw());
+  assert.equal(form.type === 'form' && form.submitLabel, '신청하기');
+  const raw = { applicant: '홍길동', contact: '01098765432', contact_email: 'gildong@example.test', mail_addr: '서울시 강남구 테헤란로 123', mail_addr_detail: '7층 701호', mail_addr_zip: '06234' };
+  const visit = dayAfter(3);
+  const iso = (() => { const d = new Date(Date.now() + 3 * 86_400_000 + 9 * 3_600_000); return d.toISOString().slice(0, 10); })();
+  // 상위값(hot)에 맞지 않는 규모(room_4)는 고르지 않은 것 · 자유석이면 회사명은 숨는다 · 동의하지 않으면 막힌다
+  const first = await t.send({ type: 'form', values: { space: 'hot', space_size: 'room_4', company: '숨는 회사', ...raw, branch: '판교점', visit_date: iso } });
+  const errs = first.messages.at(-1)!.type === 'form' ? (first.messages.at(-1) as { errors: Record<string, string> }).errors : {};
+  assert.deepEqual(Object.keys(errs).sort(), ['agree', 'space_size']);
+  const done = await t.send({ type: 'form', values: { space: 'room', space_size: 'room_4', company: '한빛랩', ...raw, branch: '판교점', visit_date: iso, agree: '예' } });
+  assert.match(t.botTexts().at(-2)!, new RegExp(`^홍\\*동님, ${visit.replace(/[()]/g, '\\$&')} 판교점 방문 상담을 신청했어요\\.\\n공간: 전용 사무실 · 4인실\\n담당자가 010-\\*\\*\\*\\*-5432\\(으\\)로 연락드릴게요\\.$`));
+  assert.equal(done.closed, true);
+  const vars = (await store.session(t.id))!.state.vars;
+  assert.deepEqual([vars.applicant, vars.contact, vars.contact_email, vars.contact_email_masked, vars.mail_addr, vars.mail_addr_detail, vars.agree, vars.news, vars.company, vars.visit_date_iso],
+    ['홍*동', '010-****-5432', 'gildong@example.test', 'gi*****@example.test', '서울시 강남구 *** ***', '***', '예', '아니오', '한빛랩', iso]);
+  // 가린 항목(이름 · 연락처 · 주소)의 원문은 대화 API 응답 · 대화 상태(DB) · 대화 기록(관리자) 어디에도 없다. 「원본도 보관」을 켠 이메일만 변수에 원문이 남는다
+  const recorded = await app.inject({ method: 'GET', url: `/internal/sessions/${t.id}`, headers: { 'x-internal-secret': SECRET } });
+  const everywhere = [t.raw(), JSON.stringify((await store.session(t.id))!.state), recorded.body];
+  for (const secret of ['홍길동', '01098765432', '98765432', '테헤란로 123', '7층 701호']) {
+    for (const [i, text] of everywhere.entries()) assert.ok(!text.includes(secret), `「${secret}」가 ${['대화 API 응답', '대화 상태', '대화 기록'][i]}에 남음`);
+  }
+  assert.ok(JSON.stringify((await store.session(t.id))!.state.vars).includes('gildong@example.test'), '원본 보관을 켠 항목은 원문이 남는 것이 맞다');
+  assert.ok(recorded.body.includes('gildong@example.test'), '관리자 대화 기록에는 원본 보관 값이 보인다');
+  assert.ok(!t.raw().includes('gildong@example.test'), '끝난 폼의 낸 값은 고객 응답에 다시 싣지 않는다');
+});
