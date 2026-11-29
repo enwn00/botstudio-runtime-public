@@ -22,6 +22,7 @@ import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
 import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './search.ts';
 import { maskForModel } from './text.ts';
+import { bestForCopy, checkAnswer, missingWords } from './ground.ts';
 
 export interface KnowledgeServiceOptions {
   store: Store;
@@ -49,6 +50,11 @@ export interface KnowledgeServiceOptions {
    * 답 만들기에는 남은 시간만 준다. 다 쓰면 모델 실패와 같이 조각 옮기기로 떨어진다
    */
   turnBudgetMs?: number;
+  /**
+   * 모델 답의 근거 뒤 검사(ground.ts) — 인용한 조각이 질문의 근거인지, 답의 규격 · 수치가 조각에 글 그대로 있는지, 답 낱말의 근거 몫.
+   * 작은 로컬 모델(Ollama)은 기본으로 켜고, 자체 인용이 있는 Claude 는 기본으로 끈다(LLM_GROUND_CHECK)
+   */
+  groundCheck?: boolean;
 }
 
 /** 한 턴의 대기 예산 기본값 — README 「시간 제한의 순서」 */
@@ -93,11 +99,13 @@ export class KnowledgeService {
   private readonly budget?: UsageBudget;
   private readonly fallback?: Answerer;
   private readonly turnBudgetMs: number;
+  private readonly groundCheck: boolean;
   /** 조각 hash 묶음 → 색인(만드는 중이면 Promise) */
   private readonly indexes = new Map<string, Promise<KnowledgeIndex>>();
 
-  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, budget, fallback, turnBudgetMs = TURN_BUDGET_MS }: KnowledgeServiceOptions) {
+  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, budget, fallback, turnBudgetMs = TURN_BUDGET_MS, groundCheck = false }: KnowledgeServiceOptions) {
     this.fallback = fallback;
+    this.groundCheck = groundCheck;
     this.turnBudgetMs = turnBudgetMs;
     this.intentPicker = intentPicker;
     this.rewriter = rewriter;
@@ -296,17 +304,28 @@ export class KnowledgeService {
     const spent = `${result.model} · ${result.ms}ms${result.kind === 'answered' && result.usage ? ` · 토큰 ${result.usage.input}+${result.usage.output}` : ''}`;
     if (result.kind === 'failed' && this.fallback) {
       // 모델이 꺼져 있거나 늦으면 조각 옮기기로 — 모델이 걸러 주지 않으므로 키 없는 모드와 같은 엄한 기준을 넘는 조각만 옮긴다
+      // 옮길 조각은 융합 1위가 아니라 낱말 근거가 가장 큰 것 — 뜻으로만 가까운 옆 조각(「세탁」을 물었는데 「소재」)을 옮기지 않게
       const strong = Math.min(0.99, minScore + UNVERIFIED_MARGIN);
-      if (lexicallyGrounded(hits[0]) || (queryVector && hits[0].cosine >= strong)) {
-        const copied = await this.fallback.answer({ question: masked, hits });
+      const ordered = bestForCopy(hits);
+      const pool = lexicallyGrounded(ordered[0]) ? ordered : queryVector && hits[0].cosine >= strong ? hits : null;
+      if (pool) {
+        const copied = await this.fallback.answer({ question: masked, hits: pool });
         if (copied.kind === 'answered') {
           notes.push(`언어 모델 실패 — ${result.reason} (${spent}) → 조각을 그대로 옮김(${copied.model})`);
-          return { reply: this.replyOf(copied.text, copied.cited.map((i) => hits[i]), best), notes };
+          return { reply: this.replyOf(copied.text, copied.cited.map((i) => pool[i]), best), notes };
         }
       }
       return none(`언어 모델 실패 — ${result.reason} (${spent}). 모델 없이 옮기기에는 근거가 약해 답하지 않음`);
     }
     if (result.kind !== 'answered') return none(`답하지 않음 — ${result.reason} (${spent})`);
+    if (this.groundCheck) {
+      const cited = result.cited.map((i) => hits[i]);
+      const strong = Math.min(0.99, minScore + UNVERIFIED_MARGIN);
+      const groundedQuestion = cited.some((h) => lexicallyGrounded(h) || (queryVector !== null && h.cosine >= strong));
+      const verdict = checkAnswer({ answer: result.text, cited, groundedQuestion, missingQuestionWords: missingWords(masked, cited), others: hits.filter((_h, i) => !result.cited.includes(i)) });
+      if (!verdict.ok) return none(`답하지 않음 — ${verdict.reason} (${spent})`);
+      notes.push(`근거 뒤 검사 통과 — 답 낱말의 ${Math.round(verdict.support * 100)}% 가 인용한 조각에 있음`);
+    }
     notes.push(`답을 만듦 (${spent}) · 인용 ${result.cited.length}개`);
     return { reply: this.replyOf(result.text, result.cited.map((i) => hits[i]), best), notes };
   }
