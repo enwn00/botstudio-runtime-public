@@ -186,3 +186,17 @@ test('입주 상담 신청: 새 폼 기능을 한 폼에 — 상위값 연동 ·
   assert.ok(recorded.body.includes('gildong@example.test'), '관리자 대화 기록에는 원본 보관 값이 보인다');
   assert.ok(!t.raw().includes('gildong@example.test'), '끝난 폼의 낸 값은 고객 응답에 다시 싣지 않는다');
 });
+
+test('쿠폰 등록: 제출 시 검증 — 예시 API 도구(흉내 응답)로 확인, 실패 문구는 쿠폰 번호 아래, 통과하면 응답 값을 변수로', async () => {
+  const { app } = await serve(fromDesignService());
+  const t = await talk(app);
+  const opened = await t.say('쿠폰 등록할게요');
+  const form = opened.messages.at(-1)!;
+  assert.ok(form.type === 'form' && form.title === '쿠폰 등록' && form.checking === true, t.raw());
+  const used = await t.send({ type: 'form', values: { coupon_code: 'USED10', coupon_branch: 'GN' } });
+  const last = used.messages.at(-1)!;
+  assert.equal(last.type === 'form' && last.errors.coupon_code, '이미 사용한 쿠폰이에요. (2번 더 시도할 수 있어요)');
+  const done = await t.send({ type: 'form', values: { coupon_code: 'gangnam10', coupon_branch: 'GN' } });
+  assert.equal(t.botTexts().at(-2), '「강남점 10% 할인」 쿠폰을 강남점에 등록했어요. 2027-03-31까지 쓸 수 있어요.');
+  assert.equal(done.closed, true);
+});
