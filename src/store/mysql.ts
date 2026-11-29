@@ -120,10 +120,10 @@ export class MysqlStore implements Store {
   async currentReleases(): Promise<Snapshot[]> {
     const [rows] = await this.pool.query<RowDataPacket[]>(
       `SELECT r.snapshot FROM ${this.t.releases} r
-       JOIN (SELECT bot_id, MAX(release_no) AS latest FROM ${this.t.releases} GROUP BY bot_id) m ON m.bot_id = r.bot_id AND m.latest = r.release_no
-       ORDER BY r.bot_id`,
+       JOIN (SELECT bot_id, MAX(release_no) AS latest FROM ${this.t.releases} GROUP BY bot_id) m ON m.bot_id = r.bot_id AND m.latest = r.release_no`,
     );
-    return rows.map((row) => row.snapshot as Snapshot);
+    // 순서는 읽은 뒤에 맞춘다 — 큰 스냅샷(JSON)째 SQL 로 정렬하면 MySQL 의 정렬 버퍼를 넘어 「Out of sort memory」로 실패한다(문서 400개 봇에서 남)
+    return rows.map((row) => row.snapshot as Snapshot).sort((a, b) => (a.botId < b.botId ? -1 : a.botId > b.botId ? 1 : 0));
   }
 
   async removeBot(botId: string): Promise<void> {
