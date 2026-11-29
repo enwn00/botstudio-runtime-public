@@ -21,7 +21,7 @@ export interface Config {
    * 답을 만드는 곳. anthropic 은 Claude(키 필요), ollama 는 Ollama(OLLAMA_URL, 기본 모델 qwen3:8b — 클라우드로 나가지 않음),
    * extractive 는 조각 옮기기(가장 앞선 근거 조각을 그대로 옮김). 비우면 키가 있으면 anthropic, 없으면 extractive
    */
-  llm: { provider: 'anthropic' | 'ollama' | 'extractive'; apiKey: string; model: string; effort: Effort; timeoutMs: number; turnBudgetMs: number; keepAlive: string; intentAssist: boolean; followUp: boolean };
+  llm: { provider: 'anthropic' | 'ollama' | 'extractive'; apiKey: string; model: string; effort: Effort; timeoutMs: number; turnBudgetMs: number; keepAlive: string; groundCheck: boolean; intentAssist: boolean; followUp: boolean };
   /**
    * 임베딩. voyage 는 바깥 API(키 필요), ollama 는 이 컴퓨터의 Ollama(바깥으로 나가지 않음),
    * keyword 는 임베딩 없이 낱말로만 찾는다(키가 없을 때의 기본)
@@ -135,6 +135,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       turnBudgetMs: wholeNumber(env, 'LLM_TURN_BUDGET_MS', 25_000),
       // Ollama 가 모델을 메모리에 붙들어 둘 시간(예: 5m · 30m · -1). 비우면 Ollama 기본값
       keepAlive: (env.OLLAMA_KEEP_ALIVE ?? '').trim(),
+      // 모델 답의 근거 뒤 검사 — 작은 로컬 모델은 질문의 값을 근거 없이 되풀이하기도 해서 Ollama 는 기본으로 켠다. Claude 는 자체 인용이 있어 기본으로 끈다
+      groundCheck: choice(env, 'LLM_GROUND_CHECK', ['on', 'off'], llmProvider === 'ollama' ? 'on' : 'off') === 'on',
       // 못 알아들은 말의 인텐트 보조 — 진짜 모델이 있을 때만, 끄려면 off
       intentAssist: choice(env, 'LLM_INTENT_ASSIST', ['on', 'off'], 'on') === 'on',
       // 이어지는 질문(「그럼 판교점은요?」)의 검색어 다시 쓰기 — 모델을 한 번 더 부르므로 끌 수 있다

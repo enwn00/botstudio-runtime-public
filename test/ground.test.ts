@@ -1,0 +1,106 @@
+// 모델 답의 근거 뒤 검사 — 작은 로컬 모델이 실제로 낸 지어낸 답 세 갈래(질문의 규격을 되풀이 · 몸에 맞춘 추천 · 다른 조각을 옮김)를
+// 가짜 모델 응답으로 재현해 답하지 않는 것을 보고, 문서에 있는 것을 묻는 멀쩡한 답은 그대로 나가는 것을 본다. 상품 이름은 지어낸 것이다.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { test } from 'node:test';
+import { bestForCopy, checkAnswer, specTokens } from '../src/knowledge/ground.ts';
+import type { Hit } from '../src/knowledge/search.ts';
+import { KnowledgeService } from '../src/knowledge/service.ts';
+import { ExtractiveAnswerer, FakeAnswerer, type AnswerResult } from '../src/llm/answerer.ts';
+import type { Snapshot } from '../src/snapshot.ts';
+import { MemoryStore } from '../src/store/memory.ts';
+import { fixture } from './helpers.ts';
+
+const chunk = (doc: string, heading: string, text: string, i: number) => ({ id: `${doc}#${i}`, doc, heading, text, hash: createHash('sha256').update(heading + text).digest('hex') });
+const STOCK = '재고 표시: 구매 가능 (수집 시점, 상품 전체 기준 — 사이즈 · 색상별 재고는 수집하지 않음)';
+/** 상품 안내 문서 — 상품마다 가격 · 재고 / 소재 / 세탁 조각, 그리고 쇼핑 안내 */
+function shopSnapshot(): Snapshot {
+  const chunks = [
+    chunk('goods', '후드 18', '상품 번호 18. 분류: 후드. 가격 · 재고는 수집 시점 기준.', 1),
+    chunk('goods', '후드 18 › 가격 · 재고', `가격: KRW 390,000 ${STOCK}`, 2),
+    chunk('goods', '후드 18 › 소재', '[Main] 면 100 [Sub] 면 94 폴리우레탄 6', 3),
+    chunk('goods', '코트 15', '상품 번호 15. 분류: 아우터. 가격 · 재고는 수집 시점 기준.', 4),
+    chunk('goods', '코트 15 › 가격 · 재고', `가격: KRW 1,050,000 ${STOCK}`, 5),
+    chunk('goods', '가디건 39 › 소재', '[Main] 면 90 나일론 10', 6),
+    chunk('goods', '가디건 39 › 세탁 · 취급', '물세탁이 불가합니다. 표백제 사용이 불가합니다. 석유계 용제로 약하게 드라이클리닝이 가능합니다. 그늘에서 자연건조가 가능합니다.', 7),
+    // 다른 상품들 — 상품 이름이 문서 전체에서 드문 낱말이 되게(실제 상품 문서처럼 상품이 많다)
+    ...['셔츠', '니트', '팬츠', '스커트', '자켓', '데님', '베스트', '머플러', '캡', '백', '스웨터', '조거'].flatMap((name, j) => [
+      chunk('goods', `${name} ${30 + j} › 가격 · 재고`, `가격: KRW ${(200 + j * 10).toLocaleString('en-US')},000 ${STOCK}`, 20 + j * 2),
+      chunk('goods', `${name} ${30 + j} › 소재`, `[Main] 면 ${80 + j} 폴리에스터 ${20 - j}`, 21 + j * 2),
+    ]),
+    chunk('guide', '쇼핑 안내 › 재입고 알림', '품절 상품은 상품 페이지에서 재입고 알림을 신청하면, 다시 들어올 때 문자로 알려 드립니다.', 8),
+    chunk('guide', '쇼핑 안내 › 사이즈 가이드', '상품마다 상품 페이지의 사이즈 가이드 표에 가슴 단면 · 총장 · 소매 길이를 센티미터로 적어 두었습니다.', 9),
+    chunk('guide', '쇼핑 안내 › 주문 조회', '주문 조회는 로그인한 뒤 마이페이지의 주문 내역에서 합니다. 비회원은 주문번호와 휴대폰 번호로 조회합니다.', 10),
+  ];
+  return { ...fixture(), knowledge: { docs: [{ id: 'goods', title: '상품 정보', ver: 1 }, { id: 'guide', title: '쇼핑 안내', ver: 1 }], chunks } } as unknown as Snapshot;
+}
+
+/** 가짜 모델 — 정해 둔 조각(제목)을 인용하고 정해 둔 글로 답한다 */
+const scripted = (answer: string, heading: string) => new FakeAnswerer(({ hits }) => {
+  const i = hits.findIndex((h) => h.chunk.heading === heading);
+  return (i < 0 ? { kind: 'no_answer', reason: `찾은 조각에 「${heading}」 없음`, model: 'fake', ms: 0 } : { kind: 'answered', text: answer, cited: [i], model: 'fake', ms: 1 }) as AnswerResult;
+});
+const ask = async (question: string, answer: string, heading: string, groundCheck = true) => {
+  const service = new KnowledgeService({ store: new MemoryStore(), embedder: null, answerer: scripted(answer, heading), groundCheck });
+  return service.knowledgeFor(shopSnapshot()).find(question);
+};
+
+test('지어낸 답 — 질문의 규격(L)을 근거 없이 되풀이한 답은 내보내지 않는다', async () => {
+  const { reply, notes } = await ask('후드 18 L 사이즈 재고 몇 개 남았어?', '후드 18 L 사이즈의 재고는 구매 가능하지만, 구체적인 수량은 제공되지 않았습니다.', '후드 18 › 가격 · 재고');
+  assert.equal(reply, null, notes.join(' / '));
+  assert.ok(notes.some((n) => n.includes('근거 뒤 검사') && n.includes('「l」')), notes.join(' / '));
+});
+
+test('지어낸 답 — 몸에 맞춘 추천(키 · 몸무게)은 인용한 조각이 질문의 근거가 아니어서 내보내지 않는다', async () => {
+  const { reply, notes } = await ask('키 175에 70kg인데 코트 15 무슨 사이즈 사야 돼?', '코트 15는 일반적으로 키 175cm, 체중 70kg인 경우에 적합한 사이즈입니다.', '코트 15');
+  assert.equal(reply, null, notes.join(' / '));
+  assert.ok(notes.some((n) => n.includes('근거 뒤 검사')), notes.join(' / '));
+  // 인용한 조각이 질문의 근거라 해도, 답의 「175」 · 「70」은 조각에 없다
+  const verdict = checkAnswer({ answer: '코트 15는 키 175cm, 체중 70kg에 맞습니다.', cited: [hitOf('코트 15', '상품 번호 15. 분류: 아우터.')], groundedQuestion: true, missingQuestionWords: [] });
+  assert.equal(verdict.ok, false);
+  assert.match(verdict.ok ? '' : verdict.reason, /「175」/);
+});
+
+test('지어낸 답 — 질문(세탁)과 다른 조각(소재)을 옮긴 답은 내보내지 않는다', async () => {
+  const { reply, notes } = await ask('가디건 39 세탁은 어떻게 해?', '[Main] 면 90 나일론 10', '가디건 39 › 소재');
+  assert.equal(reply, null, notes.join(' / '));
+  assert.ok(notes.some((n) => n.includes('근거 뒤 검사')), notes.join(' / '));
+});
+
+test('모델이 실패해 조각을 옮길 때는 융합 1위가 아니라 낱말 근거가 가장 큰 조각(세탁 · 취급)을 옮긴다', async () => {
+  const material = hitOf('가디건 39 › 소재', '[Main] 면 90 나일론 10', { coverage: 0.83, specific: true, rrf: 0.03 });
+  const care = hitOf('가디건 39 › 세탁 · 취급', '물세탁이 불가합니다.', { coverage: 1, specific: true, rrf: 0.02 });
+  const vague = hitOf('가디건 39', '분류: 니트', { coverage: 1, specific: false, rrf: 0.025 });
+  assert.deepEqual(bestForCopy([material, vague, care]).map((h) => h.chunk.heading), ['가디건 39 › 세탁 · 취급', '가디건 39 › 소재', '가디건 39']);
+  const down = new FakeAnswerer(() => ({ kind: 'failed', reason: '시간 초과', model: 'fake', ms: 1 }));
+  const service = new KnowledgeService({ store: new MemoryStore(), embedder: null, answerer: down, fallback: new ExtractiveAnswerer(), groundCheck: true });
+  const { reply } = await service.knowledgeFor(shopSnapshot()).find('가디건 39 세탁은 어떻게 해?');
+  assert.equal(reply?.source, '가디건 39 › 세탁 · 취급');
+});
+
+test('멀쩡한 답 — 문서에 있는 것(재입고 · 사이즈 가이드 · 주문 조회 · 가격)을 묻고 조각대로 답하면 그대로 나간다', async () => {
+  const cases: [string, string, string][] = [
+    ['품절된 거 재입고 알림 받을 수 있어?', '품절 상품은 상품 페이지에서 재입고 알림을 신청하면, 다시 들어올 때 문자로 알려 드려요.', '쇼핑 안내 › 재입고 알림'],
+    ['사이즈 가이드는 어디서 봐요?', '상품 페이지의 사이즈 가이드 표에서 가슴 단면 · 총장 · 소매 길이를 센티미터로 확인할 수 있어요.', '쇼핑 안내 › 사이즈 가이드'],
+    ['비회원인데 주문 조회 어떻게 해?', '비회원은 주문번호와 휴대폰 번호로 주문을 조회할 수 있어요.', '쇼핑 안내 › 주문 조회'],
+    ['후드 18 가격 얼마예요?', '후드 18의 가격은 KRW 390,000 이에요.', '후드 18 › 가격 · 재고'],
+  ];
+  for (const [q, a, h] of cases) {
+    const { reply, notes } = await ask(q, a, h);
+    assert.ok(reply, `${q} — ${notes.join(' / ')}`);
+    assert.ok(notes.some((n) => n.includes('근거 뒤 검사 통과')), notes.join(' / '));
+  }
+});
+
+test('근거 뒤 검사를 끄면(Claude 기본) 지금처럼 인용만 본다', async () => {
+  const { reply } = await ask('후드 18 L 사이즈 재고 몇 개 남았어?', '후드 18 L 사이즈의 재고는 구매 가능합니다.', '후드 18 › 가격 · 재고', false);
+  assert.ok(reply);
+});
+
+test('규격 · 수치 뽑기 — 쉼표 숫자는 붙이고, 영문은 1~3글자 낱말만', () => {
+  assert.deepEqual(specTokens('KRW 390,000 · L 사이즈 · 175cm · 2.5배 · Product'), ['390000', '175', '2.5', 'krw', 'l']);
+});
+
+function hitOf(heading: string, text: string, more: Partial<Hit> = {}): Hit {
+  return { chunk: { id: heading, doc: 'goods', heading, text, hash: '' }, title: '상품 정보', cosine: 0, bm25: 1, rrf: 0, coverage: 1, specific: true, ...more } as Hit;
+}

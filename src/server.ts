@@ -57,7 +57,7 @@ const rewriter = !config.llm.followUp ? undefined
 const fallback = config.llm.provider === 'ollama' ? new ExtractiveAnswerer() : undefined;
 // 비용 상한 — 하루 집계는 저장소에 남아 재시작해도 이어진다
 const budget = new UsageBudget(store, config.usage);
-const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: config.knowledgeMinScore, intentPicker, rewriter, budget, fallback, turnBudgetMs: config.llm.turnBudgetMs });
+const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: config.knowledgeMinScore, intentPicker, rewriter, budget, fallback, turnBudgetMs: config.llm.turnBudgetMs, groundCheck: config.llm.groundCheck });
 const app = buildApp({
   knowledge,
   store,
