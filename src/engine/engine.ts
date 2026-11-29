@@ -378,8 +378,13 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
   return { end: true };
 }
 
+/**
+ * 하던 단계로 돌아온다 — 보기는 「이어서 골라 주세요」와 보기 단추를, 입력 폼은 폼을 맨 아래로 다시 붙인다.
+ * 목록(상품 카드 등)은 옮기지 않고 안내도 붙이지 않는다: 목록은 그 자리에서 계속 누를 수 있고(기다리는 자리 w.m 그대로),
+ * 다른 질문에 답할 때마다 카드 묶음이 대화 맨 아래로 다시 따라오면 답보다 카드가 눈에 띈다.
+ */
 function resumePending(s: Session) {
-  const w = s.wait; if (!w || w.type === 'confirm') return;
+  const w = s.wait; if (!w || w.type === 'confirm' || w.type === 'list') return;
   if (w.type === 'choice') { const m = s.msgs[w.m]; say(s, 'bot', '이어서 골라 주세요.', { via: '하던 단계로', replies: m.replies }); w.m = s.msgs.length - 1; return; }
   const m = s.msgs[w.m];
   s.msgs.splice(w.m, 1);

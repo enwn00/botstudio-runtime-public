@@ -113,10 +113,24 @@ export interface Scored { intent: Intent; conf: number; example: string }
  * 확신도가 같으면 발화에 나온 엔터티를 슬롯으로 더 많이 받는 인텐트가 먼저다 —
  * 「강남점 대회의실 내일 오후 2시에 예약하고 싶어요」는 낱말로는 「예약」뿐이지만, 회의실 종류와 시간을 받는 쪽이 맞는 인텐트다.
  */
+/**
+ * 엔터티만 말한 문장의 확신도 — 엔터티를 지우고 말끝을 떼면 낱말이 하나도 남지 않는 문장(「데님 자켓 있나요」 · 「블랙 코트」).
+ * 낱말끼리 견줄 것이 없어 예전에는 모든 인텐트가 0 이었다. 말한 봇 엔터티를 모두 슬롯으로 받는 인텐트를 이만큼 확신한다(일부만 받으면 그 비율만큼).
+ * 기본 엔터티(날짜 · 숫자 · 휴대폰 등)는 세지 않는다 — 「내일」 · 「3명」만으로 시나리오가 시작되지 않게.
+ */
+export const ENTITY_ONLY_CONF = 0.8;
+
 export function scoreIntents(text: string, intents: Intent[], entities: Entity[]): Scored[] {
   const q = tokens(text, entities);
   const said = new Set(extractEntities(text, entities).map((g) => g.entity));
   const covers = (intent: Intent) => intent.slots.filter((slot) => said.has(slot.entity)).length;
+  const own = [...said].filter((id) => entities.some((e) => e.id === id));
+  if (!q.length && own.length) {
+    return intents.map((intent) => {
+      const got = intent.examples.some((e) => e.trained) ? own.filter((id) => intent.slots.some((slot) => slot.entity === id)).length : 0;
+      return { intent, conf: got ? Math.round((ENTITY_ONLY_CONF * got) / own.length * 100) / 100 : 0, example: got ? `(엔터티만 — 슬롯 ${got}/${own.length}개로 받음)` : '' };
+    }).sort((a, b) => b.conf - a.conf || covers(b.intent) - covers(a.intent));
+  }
   return intents.map((intent) => {
     let best = 0, example = '';
     intent.examples.filter((e) => e.trained).forEach((e) => { const s = sentenceSim(q, tokens(e.text, entities)); if (s > best) { best = s; example = e.text; } });
