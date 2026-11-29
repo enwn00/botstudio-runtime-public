@@ -51,7 +51,7 @@ export type ViewMessage =
   | { index: number; type: 'user'; text: string }
   | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; links?: { label: string; url: string }[]; via?: string }
   | { index: number; type: 'notice'; text: string; tone?: 'warn' | 'err' }
-  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string; until?: number; left?: number; wait?: number }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean>; submitLabel?: string }
+  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string; until?: number; left?: number; wait?: number }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean>; submitLabel?: string; formError?: { kind: 'check' | 'system'; text: string }; checking?: boolean }
   /**
    * 목록 — 항목마다 그린 카드(정리된 나무)와 범위를 묶은 CSS(scope 는 목록 상자의 data-lst 값). 원래 항목 값은 내보내지 않는다(틀에 쓴 것만 보인다).
    * fold 는 처음에 보일 개수이자 「더보기」로 더 펼칠 개수(0 이면 접지 않음), names 는 항목마다 읽히는 이름, links 는 pick 이 link 일 때 항목마다 열 주소(없으면 빈 값).
@@ -270,7 +270,9 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
         const fields = spec.fields.map(viewField);
         const keys = new Set(fields.map((f) => f.key));
         const fixed = Object.fromEntries(spec.fields.filter((f) => f.visible?.target && !keys.has(f.visible.target)).map((f) => [f.key, visibleOf(f, {}, s.vars)]));
-        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), fields, values: m.done && !debug ? {} : m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}) });
+        // formError — 제출 시 검증의 실패 문구(업무 실패 check · 시스템 오류 system). checking — 확인 버튼이 바깥 API 를 부른다(화면이 「확인하는 중」을 보인다)
+        const formError = !m.done && m.check?.error ? { formError: m.check.error } : {};
+        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), fields, values: m.done && !debug ? {} : m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}), ...formError, ...(spec.check ? { checking: true } : {}) });
         return;
       }
     });

@@ -189,6 +189,8 @@ export const openapi = {
           type: { const: 'form' },
           submitLabel: { ...text, description: '확인 버튼 문구(없으면 화면의 기본 문구)' },
           fixed: { type: 'object', additionalProperties: { type: 'boolean' }, description: '폼 밖 대화 변수를 보는 보이는 조건을 서버가 판정한 값(항목 열쇠 → 보임). 화면은 이 항목들을 이 값대로, 나머지는 cond.ts visibleOf 로 판정한다' },
+          formError: { type: 'object', required: ['kind', 'text'], properties: { kind: { type: 'string', enum: ['check', 'system'] }, text }, description: '제출 시 검증의 실패 문구 — check 는 업무 실패(입력을 고쳐 다시), system 은 시스템 오류(잠시 뒤 다시). 실패 문구를 보일 항목을 정했으면 errors 에 들어간다' },
+          checking: { type: 'boolean', description: '확인 버튼이 바깥 API 로 확인한다 — 화면은 보내는 동안 「확인하는 중」을 보인다' },
           title: text,
           desc: text,
           fields: {

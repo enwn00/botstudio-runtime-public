@@ -72,6 +72,11 @@ export interface ApiTool {
   body?: string;
   inputs: { label: string; req: boolean }[];
   outputs: ApiToolOutput[];
+  /**
+   * 고객이 적은 값을 그대로 보낸다 — 끄면(기본) 입력 폼의 제출 시 검증 · API 선택지 · 주소 찾기가 개인정보를 가려 보낸다
+   * (항목의 마스킹 · 휴대폰 번호 · 사업자등록번호 · 이메일). 본인 확인처럼 원본이 있어야 하는 API 만 켠다
+   */
+  raw?: boolean;
 }
 export interface ApiToolOutput {
   /** 값을 넣을 변수 이름 */

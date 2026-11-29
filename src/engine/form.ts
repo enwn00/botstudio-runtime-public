@@ -1,4 +1,5 @@
 // 입력 폼 노드의 설정 — 한 모양으로 읽기(formSpec), 저장을 막는 규칙(formCfgErrors), 공개를 막는 규칙(formPublishErrors), 항목이 만드는 변수(fieldVars).
+// 제출 시 검증(check)은 확인 버튼을 누르면 등록 API 도구를 불러 낸 값을 확인하는 설정이다 — 판정은 엔진(engine.ts submitForm)이 한다.
 // 대화 실행 서비스(엔진)와 관리자 편집기(문제 탭 · 설정)가 같이 쓴다 — botstudio-admin/src/lib/form.ts 에 같은 사본이 있다(check-shared-code.sh).
 // 설계 서비스의 FormRules.php 가 같은 상한 · 문장으로 저장과 공개를 막는다. 옛 그래프(보기는 글자 배열, 보이는 조건은 값 하나)는 고치지 않고 그대로 읽는다 —
 // 새 칸은 모두 없어도 되고, 없으면 지금까지의 동작이다.
@@ -9,6 +10,7 @@ import type { Cfg } from './types.ts';
 export const FORM_LIMITS = {
   fields: 30, title: 100, desc: 500, label: 40, hint: 60, submitLabel: 20, options: 100, option: 100, cfgBytes: 60 * 1024,
   value: 500, values: 50, valueBytes: 16 * 1024, digits: 30, address: 200, tries: 10, ttlMin: 10, resendSec: 300,
+  checkInputs: 20, checkMap: 10, checkPath: 100, checkText: 200, checkTries: 10, checkCalls: 20,
 } as const;
 /** 저장 이름 — 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄 41자까지(다른 노드의 저장 이름과 같은 규칙) */
 export const FIELD_KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;
@@ -51,7 +53,31 @@ export interface FormField {
   columns: number;
   verify: { tries: number; ttlMin: number; resendSec: number };
 }
-export interface FormSpec { title: string; desc: string; submitLabel: string; echo: boolean; fields: FormField[] }
+/**
+ * 제출 시 검증 — 확인 버튼을 누르면(항목 검사를 다 통과한 뒤) 등록 API 도구를 부른다.
+ * 2xx 이고 pass.path 의 값이 pass.value 와 같으면 통과(path 를 비우면 2xx 면 통과), 2xx 인데 다르거나 4xx 면 업무 실패(폼이 남고 문구를 보인다),
+ * 시간 초과 · 5xx · JSON 아님 · 허용 호스트 밖이면 시스템 오류(횟수를 세지 않고 「잠시 뒤 다시」). 업무 실패가 maxTries 번이면 「검증 실패」 출구.
+ */
+export interface FormCheck {
+  /** 등록 도구 id — 비우면 검증하지 않는다 */
+  tool: string;
+  /** 도구 입력 이름 → 이 폼의 항목 저장 이름(또는 앞에서 만든 대화 변수) */
+  inputs: Record<string, string>;
+  pass: { path: string; value: string };
+  /** 실패 응답에서 고객에게 보일 문구의 경로 — 태그를 빼고 200자까지. 비었거나 값이 없으면 failText */
+  messagePath: string;
+  failText: string;
+  /** 통과하면 응답의 값을 변수로 */
+  map: { path: string; key: string }[];
+  maxTries: number;
+  /** 실패 문구를 보일 항목(저장 이름) — 비우면 확인 버튼 위 */
+  field: string;
+}
+export const CHECK_DEFAULTS = { maxTries: 5, failText: '입력한 내용을 확인하지 못했어요. 다시 확인해 주세요.' } as const;
+/** 응답 경로 — 점으로 이은 영문 · 숫자 · 밑줄 · 하이픈(목록 칸 · 도구 출력과 같은 꼴) */
+export const CHECK_PATH_RE = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
+
+export interface FormSpec { title: string; desc: string; submitLabel: string; echo: boolean; fields: FormField[]; check: FormCheck | null }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 const int = (v: unknown, min: number, max: number, fallback: number): number => (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : fallback);
@@ -81,10 +107,34 @@ function readField(f: Record<string, unknown>): FormField {
   };
 }
 
+/** 제출 시 검증을 한 모양으로 — 도구를 고르지 않았으면 없음 */
+function readCheck(v: unknown): FormCheck | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  if (!str(o.tool)) return null;
+  const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
+  const pass = obj(o.pass);
+  return {
+    tool: str(o.tool),
+    inputs: Object.fromEntries(Object.entries(obj(o.inputs)).map(([k, x]) => [k, str(x)]).filter(([, x]) => x)),
+    pass: { path: str(pass.path), value: str(pass.value) },
+    messagePath: str(o.messagePath), failText: str(o.failText) || CHECK_DEFAULTS.failText,
+    map: (Array.isArray(o.map) ? o.map : []).map(obj).map((m) => ({ path: str(m.path), key: str(m.key) })),
+    maxTries: int(o.maxTries, 1, FORM_LIMITS.checkTries, CHECK_DEFAULTS.maxTries),
+    field: str(o.field),
+  };
+}
+
 /** 폼 설정을 한 모양으로 — 모양이 틀린 칸은 빈 값 · 기본값으로 읽는다(검사는 formCfgErrors 가 따로 알린다) */
 export function formSpec(c: Cfg): FormSpec {
   const fields = (Array.isArray(c.fields) ? c.fields : []).filter((f: unknown) => f && typeof f === 'object').map(readField);
-  return { title: str(c.title), desc: str(c.desc), submitLabel: str(c.submitLabel), echo: c.echo !== false, fields };
+  return { title: str(c.title), desc: str(c.desc), submitLabel: str(c.submitLabel), echo: c.echo !== false, fields, check: readCheck(c.check) };
+}
+
+/** 폼이 낼 수 있는 출구 — 휴대폰 인증이 있으면 「인증 3회 실패」, 제출 시 검증이 있으면 「검증 실패」 */
+export function formPorts(c: Cfg): string[] {
+  const spec = formSpec(c);
+  return ['완료', ...(spec.fields.some((f) => f.type === 'phone_verify') ? ['인증 3회 실패'] : []), ...(spec.check ? ['검증 실패'] : []), '나가기'];
 }
 
 /** 상위값에 맞는 보기 — 상위 항목이 없으면 전부, 있으면 고른 상위값의 것만(상위를 고르기 전에는 없음) */
@@ -102,6 +152,9 @@ export function derivedVars(f: Pick<FormField, 'key' | 'type' | 'labeled' | 'kee
 }
 export const derivedKeys = (f: Pick<FormField, 'key' | 'type'> & Partial<Pick<FormField, 'labeled' | 'keepRaw' | 'mask'>>): string[] =>
   derivedVars({ labeled: false, keepRaw: false, mask: '', ...f }).map((d) => d.key);
+
+/** 제출 시 검증이 통과하면 만드는 변수 */
+export const checkVars = (spec: Pick<FormSpec, 'check'>): { key: string; label: string }[] => (spec.check?.map ?? []).filter((m) => m.key).map((m) => ({ key: m.key, label: `검증 응답 ${m.path}` }));
 
 /** 화면이 내도 되는 값의 열쇠 — 항목 열쇠와 주소의 상세 · 우편번호 칸 */
 export const inputKeys = (fields: FormField[]): string[] => fields.flatMap((f) => (f.type === 'address' ? [f.key, `${f.key}_detail`, `${f.key}_zip`] : [f.key]));
@@ -166,7 +219,38 @@ export function formCfgErrors(c: Cfg, T: string): string[] {
     if (f.visible?.op === 'in' && !(f.visible.values ?? []).length) out.push(`${T} 「${label}」의 보이는 조건에 값을 하나 이상 골라 주세요`);
   });
   if (spec.fields.filter((f) => f.type === 'phone_verify').length > 1) out.push(`${T}: 휴대폰 인증 항목은 하나만 둘 수 있습니다`);
+  out.push(...checkErrors(c, spec, made, T));
   if (new TextEncoder().encode(JSON.stringify(c)).length > L.cfgBytes) out.push(`${T}: 입력 폼 설정이 ${L.cfgBytes / 1024}KB 를 넘습니다`);
+  return out;
+}
+
+/** 제출 시 검증의 저장 규칙 — 모양 · 상한 · 이름(변수로 받을 이름은 항목이 만드는 이름과 겹치지 않게). 도구가 있는지 · 필수 입력은 봇의 도구 목록을 아는 문제 탭(rules.ts)이 본다 */
+function checkErrors(c: Cfg, spec: FormSpec, made: string[], T: string): string[] {
+  const L = FORM_LIMITS;
+  const out: string[] = [];
+  const r = c.check;
+  if (r === undefined || r === null) return out;
+  if (typeof r !== 'object' || Array.isArray(r)) return [`${T}: 제출 시 검증 설정의 모양이 맞지 않습니다`];
+  const k = spec.check;
+  if (!k) return out;
+  const inputs = Object.entries(k.inputs);
+  if (inputs.length > L.checkInputs) out.push(`${T}: 제출 시 검증의 입력은 ${L.checkInputs}개까지입니다`);
+  if (inputs.some(([, v]) => !FIELD_KEY_RE.test(v))) out.push(`${T}: 제출 시 검증의 입력에는 항목 · 변수 이름만 넣을 수 있습니다`);
+  const paths = [k.pass.path, k.messagePath, ...k.map.map((m) => m.path)].filter(Boolean);
+  if (paths.some((p) => p.length > L.checkPath || !CHECK_PATH_RE.test(p))) out.push(`${T}: 제출 시 검증의 응답 경로는 점으로 이은 영문 · 숫자 · 밑줄 ${L.checkPath}자까지입니다(예: result.code)`);
+  if (k.pass.path && !k.pass.value) out.push(`${T}: 제출 시 검증의 통과 값을 적어 주세요(경로를 비우면 2xx 응답이면 통과)`);
+  if (k.pass.value.length > L.checkPath) out.push(`${T}: 제출 시 검증의 통과 값은 ${L.checkPath}자까지입니다`);
+  if (k.failText.length > L.checkText) out.push(`${T}: 제출 시 검증의 실패 문구는 ${L.checkText}자까지입니다`);
+  if (k.map.length > L.checkMap) out.push(`${T}: 제출 시 검증에서 받을 변수는 ${L.checkMap}개까지입니다`);
+  k.map.forEach((m) => {
+    if (!m.path) out.push(`${T}: 제출 시 검증에서 받을 변수 「${m.key}」의 응답 경로가 비어 있습니다`);
+    if (!FIELD_KEY_RE.test(m.key) || m.key.startsWith('sys_')) out.push(`${T}: 제출 시 검증에서 받을 변수 이름 「${m.key}」은 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄이어야 합니다(sys_ 제외)`);
+    else if (made.includes(m.key)) out.push(`${T}의 저장 이름 「${m.key}」가 겹칩니다`);
+    made.push(m.key);
+  });
+  const rr = r as Record<string, unknown>;
+  if (rr.maxTries !== undefined && rr.maxTries !== k.maxTries) out.push(`${T}: 제출 시 검증의 실패 횟수는 1~${L.checkTries}번입니다`);
+  if (k.field && !spec.fields.some((f) => f.key === k.field)) out.push(`${T}: 제출 시 검증의 실패 문구를 보일 항목 「${k.field}」이 이 폼에 없습니다`);
   return out;
 }
 
