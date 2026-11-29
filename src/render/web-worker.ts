@@ -2,8 +2,10 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { renderPage } from './web.ts';
 
+// 결과에는 표식(RENDER_TAG)을 단다 — 같은 통로로 다른 메시지(개발용 node --watch 의 모듈 보고 등)가 올 수 있다
+const tag = 'botstudio-render';
 try {
-  parentPort!.postMessage({ ok: true, page: renderPage(workerData) });
+  parentPort!.postMessage({ tag, ok: true, page: renderPage(workerData) });
 } catch (error) {
-  parentPort!.postMessage({ ok: false, error: error instanceof Error ? error.message : String(error) });
+  parentPort!.postMessage({ tag, ok: false, error: error instanceof Error ? error.message : String(error) });
 }

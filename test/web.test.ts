@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fixture, SECRET, serve, talk } from './helpers.ts';
 import { cleanRegion, MAX_NESTING, nestingDepth, parseSelector, readPage, richTextOf, WEB_TEXT_LIMIT, youtubeIdOf } from '../src/render/web.ts';
-import { setRenderLimit } from '../src/render/web-run.ts';
+import { readRenderMessage, setRenderLimit } from '../src/render/web-run.ts';
 import { selectorError, webCfgErrors, webUrlError } from '../src/engine/web.ts';
 import { defaultCfg, portsOf } from '../src/engine/catalog.ts';
 import { compactRich, newSession, SESSION_RICH_BUDGET, type Session } from '../src/engine/engine.ts';
@@ -381,4 +381,10 @@ test('정리가 시간 제한을 넘으면 정리 스레드를 끝내고 「가�
   const w = webOf((await talk(app)).view())!;
   assert.equal(w.ok, true);
   assert.equal(w.truncated, true);
+});
+
+test('정리 스레드의 메시지는 표식이 있는 것만 받는다 — 개발용 watch 의 모듈 보고 같은 다른 메시지로 실행 서비스가 죽지 않게', () => {
+  for (const other of [undefined, null, 'x', 1, { 'watch:import': ['file:///app/src/render/web.ts'] }, { ok: false }]) assert.equal(readRenderMessage(other), null);
+  assert.deepEqual(readRenderMessage({ tag: 'botstudio-render', ok: false }), { error: '까닭 모름' });
+  assert.ok('page' in readRenderMessage({ tag: 'botstudio-render', ok: true, page: { body: [] } })!);
 });
