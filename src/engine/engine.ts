@@ -5,7 +5,8 @@ import { foldOf, listRows, listSpec, pickValues, safeLink, type ListLayout, type
 import { renderList } from '../render/list.ts';
 import { richBytes, type Rich } from '../render/rich.ts';
 import { DEFAULT_FAIL_TEXT, webSpec, webUrlError } from './web.ts';
-import { cleanRegion, readPage, richTextOf, youtubeIdOf } from '../render/web.ts';
+import { richTextOf, youtubeIdOf, type RenderedPage } from '../render/web.ts';
+import { RenderError, runRenderPage } from '../render/web-run.ts';
 import { fetchPage } from '../fetch/page.ts';
 import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
@@ -315,13 +316,18 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
         }
       }
       if (!shown.ok) {
-        const page = readPage(html, spec.selector, base);
-        if (!page.region) return failed('보여 줄 영역을 찾지 못함');
+        // 읽기 · 정리는 작업 스레드에서, 시간 제한과 겹침 깊이 상한 안에서(web-run.ts) — 어떤 문서가 와도 다른 대화가 멈추지 않는다
+        let page: RenderedPage;
+        try {
+          page = await runRenderPage({ html, selector: spec.selector, base, images: spec.images, title: shown.title || '' });
+        } catch (error) {
+          return failed(error instanceof RenderError ? error.message : '문서를 정리하지 못함');
+        }
+        if (!page.found) return failed('보여 줄 영역을 찾지 못함');
         const title = shown.title || page.title || shown.site || '웹 콘텐츠';
-        const cleaned = cleanRegion(page.region, { base, images: spec.images, title });
-        if (!cleaned.body.length) return failed(page.usedFallback ? `영역 「${spec.selector}」을 찾지 못했고, 본문에도 내용이 없음` : '정리하고 나니 보여 줄 내용이 없음');
-        const firstImg = (function find(nodes: Rich[]): string { for (const x of nodes) { if (typeof x === 'string') continue; if (x.t === 'img' && x.a?.src) return x.a.src; const d = find(x.c ?? []); if (d) return d; } return ''; })(cleaned.body);
-        Object.assign(shown, { ok: true, title, body: cleaned.body, truncated: cleaned.truncated, cover: spec.images ? page.image || firstImg : '' });
+        if (!page.body.length) return failed(page.usedFallback ? `영역 「${spec.selector}」을 찾지 못했고, 본문에도 내용이 없음` : '정리하고 나니 보여 줄 내용이 없음');
+        const firstImg = (function find(nodes: Rich[]): string { const stack = [...nodes]; while (stack.length) { const x = stack.shift()!; if (typeof x === 'string') continue; if (x.t === 'img' && x.a?.src) return x.a.src; stack.unshift(...(x.c ?? [])); } return ''; })(page.body);
+        Object.assign(shown, { ok: true, title, body: page.body, truncated: page.truncated, cover: spec.images ? page.image || firstImg : '' });
         if (page.usedFallback) tr(s, '웹', `영역 「${spec.selector}」이 없어 본문(main · article · body)에서 가져옴`);
       }
       shown.lead = richTextOf(shown.body).slice(0, 160);

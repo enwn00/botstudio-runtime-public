@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fixture, SECRET, serve, talk } from './helpers.ts';
-import { cleanRegion, parseSelector, readPage, richTextOf, WEB_TEXT_LIMIT, youtubeIdOf } from '../src/render/web.ts';
+import { cleanRegion, MAX_NESTING, nestingDepth, parseSelector, readPage, richTextOf, WEB_TEXT_LIMIT, youtubeIdOf } from '../src/render/web.ts';
+import { setRenderLimit } from '../src/render/web-run.ts';
 import { selectorError, webCfgErrors, webUrlError } from '../src/engine/web.ts';
 import { defaultCfg, portsOf } from '../src/engine/catalog.ts';
 import { compactRich, newSession, SESSION_RICH_BUDGET, type Session } from '../src/engine/engine.ts';
@@ -167,6 +168,8 @@ before(async () => {
       case '/huge': res.writeHead(200, { 'content-type': 'text/html' }).end(`<main><p>${'x'.repeat(2.2 * 1024 * 1024)}</p></main>`); return;
       case '/photo.png': res.writeHead(200, { 'content-type': 'image/png' }).end(Buffer.from('89504e470d0a1a0a', 'hex')); return;
       case '/gone': res.writeHead(404, { 'content-type': 'text/html' }).end('<p>없음</p>'); return;
+      case '/deep': res.writeHead(200, { 'content-type': 'text/html' }).end(`<main>${'<div>'.repeat(Number(url.searchParams.get('n')))}깊은 글</main>`); return;
+      case '/many': res.writeHead(200, { 'content-type': 'text/html' }).end(`<main>${'<p>문단 하나에 글이 조금 있습니다.</p>'.repeat(40_000)}</main>`); return;
       default: res.writeHead(404).end();
     }
   });
@@ -324,4 +327,58 @@ test('대화 상태 — 웹 본문은 rich 칸으로 나눠 저장했다 합치�
   assert.equal(s.msgs[0].web!.compacted, true);
   assert.equal(s.msgs[3].web!.compacted, undefined, '방금 그린 것은 줄이지 않는다');
   assert.equal(s.msgs[0].web!.title, '웹 0', '입구(제목)는 남는다');
+});
+
+
+/* ── 깊게 겹친 문서 · 무거운 문서 ── */
+
+test('겹침 깊이 재기 — 저절로 닫히는 태그(p · li · td)는 세지 않고, 닫는 태그는 깊이를 줄인다', () => {
+  assert.equal(nestingDepth('<main><div><section><p>가<p>나<ul><li>다<li>라</ul></section></div></main>'), 4);
+  assert.equal(nestingDepth('<div></div>'.repeat(5000)), 1);
+  assert.equal(nestingDepth('<div>'.repeat(8000)), 8000);
+});
+
+test('깊게 겹친 페이지(8,000 · 50,000 · 200,000겹)는 읽지 않고 바로 「가져오지 못함」으로 — 그 턴이 오류로 끝나지 않는다', async () => {
+  for (const n of [8_000, 50_000, 200_000]) {
+    const { app, store } = await serveAt(webSnap({ ...defaultCfg('web'), url: `${base()}/deep?n=${n}` }));
+    const started = Date.now();
+    const t = await talk(app);
+    const spent = Date.now() - started;
+    assert.equal(webOf(t.view())!.ok, false, `${n}겹`);
+    assert.equal(t.botTexts().at(-1), '지금은 보여 드릴 수 없어요(가져오지 못함 출구)');
+    assert.match((await webNotes(store, t.id))[0], /깊게 겹쳐/);
+    assert.ok(spent < 1_500, `${n}겹: ${spent}ms`);
+  }
+});
+
+test('깊이 상한 안이어도 걷기는 되부르지 않는다 — 1,500겹 문서도 글을 평평하게 모아 정리한다', () => {
+  const html = `<main>${'<div><span>'.repeat(MAX_NESTING / 2)}끝 글자</main>`;
+  const page = readPage(html, 'div span', undefined);
+  const { text } = cleanRegion(page.region!, { images: true });
+  assert.ok(text.includes('끝 글자'), text.slice(0, 80));
+});
+
+test('정리가 시간 제한을 넘으면 정리 스레드를 끝내고 「가져오지 못함」 — 그동안 다른 요청은 바로 답한다', async () => {
+  setRenderLimit(40);
+  try {
+    const { app, store } = await serveAt(webSnap({ ...defaultCfg('web'), url: `${base()}/many` }));
+    const started = Date.now();
+    const turn = talk(app).then((t) => ({ t, at: Date.now() - started }));
+    // 대화가 문서를 정리하는 동안 다른 요청을 보낸다 — 정리는 작업 스레드에서 돌므로 바로 답해야 한다
+    await new Promise((r) => setTimeout(r, 20));
+    const ping = await app.inject({ method: 'GET', url: '/health' });
+    const pingAt = Date.now() - started;
+    const { t, at } = await turn;
+    assert.equal(ping.statusCode, 200);
+    assert.equal(webOf(t.view())!.ok, false);
+    assert.match((await webNotes(store, t.id))[0], /너무 복잡해/);
+    assert.ok(pingAt <= at, `다른 요청(${pingAt}ms)이 정리가 끝나기(${at}ms) 전에 답했다`);
+  } finally {
+    setRenderLimit(3_000);
+  }
+  // 제한 안이면 같은 문서도 정리된다(4만 문단 → 12,000자에서 자름)
+  const { app } = await serveAt(webSnap({ ...defaultCfg('web'), url: `${base()}/many` }));
+  const w = webOf((await talk(app)).view())!;
+  assert.equal(w.ok, true);
+  assert.equal(w.truncated, true);
 });
