@@ -16,12 +16,13 @@ import type { DocLookup, DocReply, Knowledge } from '../engine/context.ts';
 import type { AnswerResult, Answerer } from '../llm/answerer.ts';
 import type { IntentPicker } from '../llm/intent.ts';
 import type { QueryRewriter } from '../llm/rewrite.ts';
-import { knowledgeOf, type Snapshot, type SnapshotKnowledge } from '../snapshot.ts';
+import { knowledgeOf, toBot, type Snapshot, type SnapshotKnowledge } from '../snapshot.ts';
+import { intentShapes } from '../engine/rules.ts';
 import type { Store } from '../store/store.ts';
 import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
 import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './search.ts';
-import { maskForModel } from './text.ts';
+import { maskForModel, predicateWords } from './text.ts';
 import { bestForCopy, checkAnswer, missingWords } from './ground.ts';
 
 export interface KnowledgeServiceOptions {
@@ -50,6 +51,11 @@ export interface KnowledgeServiceOptions {
    * 답 만들기에는 남은 시간만 준다. 다 쓰면 모델 실패와 같이 조각 옮기기로 떨어진다
    */
   turnBudgetMs?: number;
+  /**
+   * 임베딩 인텐트 맞추기의 확신 기준(코사인, INTENT_EMBED_MIN). 낱말 분류가 확신하지 못한 말을 이 값 이상이면 그 인텐트로 확신한다.
+   * 기본 0.80 은 bge-m3 로 쇼핑몰 말 168개를 잰 값이다 — 상품 찾기 104/110 이 넘고, 범위 밖 말은 가장 높은 것이 0.67(2026-11-29)
+   */
+  intentMinScore?: number;
   /**
    * 모델 답의 근거 뒤 검사(ground.ts) — 인용한 조각이 질문의 근거인지, 답의 규격 · 수치가 조각에 글 그대로 있는지, 답 낱말의 근거 몫.
    * 작은 로컬 모델(Ollama)은 기본으로 켜고, 자체 인용이 있는 Claude 는 기본으로 끈다(LLM_GROUND_CHECK)
@@ -100,10 +106,14 @@ export class KnowledgeService {
   private readonly fallback?: Answerer;
   private readonly turnBudgetMs: number;
   private readonly groundCheck: boolean;
+  private readonly intentMinScore: number;
+  /** 인텐트 예시 묶음 → 예시 벡터. 만드는 중이면 ready 가 거짓 — 고객의 턴은 기다리지 않고 건너뛴다(예시 수백 개는 수십 초 걸린다) */
+  private readonly intentVectors = new Map<string, { ready: boolean; rows: { name: string; text: string; v: Float32Array }[] }>();
   /** 조각 hash 묶음 → 색인(만드는 중이면 Promise) */
   private readonly indexes = new Map<string, Promise<KnowledgeIndex>>();
 
-  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, budget, fallback, turnBudgetMs = TURN_BUDGET_MS, groundCheck = false }: KnowledgeServiceOptions) {
+  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, budget, fallback, turnBudgetMs = TURN_BUDGET_MS, groundCheck = false, intentMinScore = 0.8 }: KnowledgeServiceOptions) {
+    this.intentMinScore = intentMinScore;
     this.fallback = fallback;
     this.groundCheck = groundCheck;
     this.turnBudgetMs = turnBudgetMs;
@@ -144,6 +154,8 @@ export class KnowledgeService {
    * 임베딩이 실패하면 EmbeddingError 를 던진다 — 받는 쪽(app.ts)이 503 으로 답하면 설계 서비스가 다시 보낸다.
    */
   async prepare(snapshot: Snapshot): Promise<{ chunks: number; embedded: number }> {
+    // 인텐트 예시 벡터는 기다리지 않고 만들기 시작한다(다 되기 전의 턴은 임베딩 맞추기를 건너뛴다)
+    if (this.embedder && !this.embedder.fake) this.intentIndex(intentShapes(toBot(snapshot)));
     const k = knowledgeOf(snapshot);
     const embedded = await this.ensureVectors(k);
     return { chunks: k.chunks.length, embedded };
@@ -154,6 +166,22 @@ export class KnowledgeService {
    * 말을 나눌 때(classify)와 「못 알아들었을 때」 흐름의 문서 검색 노드가 같은 말을 다시 찾기 때문이다.
    * generate 가 false 면 모델을 부르지 않고 가장 가까운 조각을 그대로 돌려준다(관리자 화면의 나누기 확인용).
    */
+  /** 인텐트 예시 묶음의 벡터 — 없으면 만들기 시작하고(기다리지 않음) 지금 상태를 돌려준다. 묶음이 같으면(같은 예시 · 엔터티) 릴리스가 달라도 재사용한다 */
+  private intentIndex(intents: { name: string; examples: string[] }[]) {
+    const key = createHash('sha1').update(this.embeddingKey + JSON.stringify(intents)).digest('hex');
+    let entry = this.intentVectors.get(key);
+    if (entry) return entry;
+    entry = { ready: false, rows: [] };
+    this.intentVectors.set(key, entry);
+    if (this.intentVectors.size > 20) this.intentVectors.delete(this.intentVectors.keys().next().value!);
+    const rows = intents.flatMap((it) => [...new Set(it.examples)].filter(Boolean).map((text) => ({ name: it.name, text })));
+    const made = entry;
+    this.embedder!.embed(rows.map((r) => r.text), 'document')
+      .then((vs) => { made.rows = rows.map((r, i) => ({ ...r, v: vs[i] })); made.ready = true; })
+      .catch(() => this.intentVectors.delete(key)); // 실패하면 다음 턴에 다시 만든다
+    return entry;
+  }
+
   knowledgeFor(snapshot: Snapshot, { generate = true, session }: { generate?: boolean; session?: SessionUsage } = {}): Knowledge {
     const k = knowledgeOf(snapshot);
     const allDocs = k.docs.map((d) => d.id);
@@ -183,6 +211,21 @@ export class KnowledgeService {
           const masked = maskForModel(utterance);
           const r = await picker.pick({ utterance: masked, intents, timeoutMs });
           return { intent: r.intent, notes: [`인텐트 보조: ${r.reason} (${r.model} · ${r.ms}ms)`] };
+        },
+      } : {}),
+      ...(this.embedder && !this.embedder.fake ? {
+        matchIntent: async (utterance: string, intents: { name: string; examples: string[] }[]) => {
+          const none = (why: string) => ({ intent: null, score: 0, example: '', confident: false, notes: [`임베딩 인텐트: ${why}`] });
+          const entry = this.intentIndex(intents);
+          if (!entry.ready) return none('예시 벡터를 만드는 중이라 건너뜀');
+          if (!entry.rows.length) return none('예시가 없음');
+          if (this.budget && !(await this.budget.takeEmbedding())) return none('질문 임베딩 하루 상한에 닿아 건너뜀');
+          let v: Float32Array;
+          try { [v] = await this.embedder!.embed([maskForModel(utterance)], 'query'); } catch (error) { return none(`임베딩 실패(${error instanceof Error ? error.message : String(error)})`); }
+          let best = entry.rows[0], score = -1;
+          for (const row of entry.rows) { let s = 0; for (let d = 0; d < v.length; d++) s += v[d] * row.v[d]; if (s > score) { score = s; best = row; } }
+          const rounded = Math.round(score * 1000) / 1000, confident = rounded >= this.intentMinScore;
+          return { intent: best.name, score: rounded, example: best.text, confident, notes: [`임베딩 인텐트: ${best.name} ${rounded}(기준 ${this.intentMinScore}${confident ? ' 넘음' : ' 못 미침'}) ↔ 「${best.text}」`] };
         },
       } : {}),
       find: async (query, { minScore, sources = null } = {}) => {
@@ -322,7 +365,7 @@ export class KnowledgeService {
       const cited = result.cited.map((i) => hits[i]);
       const strong = Math.min(0.99, minScore + UNVERIFIED_MARGIN);
       const groundedQuestion = cited.some((h) => lexicallyGrounded(h) || (queryVector !== null && h.cosine >= strong));
-      const verdict = checkAnswer({ answer: result.text, cited, groundedQuestion, missingQuestionWords: missingWords(masked, cited), others: hits.filter((_h, i) => !result.cited.includes(i)) });
+      const verdict = checkAnswer({ answer: result.text, cited, groundedQuestion, missingQuestionWords: missingWords(masked, cited), others: hits.filter((_h, i) => !result.cited.includes(i)), predicates: predicateWords(masked) });
       if (!verdict.ok) return none(`답하지 않음 — ${verdict.reason} (${spent})`);
       notes.push(`근거 뒤 검사 통과 — 답 낱말의 ${Math.round(verdict.support * 100)}% 가 인용한 조각에 있음`);
     }

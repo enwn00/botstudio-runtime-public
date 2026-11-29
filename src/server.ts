@@ -57,7 +57,7 @@ const rewriter = !config.llm.followUp ? undefined
 const fallback = config.llm.provider === 'ollama' ? new ExtractiveAnswerer() : undefined;
 // 비용 상한 — 하루 집계는 저장소에 남아 재시작해도 이어진다
 const budget = new UsageBudget(store, config.usage);
-const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: config.knowledgeMinScore, intentPicker, rewriter, budget, fallback, turnBudgetMs: config.llm.turnBudgetMs, groundCheck: config.llm.groundCheck });
+const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: config.knowledgeMinScore, intentPicker, rewriter, budget, fallback, turnBudgetMs: config.llm.turnBudgetMs, groundCheck: config.llm.groundCheck, intentMinScore: config.intentEmbedMin });
 const app = buildApp({
   knowledge,
   store,
@@ -86,7 +86,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 await app.listen({ host: config.host, port: config.port });
 const described = knowledge.describe();
-app.log.info(`지식 검색: 임베딩 ${embedder ? embedder.key : '없음 — 낱말로만 찾음'} · 답 ${answerer.name}${answerer.fake ? '(조각 옮기기 — ANTHROPIC_API_KEY 없음)' : ''}${fallback ? '(모델이 꺼져 있으면 조각 옮기기)' : ''} · 근거 기준 ${embedder ? `유사도 ${described.minScore}` : `낱말 겹침 ${described.minCoverage}`} · 인텐트 보조 ${intentPicker ? intentPicker.name : '끔'} · 이어지는 질문 ${rewriter ? rewriter.name : '끔'}`);
+app.log.info(`지식 검색: 임베딩 ${embedder ? embedder.key : '없음 — 낱말로만 찾음'} · 답 ${answerer.name}${answerer.fake ? '(조각 옮기기 — ANTHROPIC_API_KEY 없음)' : ''}${fallback ? '(모델이 꺼져 있으면 조각 옮기기)' : ''} · 근거 기준 ${embedder ? `유사도 ${described.minScore}` : `낱말 겹침 ${described.minCoverage}`} · 임베딩 인텐트 ${embedder && !embedder.fake ? `기준 ${config.intentEmbedMin}` : '끔'} · 인텐트 보조 ${intentPicker ? intentPicker.name : '끔'} · 이어지는 질문 ${rewriter ? rewriter.name : '끔'}`);
 const limit = (n: number) => (n > 0 ? `${n}번` : '제한 없음');
 app.log.info(`비용 상한(${config.usage.timeZone} 하루): 언어 모델 하루 ${limit(config.usage.llmDaily)} · 대화당 ${limit(config.usage.llmPerSession)} · 고객 말 임베딩 하루 ${limit(config.usage.embeddingDaily)} · 데모 안내 ${config.demoNotice ? '켬' : '끔'}`);
 app.log.info(`바깥 호출: 도구 허용 호스트 ${config.toolAllowedHosts.join(', ') || '없음'} · 사설 주소 허용 ${config.fetchPrivateHosts.join(', ') || '없음'} · 이미지 대신 받기 ${config.mediaRateLimitPerMinute > 0 ? `주소마다 1분에 ${config.mediaRateLimitPerMinute}번` : '제한 없음'}`);

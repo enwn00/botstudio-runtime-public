@@ -149,3 +149,16 @@ export const DEFAULT_NLU: Nlu = { ok: 0.6, ask: 0.4 };
 export type Band = 'ok' | 'ask' | 'fail';
 /** 확신 기준 이상이면 바로 시작(ok), 되묻기 기준 이상이면 되묻고(ask), 그 아래면 못 알아들은 것(fail) */
 export const bandOf = (nlu: Nlu | undefined, conf: number): Band => { const n = nlu || DEFAULT_NLU; return conf >= n.ok ? 'ok' : conf >= n.ask ? 'ask' : 'fail'; };
+
+/**
+ * 임베딩으로 견줄 말의 모양 — 엔터티 자리를 엔터티 이름으로 바꾼다(「블랙 코트 보여줘」 → 「[상품 조건] [상품 종류] 보여줘」).
+ * 무엇을 말했는지가 아니라 어떻게 말했는지(말투 · 동사)를 견주게 해, 「금액 별로 다시 정렬해서 보여줘」와 「자켓 낮은 가격순으로 보여줘」를 가깝게 만든다.
+ * 같은 엔터티가 이어지면 하나로 묶는다(「[상품 조건] [상품 조건]」 → 「[상품 조건]」)
+ */
+export function intentShape(text: string, entities: Entity[]): string {
+  const t = String(text || '');
+  let out = '', at = 0;
+  for (const g of extractEntities(t, entities).sort((a, b) => a.s - b.s)) { out += `${t.slice(at, g.s)} [${entityName(entities, g.entity)}] `; at = g.e; }
+  out += t.slice(at);
+  return out.replace(/(\[[^\]]+\])(\s*\1)+/g, '$1').replace(/\s+/g, ' ').trim();
+}

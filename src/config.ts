@@ -29,6 +29,8 @@ export interface Config {
   embedding: { provider: 'voyage' | 'ollama' | 'keyword'; apiKey: string; model: string; dim: number; ollamaUrl: string };
   /** 「근거가 약하다」의 기준(코사인 유사도). 없으면 임베딩 모델의 기본값. 낱말로만 찾을 때는 쓰지 않는다 */
   knowledgeMinScore?: number;
+  /** 임베딩 인텐트 맞추기의 확신 기준(코사인, INTENT_EMBED_MIN). 기본 0.8 */
+  intentEmbedMin: number;
   /** 비용 상한 — 언어 모델(하루 · 대화당), 고객 말 임베딩(하루). 0 이면 제한 없음 */
   usage: { llmDaily: number; llmPerSession: number; embeddingDaily: number; timeZone: string };
   /** 챗봇 화면 위에 띄우는 안내(공개 데모용). 비어 있으면 띄우지 않는다 */
@@ -76,6 +78,15 @@ function minScore(env: NodeJS.ProcessEnv): number | undefined {
   if (!raw) return undefined;
   const value = Number(raw);
   if (!(value > 0 && value < 1)) throw new Error(`KNOWLEDGE_MIN_SCORE 는 0 과 1 사이의 소수여야 합니다(지금 값: ${raw}).`);
+  return value;
+}
+
+/** 0 과 1 사이의 기준값(없으면 기본값) */
+function unitScore(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = (env[name] ?? '').trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!(value > 0 && value < 1)) throw new Error(`${name} 는 0 과 1 사이의 소수여야 합니다(지금 값: ${raw}).`);
   return value;
 }
 
@@ -150,6 +161,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ollamaUrl: (env.OLLAMA_URL ?? '').trim() || 'http://127.0.0.1:11434',
     },
     knowledgeMinScore: minScore(env),
+    intentEmbedMin: unitScore(env, 'INTENT_EMBED_MIN', 0.8),
     usage: {
       // 공개 데모를 생각한 기본값 — 언어 모델은 하루 300번 · 대화당 20번, 고객 말 임베딩은 하루 3000번
       llmDaily: wholeNumber(env, 'LLM_DAILY_LIMIT', 300),

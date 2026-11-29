@@ -1,0 +1,88 @@
+// 임베딩 인텐트 맞추기 — 낱말 분류가 확신하지 못한 말을 예시와 말투(엔터티 자리를 이름으로 바꾼 모양)로 견준다.
+// 예시 벡터는 릴리스를 받을 때 만들기 시작하고, 다 되기 전의 턴은 기다리지 않고 건너뛴다. 기준 이상이면 확신, 못 미치면 예전 순서(문서 → 되묻기 → 근거 없음).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture } from './helpers.ts';
+import { intentShape } from '../src/engine/nlu.ts';
+import { classify, intentShapes } from '../src/engine/rules.ts';
+import { withBot, type Knowledge } from '../src/engine/context.ts';
+import { toBot } from '../src/snapshot.ts';
+import { KnowledgeService } from '../src/knowledge/service.ts';
+import { MemoryStore } from '../src/store/memory.ts';
+import { ExtractiveAnswerer } from '../src/llm/answerer.ts';
+import type { Embedder } from '../src/knowledge/embedder.ts';
+
+/** 글자 두 개씩 묶어 해시한 벡터 — 같은 말투일수록 가깝다(시험용) */
+class BigramEmbedder implements Embedder {
+  readonly key = 'test:bigram';
+  readonly fake = false;
+  readonly defaultMinScore = 0.5;
+  calls = 0;
+  async embed(texts: string[]): Promise<Float32Array[]> {
+    this.calls++;
+    return texts.map((t) => {
+      const v = new Float32Array(64);
+      const s = t.replace(/\s+/g, '');
+      for (let i = 0; i < s.length - 1; i++) v[(s.charCodeAt(i) * 31 + s.charCodeAt(i + 1)) % 64] += 1;
+      const n = Math.hypot(...v) || 1;
+      return v.map((x) => x / n);
+    });
+  }
+}
+
+const ents = [
+  { id: 'kind', name: '상품 종류', desc: '', type: 'list' as const, values: [{ value: '자켓', synonyms: ['재킷'] }, { value: '코트', synonyms: [] }], pattern: '' },
+  { id: 'cond', name: '상품 조건', desc: '', type: 'list' as const, values: [{ value: '싼 순', synonyms: ['금액별', '낮은 가격순'] }, { value: '정렬', synonyms: ['순서대로'] }], pattern: '' },
+];
+
+test('말투 모양 — 엔터티 자리를 이름으로 바꾸고, 같은 엔터티가 이어지면 하나로', () => {
+  assert.equal(intentShape('금액 별로 다시 정렬해서 보여줘', ents), '[상품 조건] 로 다시 [상품 조건] 해서 보여줘');
+  assert.equal(intentShape('자켓 낮은 가격순으로 보여줘', ents), '[상품 종류] [상품 조건] 으로 보여줘');
+  assert.equal(intentShape('코트 재킷 순서대로', ents), '[상품 종류] [상품 조건]');
+  assert.equal(intentShape('배송비 얼마예요', ents), '배송비 얼마예요');
+});
+
+test('지식 서비스 — 예시 벡터를 만드는 동안은 건너뛰고, 다 되면 가장 가까운 예시와 기준으로 확신 여부를 준다', async () => {
+  const embedder = new BigramEmbedder();
+  const service = new KnowledgeService({ store: new MemoryStore(), embedder, answerer: new ExtractiveAnswerer(), intentMinScore: 0.8 });
+  const k = service.knowledgeFor(fixture());
+  const intents = [{ name: '상품 찾기', examples: ['[상품 종류] 보여줘', '[상품 종류] 다시 보여줘'] }, { name: '배송', examples: ['배송 얼마나 걸려요'] }];
+  const first = await k.matchIntent!('[상품 종류] 다시 보여줘', intents);
+  assert.equal(first.confident, false);
+  assert.match(first.notes[0], /만드는 중/);
+  await new Promise((r) => setTimeout(r, 10));
+  const same = await k.matchIntent!('[상품 종류] 다시 보여줘', intents);
+  assert.deepEqual([same.intent, same.confident, same.example], ['상품 찾기', true, '[상품 종류] 다시 보여줘']);
+  const far = await k.matchIntent!('오늘 날씨 어때', intents);
+  assert.equal(far.confident, false, `${far.score}`);
+  const calls = embedder.calls;
+  await k.matchIntent!('[상품 종류] 보여줘', intents);
+  assert.equal(embedder.calls, calls + 1, '예시 벡터는 다시 만들지 않고 고객의 말만 임베딩한다');
+});
+
+test('분류 — 낱말로 확신하지 못한 말은 임베딩이 기준 이상이면 그 인텐트로 확신(시나리오 중간에도), 못 미치면 예전 순서', async () => {
+  const bot = toBot(fixture());
+  const target = intentShapes(bot)[0].name;
+  const said: string[] = [];
+  const knowledge = (confident: boolean): Knowledge => ({
+    find: async () => ({ reply: null, notes: ['맞는 조각 없음'] }),
+    matchIntent: async (utterance, intents) => { said.push(utterance); return { intent: intents[0].name, score: confident ? 0.86 : 0.7, example: intents[0].examples[0], confident, notes: ['임베딩 인텐트: 시험'] }; },
+  });
+  const sure = await withBot(bot, () => classify('가가가 나나나 다다다', bot), knowledge(true));
+  assert.equal(sure.kind, 'intent');
+  assert.ok(sure.kind === 'intent' && sure.band === 'ok' && sure.intent === target && /임베딩 0\.86/.test(sure.label), JSON.stringify(sure));
+  const unsure = await withBot(bot, () => classify('가가가 나나나 다다다', bot), knowledge(false));
+  assert.notEqual(unsure.kind === 'intent' && unsure.band === 'ok', true);
+  assert.ok(unsure.notes?.includes('임베딩 인텐트: 시험'), '못 미쳐도 실행 기록에는 남긴다');
+  const keywordSure = scoreBand(bot);
+  if (keywordSure) {
+    said.length = 0;
+    await withBot(bot, () => classify(keywordSure, bot), knowledge(true));
+    assert.equal(said.length, 0, '낱말로 확신한 말은 임베딩을 부르지 않는다');
+  }
+});
+
+/** 픽스처에서 낱말로 확신하는 예시 하나 */
+function scoreBand(bot: ReturnType<typeof toBot>): string | undefined {
+  return bot.intents.flatMap((it) => it.examples.map((e) => e.text))[0];
+}

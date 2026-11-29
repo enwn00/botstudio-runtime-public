@@ -7,7 +7,7 @@ import { NO, PICK_TYPES, YES, checkVars, derivedVars, formCfgErrors, formPublish
 import { evalRow, type CondRow } from './cond.ts';
 import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
 import { eulreul, euro, iga } from './josa.ts';
-import { bandOf, entityName, extractEntities, scoreIntents, type Found } from './nlu.ts';
+import { bandOf, entityName, extractEntities, intentShape, scoreIntents, type Found } from './nlu.ts';
 import { curBot, curKnowledge, type DocReply } from './context.ts';
 import type { Bot, Flow, GNode, Intent, Problem, VarInfo } from './types.ts';
 
@@ -280,6 +280,13 @@ export type Classified =
  * assist 가 참이면, 낱말 비교로도 문서로도 못 알아들은 말을 언어 모델에게 인텐트 목록 안에서 고르게 한다(지식이 그 기능을 줄 때).
  * 고른 것은 되묻기 구간으로 돌려준다 — 바로 시작하지 않는다.
  */
+/** 갈 곳(켜진 시나리오 · 간편 답변)이 있는 인텐트와 그 예시의 말투 모양 — 임베딩 인텐트 맞추기가 견주는 묶음(지식 서비스가 릴리스를 받을 때 미리 벡터로 만든다) */
+export function intentShapes(bot: Bot): { name: string; examples: string[] }[] {
+  return bot.intents
+    .filter((it) => it.answer || bot.flows.some((f) => f.kind === '일반' && f.active && startIntent(f) === it.name))
+    .map((it) => ({ name: it.name, examples: it.examples.filter((e) => e.trained).map((e) => intentShape(e.text, bot.entities)) }));
+}
+
 export async function classify(text: string, bot: Bot, { assist = false, docQuery }: { assist?: boolean; docQuery?: string } = {}): Promise<Classified> {
   const t = String(text).trim();
   if (!t) return { kind: 'none', conf: 0, near: '', label: '빈 발화', ents: [] };
@@ -292,8 +299,25 @@ export async function classify(text: string, bot: Bot, { assist = false, docQuer
     label: `인텐트 · ${top.intent.name} (${conf.toFixed(2)}${b === 'ask' ? ' · 되묻기 구간' : ''})`,
   });
   if (top && band === 'ok') return asIntent('ok');
+  // 낱말이 확신하지 못하면 임베딩으로 말투를 견준다 — 엔터티 자리를 이름으로 바꾼 모양끼리. 기준 이상이면 확신(모델 답 없이 빨라 시나리오 중간에도)
+  const embedNotes: string[] = [];
+  const kn = curKnowledge();
+  if (kn.matchIntent) {
+    const shapes = intentShapes(bot);
+    const m = shapes.length ? await kn.matchIntent(intentShape(t, bot.entities), shapes) : null;
+    if (m) embedNotes.push(...m.notes);
+    const it = m?.confident && m.intent ? bot.intents.find((x) => x.name === m.intent) : undefined;
+    if (m && it) {
+      return {
+        kind: 'intent', intent: it.name, it, conf: m.score, band: 'ok', example: m.example, ents, notes: embedNotes,
+        flow: bot.flows.find((f) => f.kind === '일반' && f.active && startIntent(f) === it.name),
+        label: `인텐트 · ${it.name} (임베딩 ${m.score.toFixed(2)})`,
+      };
+    }
+  }
   // 이어지는 질문이면 다시 쓴 검색어로 찾는다(인텐트는 고객이 한 말 그대로 견준다)
-  const { reply: doc, notes, limited } = await curKnowledge().find(docQuery ?? t);
+  const { reply: doc, notes: found, limited } = await kn.find(docQuery ?? t);
+  const notes = [...embedNotes, ...found];
   if (doc) return { kind: 'doc', doc, conf, label: '문서 · ' + doc.label, ents, notes };
   if (top && band === 'ask') return { ...asIntent('ask'), notes, limited };
   const k = curKnowledge();
