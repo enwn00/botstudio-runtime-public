@@ -29,9 +29,16 @@ function safeRegExp(pattern: string): RegExp | null {
   try { return new RegExp(pattern, 'g'); } catch { return null; }
 }
 
-/** 문장에서 엔터티를 찾는다. 봇이 만든 엔터티가 기본 엔터티보다 먼저이고, 긴 낱말이 먼저이며, 겹치면 먼저 잡은 것이 이긴다. */
+/**
+ * 문장에서 엔터티를 찾는다. 봇이 만든 엔터티가 기본 엔터티보다 먼저이고, 긴 낱말이 먼저이며, 겹치면 먼저 잡은 것이 이긴다.
+ * 목록 엔터티는 띄어쓰기를 무시하고 견준다 — 「낮은 가격순」으로 등록해도 「낮은 가격 순」 · 「낮은가격순」을 잡는다(잡은 자리는 원문의 띄어쓰기 그대로).
+ */
 export function extractEntities(text: string, entities: Entity[]): Found[] {
   const t = String(text || ''), found: Found[] = [];
+  // 띄어쓰기를 뺀 글과, 그 글자마다 원문에서의 자리
+  const at: number[] = [];
+  let flat = '';
+  for (let i = 0; i < t.length; i++) if (!/\s/.test(t[i])) { at.push(i); flat += t[i]; }
   const take = (s: number, e: number, entity: string, value: string) => {
     if (e <= s || found.some((f) => s < f.e && e > f.s)) return;
     found.push({ s, e, entity, value, text: t.slice(s, e) });
@@ -42,8 +49,8 @@ export function extractEntities(text: string, entities: Entity[]): Found[] {
   };
   entities.forEach((en) => {
     if (en.type === 'regex') { const re = safeRegExp(en.pattern); if (re) scan(re, en.id); return; }
-    const words = en.values.flatMap((v) => [v.value, ...v.synonyms].map((w) => ({ w, value: v.value }))).filter((x) => x.w).sort((a, b) => b.w.length - a.w.length);
-    words.forEach(({ w, value }) => { let i = -1; while ((i = t.indexOf(w, i + 1)) >= 0) take(i, i + w.length, en.id, value); });
+    const words = en.values.flatMap((v) => [v.value, ...v.synonyms].map((w) => ({ w: w.replace(/\s+/g, ''), value: v.value }))).filter((x) => x.w).sort((a, b) => b.w.length - a.w.length);
+    words.forEach(({ w, value }) => { let i = -1; while ((i = flat.indexOf(w, i + 1)) >= 0) take(at[i], at[i + w.length - 1] + 1, en.id, value); });
   });
   SYSTEM_ENTITIES.forEach((en) => scan(new RegExp(en.re.source, 'g'), en.id, en.value));
   return found.sort((a, b) => a.s - b.s);
