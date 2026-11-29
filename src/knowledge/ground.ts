@@ -31,7 +31,7 @@ const hasToken = (token: string, text: string) =>
  * 답을 내보내도 되는가. groundedQuestion 은 1번(인용 조각이 질문의 근거인가)을 지식 서비스가 판정해 넘긴 것이고,
  * missingQuestionWords 는 그때 인용 조각에 없던 질문의 낱말(실행 기록용)
  */
-export function checkAnswer({ answer, cited, groundedQuestion, missingQuestionWords, others = [] }: { answer: string; cited: Hit[]; groundedQuestion: boolean; missingQuestionWords: string[]; others?: Hit[] }): GroundVerdict {
+export function checkAnswer({ answer, cited, groundedQuestion, missingQuestionWords, others = [], predicates = [] }: { answer: string; cited: Hit[]; groundedQuestion: boolean; missingQuestionWords: string[]; others?: Hit[]; predicates?: string[] }): GroundVerdict {
   const source = sourceOf(cited);
   const words = contentWords(answer);
   const support = words.length ? words.filter((w) => wordIn(w, source)).length / words.length : 0;
@@ -40,9 +40,9 @@ export function checkAnswer({ answer, cited, groundedQuestion, missingQuestionWo
     const what = missingQuestionWords.length ? `질문의 ${missingQuestionWords.slice(0, 3).map((w) => `「${w}」`).join(' · ')}${missingQuestionWords.length > 3 ? ' 등' : ''}이 근거 조각에 없음` : '인용한 조각이 질문의 근거로 약함';
     return { ok: false, reason: `근거 뒤 검사 — ${what}`, support };
   }
-  // 질문의 낱말(수량 말고)이 찾은 다른 조각에는 있고 인용한 조각에는 없다 — 문서가 그것을 다루는데 다른 조각으로 답했다
+  // 질문의 낱말(수량 · 용언 말고)이 찾은 다른 조각에는 있고 인용한 조각에는 없다 — 문서가 그것을 다루는데 다른 조각으로 답했다
   const elsewhere = others.length ? sourceOf(others) : null;
-  const offTopic = elsewhere ? missingQuestionWords.filter((w) => !isQuantity(w) && wordIn(w, elsewhere)) : [];
+  const offTopic = elsewhere ? missingQuestionWords.filter((w) => !isQuantity(w) && !predicates.includes(w) && wordIn(w, elsewhere)) : [];
   if (offTopic.length) return { ok: false, reason: `근거 뒤 검사 — 질문의 ${offTopic.slice(0, 3).map((w) => `「${w}」`).join(' · ')}이 인용한 조각에 없음(찾은 다른 조각에 있음 — 다른 것을 답함)`, support };
   const text = flat(cited.map((h) => `${h.chunk.heading}\n${h.chunk.text}`).join('\n'));
   const invented = specTokens(answer).filter((t) => !hasToken(t, text));

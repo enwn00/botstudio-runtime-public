@@ -78,6 +78,22 @@ export function contentWords(text: string): string[] {
   return out;
 }
 
+/**
+ * 질문에서 용언(동사 · 형용사)으로만 쓰인 내용 낱말 — 어미(나요 · 어요 · 까요 …)를 떼서 나온 말. 「배송은 며칠 걸리나요」의 「걸리」.
+ * 「환불되나요 → 환불」 · 「세탁해도 → 세탁」처럼 「하다 · 되다」가 붙은 명사는 넣지 않는다. 근거 뒤 검사의 「다른 것을 답함」은 이 말을 세지 않는다 —
+ * 「걸리다」 · 「받다」 같은 말은 조각마다 흔해서, 그 말이 다른 조각에만 있다고 주제가 다른 것은 아니다
+ */
+export function predicateWords(text: string): string[] {
+  const out: string[] = [];
+  for (const m of String(text).toLowerCase().matchAll(/[가-힣a-z0-9]+/g)) {
+    const raw = m[0];
+    if (isStop(raw) || raw.replace(VERBAL_TAIL, '') !== raw) continue;
+    const stem = strip(raw, ENDINGS, 3);
+    if (stem !== raw && strip(stem, PARTICLES, 2) === stem && !out.includes(stem)) out.push(stem);
+  }
+  return out;
+}
+
 /** 낱말을 찾아볼 글 — has 는 그 글의 낱말 조각(terms)에 있는지, text 는 소문자로 바꾼 글 그대로 */
 export interface WordSource { has: (term: string) => boolean; text: string }
 export const wordSource = (text: string): WordSource => { const set = new Set(terms(text)); return { has: (term) => set.has(term), text: text.toLowerCase() }; };
