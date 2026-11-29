@@ -127,6 +127,41 @@ export interface Part {
   call?: (inputs: Record<string, string>, http: ToolHttp) => Promise<PartCall>;
   /** 관리자가 등록한 도구인지 */
   custom?: boolean;
+  /** 예시 API 도구(SAMPLE_TOOLS)인지 — 실행 서비스가 네트워크로 나가지 않고 흉내 응답으로 부른다 */
+  sample?: boolean;
+}
+
+/**
+ * 예시 API 도구 — 등록 도구와 같은 꼴의 예로, 어느 봇이든 쓸 수 있다(입력 폼의 제출 시 검증 · API 선택지 · 주소 찾기, 도구 노드).
+ * 주소의 sample-api.invalid 는 실제로 있을 수 없는 이름이고, 실행 서비스가 흉내 응답(src/fetch/sample-api.ts)으로 답한다.
+ * 흉내 응답은 이 목록의 도구만 탄다 — 관리자가 등록한 도구가 같은 주소를 적으면 평소처럼 허용 호스트 검사에서 막힌다
+ */
+export const SAMPLE_TOOLS: ApiTool[] = [
+  {
+    id: 'sample_branches', name: '예시 · 지점 목록', desc: '지점 코드와 이름 목록을 줍니다(API 선택지의 예).', method: 'GET', url: 'https://sample-api.invalid/branches',
+    inputs: [], outputs: [{ key: 'branch_list', label: '지점 목록', type: 'list', path: 'items', idPath: 'code', columns: [{ key: 'name', label: '지점' }, { key: 'code', label: '코드' }] }],
+  },
+  {
+    id: 'sample_rooms', name: '예시 · 지점의 공간', desc: '고른 지점의 공간 목록을 줍니다(앞 항목에 따라 바뀌는 API 선택지의 예).', method: 'GET', url: 'https://sample-api.invalid/branches/{지점}/rooms',
+    inputs: [{ label: '지점', req: true }], outputs: [{ key: 'room_list', label: '공간 목록', type: 'list', path: 'items', idPath: 'code', columns: [{ key: 'name', label: '공간' }, { key: 'code', label: '코드' }] }],
+  },
+  {
+    id: 'sample_address', name: '예시 · 주소 찾기', desc: '두 글자 이상의 검색어로 도로명 주소와 우편번호를 찾습니다(지어낸 주소).', method: 'GET', url: 'https://sample-api.invalid/address?q={검색어}',
+    inputs: [{ label: '검색어', req: true }], outputs: [{ key: 'address_list', label: '주소 목록', type: 'list', path: 'items', idPath: 'zip', columns: [{ key: 'road', label: '도로명 주소' }, { key: 'jibun', label: '지번 주소' }, { key: 'zip', label: '우편번호' }] }],
+  },
+  {
+    id: 'sample_coupon', name: '예시 · 쿠폰 확인', desc: '쿠폰 번호를 확인합니다 — result 가 OK 면 통과(제출 시 검증의 예). WELCOME20 · GANGNAM10(강남점만) · USED10(사용함) · ERROR · TIMEOUT', method: 'POST', url: 'https://sample-api.invalid/coupons/check',
+    body: '{"code":"{쿠폰 번호}","branch":"{지점}"}', inputs: [{ label: '쿠폰 번호', req: true }, { label: '지점', req: false }],
+    outputs: [{ key: 'coupon_name', label: '쿠폰 이름', type: 'text', path: 'coupon.name' }, { key: 'coupon_until', label: '쿠폰 기한', type: 'text', path: 'coupon.until' }],
+  },
+];
+
+/** 입력 폼의 바깥 호출이 쓸 API 도구 — 등록 도구가 먼저(같은 id 면 등록 도구), 그다음 예시 API 도구. sample 이면 흉내 응답으로 부른다 */
+export function apiToolOf(id: string, tools: ApiTool[] = botTools()): { tool: ApiTool; sample: boolean } | undefined {
+  const own = tools.find((t) => t.id === id);
+  if (own) return { tool: own, sample: false };
+  const sample = SAMPLE_TOOLS.find((t) => t.id === id);
+  return sample ? { tool: sample, sample: true } : undefined;
 }
 
 export const PARTS: Part[] = [
@@ -170,8 +205,11 @@ export const BASIC_PARTS = [
   { kind: '노드', name: '상담사 연결', desc: '대화 요약과 고른 값을 상담사 화면에 넘깁니다.', dev: ['모의 연결기(mock)', '상담 시간: 평일 9~18시'] },
 ];
 
-/** 이 봇이 쓸 수 있는 도구 전부 — 등록 도구가 먼저, 그다음 예시 도구 */
-export const allParts = (): Part[] => [...botTools().map(toolPart), ...PARTS];
+/** 이 봇이 쓸 수 있는 도구 전부 — 등록 도구가 먼저, 그다음 예시 API 도구(같은 id 의 등록 도구가 없을 때), 그다음 예시 도구 */
+export const allParts = (): Part[] => {
+  const own = botTools();
+  return [...own.map(toolPart), ...SAMPLE_TOOLS.filter((t) => !own.some((o) => o.id === t.id)).map((t): Part => ({ ...toolPart(t), custom: false, sample: true })), ...PARTS];
+};
 /** 지금 봇의 등록 도구 — 봇이 없을 때(편집기 바깥 · 시험)는 없음 */
 function botTools(): ApiTool[] {
   try { return curBot()?.tools || []; } catch { return []; }

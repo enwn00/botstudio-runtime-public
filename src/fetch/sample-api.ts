@@ -51,6 +51,7 @@ function checkCoupon(body: Record<string, unknown>): { status: number; data: unk
 
 /** 예시 API 를 부른다 — 실행 서비스의 도구 호출(toolHttp)과 같은 모양으로 답한다 */
 export async function sampleApi(req: { method: 'GET' | 'POST'; url: string; body?: string }): Promise<{ status: number; data: unknown }> {
+  if (!isSampleUrl(req.url)) return { status: 404, data: { message: '예시 API 의 주소가 아니에요.' } };
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, '');
   let body: Record<string, unknown> = {};

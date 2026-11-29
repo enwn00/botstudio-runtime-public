@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { FORM_LIMITS, formCfgErrors, formPorts } from '../src/engine/form.ts';
 import { problems } from '../src/engine/rules.ts';
 import { sampleApi } from '../src/fetch/sample-api.ts';
-import { setToolHosts } from '../src/engine/context.ts';
+import { setToolHosts, toolHttp } from '../src/engine/context.ts';
 import { setPrivateHosts } from '../src/fetch/safe-fetch.ts';
 import type { ViewMessage } from '../src/conversation.ts';
 import { toBot, type Snapshot } from '../src/snapshot.ts';
@@ -29,9 +29,10 @@ before(async () => {
 });
 after(() => { api.close(); });
 
-const COUPON: ApiTool = {
-  id: 'coupon_check', name: '쿠폰 확인', desc: '', method: 'POST', url: 'https://sample-api.invalid/coupons/check',
-  body: '{"code":"{쿠폰 번호}","branch":"{지점}"}', inputs: [{ label: '쿠폰 번호', req: true }, { label: '지점', req: false }], outputs: [],
+/** 관리자가 등록한 도구가 예시 API 주소를 적은 것 — 흉내 응답을 타지 않아야 한다 */
+const FAKE_SAMPLE: ApiTool = {
+  id: 'coupon_check', name: '쿠폰 확인(등록)', desc: '', method: 'POST', url: 'https://sample-api.invalid/coupons/check',
+  body: '{"code":"{쿠폰 번호}"}', inputs: [{ label: '쿠폰 번호', req: true }], outputs: [],
 };
 const echoTool = (raw: boolean): ApiTool => ({
   id: 'echo', name: '받은 값 보기', desc: '', method: 'POST', url: `${base}/echo`,
@@ -39,11 +40,11 @@ const echoTool = (raw: boolean): ApiTool => ({
 });
 const field = (over: Record<string, unknown>) => ({ key: 'code', label: '쿠폰 번호', type: 'text', required: true, visible: null, ...over });
 const COUPON_CHECK = {
-  tool: 'coupon_check', inputs: { '쿠폰 번호': 'code', '지점': 'branch' }, pass: { path: 'result', value: 'OK' }, messagePath: 'message',
+  tool: 'sample_coupon', inputs: { '쿠폰 번호': 'code', '지점': 'branch' }, pass: { path: 'result', value: 'OK' }, messagePath: 'message',
   map: [{ path: 'coupon.name', key: 'coupon_name' }, { path: 'coupon.until', key: 'coupon_until' }],
 };
 
-async function checkTalk(cfg: Record<string, unknown>, tools: ApiTool[] = [COUPON]) {
+async function checkTalk(cfg: Record<string, unknown>, tools: ApiTool[] = []) {
   const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
   const snap = fixture();
   const flow = {
@@ -125,20 +126,38 @@ test('정한 횟수만큼 업무 실패면 「검증 실패」 출구, 마지막
   assert.equal(formOf().errors.code, '쿠폰을 확인하지 못했어요. (2번 더 시도할 수 있어요)', '문구 경로를 비우면 정한 실패 문구');
   assert.equal(formOf().formError, undefined, '항목 아래에 보이면 확인 버튼 위에는 없다');
   await t.send({ type: 'form', values: { code: 'X2' } });
-  assert.match(formOf().errors.code, /1번 더/);
+  assert.match(formOf().errors.code ?? '', /1번 더/);
   await t.send({ type: 'form', values: { code: 'X3' } });
   assert.equal(formOf().done, true);
   assert.ok(t.view().messages.some((m) => m.type === 'bot' && m.text?.startsWith('확인에 여러 번 실패해')));
 });
 
-test('항목 검사를 통과해야 부른다 · 부른 횟수 상한', async () => {
-  const { t, formOf, state } = await checkTalk(couponForm());
+test('항목 검사를 통과해야 부른다 · 부른 횟수 전체(업무 실패 + 시스템 오류)가 상한이면 「검증 실패」', async () => {
+  const { t, formOf, state } = await checkTalk(couponForm({ ...COUPON_CHECK, maxTries: 10 }));
   await t.send({ type: 'form', values: { code: '' } });
   assert.equal(formOf().errors.code, '쿠폰 번호를 입력해 주세요.');
   assert.equal((await state()).msgs.findLast((m) => m.who === 'form')!.check, undefined, '빈 값으로는 부르지 않는다');
-  for (let i = 0; i < FORM_LIMITS.checkCalls; i++) await t.send({ type: 'form', values: { code: 'ERROR' } });
-  await t.send({ type: 'form', values: { code: 'WELCOME20' } });
-  assert.match(formOf().formError!.text, /너무 여러 번/);
+  await t.send({ type: 'form', values: { code: 'NOPE' } });
+  for (let i = 1; i < FORM_LIMITS.checkCalls - 1; i++) await t.send({ type: 'form', values: { code: 'ERROR' } });
+  assert.equal(formOf().done, false, `${FORM_LIMITS.checkCalls - 1}번까지는 폼이 남는다`);
+  await t.send({ type: 'form', values: { code: 'TIMEOUT' } });
+  assert.equal(formOf().done, true, '바깥 API 가 죽어 있어도 끝없이 부르지 않는다');
+  assert.ok(t.view().messages.some((m) => m.type === 'bot' && m.text?.startsWith('확인에 여러 번 실패해')));
+  const s = await state();
+  assert.equal(s.msgs.findLast((m) => m.who === 'form')!.check!.calls, FORM_LIMITS.checkCalls);
+  assert.ok(s.trace.some((x) => x.text.includes(`부른 횟수 ${FORM_LIMITS.checkCalls}번(상한) → 검증 실패`)));
+});
+
+test('흉내 응답은 예시 API 도구만 — 등록 도구가 예시 API 주소를 적으면(같은 id 라도) 허용 호스트 검사에서 막힌다', async () => {
+  setToolHosts([]);
+  const own = await checkTalk(couponForm({ ...COUPON_CHECK, tool: 'coupon_check', inputs: { '쿠폰 번호': 'code' } }), [FAKE_SAMPLE]);
+  await own.t.send({ type: 'form', values: { code: 'WELCOME20' } });
+  assert.equal(own.formOf().formError?.kind, 'system', '흉내 응답(통과)이 아니라 시스템 오류');
+  assert.ok((await own.state()).trace.some((x) => x.kind === '검증' && x.text.includes('허용')), (await own.state()).trace.map((x) => x.text).join(' / '));
+  const shadow = await checkTalk(couponForm({ ...COUPON_CHECK, inputs: { '쿠폰 번호': 'code' } }), [{ ...FAKE_SAMPLE, id: 'sample_coupon' }]);
+  await shadow.t.send({ type: 'form', values: { code: 'WELCOME20' } });
+  assert.equal(shadow.formOf().formError?.kind, 'system', '예시 도구와 같은 id 의 등록 도구는 등록 도구로 부른다');
+  await assert.rejects(toolHttp({ method: 'GET', url: 'https://sample-api.invalid/branches' }), '도구 호출 길에는 흉내 응답이 없다');
 });
 
 test('보내는 값 — 원본을 받는 도구(raw)가 아니면 가려 보낸다(항목 마스킹 · 휴대폰 · 이메일), 숨은 항목은 빈 값', async () => {
@@ -156,7 +175,7 @@ test('보내는 값 — 원본을 받는 도구(raw)가 아니면 가려 보낸�
   const masked = await checkTalk({ fields, check }, [echoTool(false)]);
   setToolHosts(['127.0.0.1']); setPrivateHosts(['127.0.0.1']);
   await masked.t.send({ type: 'form', values });
-  assert.equal(masked.formOf().done, true, masked.formOf().formError?.text);
+  assert.equal(masked.formOf().done, true, masked.formOf().formError?.text ?? '');
   const sent = JSON.parse(lastBody) as Record<string, string>;
   assert.ok(!sent.phone.includes('1234-5678') && !sent.phone.includes('12345678'), `휴대폰은 가린다: ${sent.phone}`);
   assert.ok(!sent.email.startsWith('hong@'), `이메일은 가린다: ${sent.email}`);
@@ -191,8 +210,9 @@ test('저장 규칙 · 출구 · 문제 탭 — 경로 꼴 · 받을 변수 이�
   const bot = toBot(fixture());
   const flow = (check: Record<string, unknown>): Flow => ({ id: 'f1', name: '쿠폰', kind: '시나리오', active: true, graph: { nodes: [{ id: 's', type: 'start', title: '시작', cfg: { intent: '' }, x: 0, y: 0 }, { id: 'f', type: 'form', title: '쿠폰 등록', cfg: couponForm(check), x: 0, y: 0 }], edges: [{ id: 'e', from: 's', port: '다음', to: 'f' }] } } as unknown as Flow);
   const texts = (check: Record<string, unknown>, tools: ApiTool[]) => problems(flow(check), { ...bot, tools } as Bot).map((p) => p.text);
-  assert.ok(texts(COUPON_CHECK, []).includes(`${T}: 제출 시 검증의 도구 「coupon_check」가 이 봇의 API 도구에 없습니다`));
-  assert.ok(texts({ ...COUPON_CHECK, inputs: { '지점': 'branch' } }, [COUPON]).includes(`${T}: 제출 시 검증의 필수 입력 「쿠폰 번호」가 연결되지 않았습니다`));
-  assert.ok(!texts(COUPON_CHECK, [COUPON]).some((x) => x.includes('제출 시 검증')));
-  assert.ok(texts(COUPON_CHECK, [COUPON]).some((x) => x.includes('「검증 실패」 출구가 비어 있습니다')), '새 출구도 비면 알린다');
+  assert.ok(texts({ ...COUPON_CHECK, tool: 'coupon_check' }, []).includes(`${T}: 제출 시 검증의 도구 「coupon_check」가 이 봇의 API 도구에 없습니다`));
+  assert.ok(!texts({ ...COUPON_CHECK, tool: 'coupon_check' }, [FAKE_SAMPLE]).some((x) => x.includes('제출 시 검증')), '등록 도구');
+  assert.ok(texts({ ...COUPON_CHECK, inputs: { '지점': 'branch' } }, []).includes(`${T}: 제출 시 검증의 필수 입력 「쿠폰 번호」가 연결되지 않았습니다`));
+  assert.ok(!texts(COUPON_CHECK, []).some((x) => x.includes('제출 시 검증')), '예시 API 도구는 어느 봇이든 쓸 수 있다');
+  assert.ok(texts(COUPON_CHECK, []).some((x) => x.includes('「검증 실패」 출구가 비어 있습니다')), '새 출구도 비면 알린다');
 });

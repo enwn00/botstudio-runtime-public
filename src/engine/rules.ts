@@ -1,6 +1,6 @@
 // 변수 · 조건 · 검사 · 발화 나누기. 서버(GraphValidator)는 이 중 저장 · 공개를 막는 일부만 다시 본다.
 // 서버가 공개를 막는 것은 여기서도 오류(err)로 보여 준다 — 화면이 「공개는 된다」고 했는데 서버가 거절하는 일이 없게 한다.
-import { ENDABLE, LIST_COLUMNS, listColumnsOf, partById, portTone, portsOf } from './catalog.ts';
+import { ENDABLE, LIST_COLUMNS, apiToolOf, listColumnsOf, partById, portTone, portsOf } from './catalog.ts';
 import { listCfgErrors, listSpec, listVars, templateTokens } from './list.ts';
 import { webCfgErrors } from './web.ts';
 import { NO, PICK_TYPES, YES, checkVars, derivedVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
@@ -196,7 +196,7 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         {
           // 제출 시 검증 — 도구가 이 봇에 있는지(등록 도구만), 필수 입력을 이었는지
           const check = formSpec(c).check;
-          const tool = check ? (bot.tools || []).find((t) => t.id === check.tool) : undefined;
+          const tool = check ? apiToolOf(check.tool, bot.tools || [])?.tool : undefined;
           if (check && !tool) out.push({ level: 'err', node: n.id, text: `${T}: 제출 시 검증의 도구 「${check.tool}」가 이 봇의 API 도구에 없습니다` });
           if (check && tool) tool.inputs.forEach((i) => { if (i.req && !check.inputs[i.label]) out.push({ level: 'err', node: n.id, text: `${T}: 제출 시 검증의 필수 입력 「${i.label}」${iga(i.label)} 연결되지 않았습니다` }); });
         }
