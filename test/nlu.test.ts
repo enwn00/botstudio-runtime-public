@@ -33,6 +33,16 @@ test('확신도가 같으면 발화의 엔터티를 슬롯으로 더 많이 받�
   assert.equal(first.intent.name, '회의실 예약');
 });
 
+test('목록 엔터티는 띄어쓰기를 무시하고 잡는다 — 잡은 자리 · 글자는 원문 그대로', () => {
+  const ents = [{ id: 'sort', name: '정렬', desc: '', type: 'list' as const, values: [{ value: '싼 순', synonyms: ['낮은 가격순'] }], pattern: '' }];
+  for (const said of ['낮은 가격 순으로 정렬', '낮은가격순으로', '낮은  가격순 😀']) {
+    const [f] = extractEntities(said, ents);
+    assert.equal(f?.value, '싼 순', said);
+    assert.equal(said.slice(f.s, f.e).replace(/\s+/g, ''), '낮은가격순', said);
+  }
+  assert.deepEqual(tokens('낮은 가격 순으로 보여줘', ents), ['보여줘']);
+});
+
 test('엔터티만 말한 문장 — 낱말이 남지 않으면 말한 봇 엔터티를 슬롯으로 받는 인텐트를 고르고, 기본 엔터티만으로는 고르지 않는다', () => {
   const bot = toBot(fixture());
   assert.deepEqual(tokens('강남점 대회의실 있나요', bot.entities), []);
