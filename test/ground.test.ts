@@ -104,3 +104,10 @@ test('규격 · 수치 뽑기 — 쉼표 숫자는 붙이고, 영문은 1~3글�
 function hitOf(heading: string, text: string, more: Partial<Hit> = {}): Hit {
   return { chunk: { id: heading, doc: 'goods', heading, text, hash: '' }, title: '상품 정보', cosine: 0, bm25: 1, rrf: 0, coverage: 1, specific: true, ...more } as Hit;
 }
+
+test('용언은 「다른 것을 답함」으로 세지 않는다 — 「배송은 며칠 걸리나요」의 「걸리」가 다른 조각에만 있어도 배송 기간 조각으로 답할 수 있다', async () => {
+  const { predicateWords } = await import('../src/knowledge/text.ts');
+  assert.deepEqual(predicateWords('배송은 보통 며칠 걸리나요'), ['걸리']);
+  assert.deepEqual(predicateWords('환불되나요 세탁해도 돼요?'), [], '「하다 · 되다」가 붙은 명사는 용언으로 보지 않는다');
+  assert.deepEqual(predicateWords('가디건 세탁은 어떻게 해?'), [], '조사가 붙은 명사는 용언이 아니다');
+});
