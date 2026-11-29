@@ -187,6 +187,7 @@ export const openapi = {
         properties: {
           index,
           type: { const: 'form' },
+          fixed: { type: 'object', additionalProperties: { type: 'boolean' }, description: '폼 밖 대화 변수를 보는 보이는 조건을 서버가 판정한 값(항목 열쇠 → 보임). 화면은 이 항목들을 이 값대로, 나머지는 cond.ts visibleOf 로 판정한다' },
           title: text,
           desc: text,
           fields: {

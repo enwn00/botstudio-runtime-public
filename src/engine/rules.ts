@@ -3,6 +3,8 @@
 import { ENDABLE, LIST_COLUMNS, listColumnsOf, partById, portTone, portsOf } from './catalog.ts';
 import { listCfgErrors, listSpec, listVars, templateTokens } from './list.ts';
 import { webCfgErrors } from './web.ts';
+import { formCfgErrors, formPublishErrors } from './form.ts';
+import { evalRow, type CondRow } from './cond.ts';
 import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
 import { eulreul, euro, iga } from './josa.ts';
 import { bandOf, entityName, extractEntities, scoreIntents, type Found } from './nlu.ts';
@@ -99,26 +101,10 @@ export const OPS: Record<string, string> = { eq: '같다', ne: '같지 않다', 
 export const OPS_BY_TYPE: Record<string, string[]> = { choice: ['eq', 'ne', 'empty', 'not_empty'], number: ['eq', 'ne', 'gte', 'lte', 'gt', 'lt'], text: ['eq', 'ne', 'contains', 'not_contains', 'empty', 'not_empty'], list: ['empty', 'not_empty'] };
 export const noValue = (op: string) => op === 'empty' || op === 'not_empty';
 
-export interface CondRow { target: string; op: string; value: string }
+// 조건 한 줄의 판정은 cond.ts 에 있다(입력 폼의 보이는 조건과 고객 채팅창이 같은 함수를 쓴다)
+export { evalRow };
+export type { CondRow };
 export interface Branch { name: string; match: 'all' | 'any'; rows: CondRow[] }
-
-export function evalRow(r: CondRow, vars: Record<string, unknown>): boolean {
-  const v = vars[r.target];
-  const s = Array.isArray(v) ? (v.length ? String(v.length) : '') : v == null ? '' : String(v);
-  switch (r.op) {
-    case 'eq': return s === String(r.value);
-    case 'ne': return s !== String(r.value);
-    case 'gte': return s !== '' && Number(s) >= Number(r.value);
-    case 'lte': return s !== '' && Number(s) <= Number(r.value);
-    case 'gt': return s !== '' && Number(s) > Number(r.value);
-    case 'lt': return s !== '' && Number(s) < Number(r.value);
-    case 'contains': return s.includes(r.value);
-    case 'not_contains': return !s.includes(r.value);
-    case 'empty': return s === '';
-    case 'not_empty': return s !== '';
-  }
-  return false;
-}
 
 export const branchTrue = (b: Branch, vars: Record<string, unknown>) =>
   b.rows.length > 0 && (b.match === 'any' ? b.rows.some((r) => evalRow(r, vars)) : b.rows.every((r) => evalRow(r, vars)));
@@ -192,18 +178,10 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
           else if (vars[r.target] && vars[r.target].type === 'number' && !noValue(r.op) && !/^-?\d+(\.\d+)?$/.test(String(r.value).trim())) out.push({ level: 'err', node: n.id, text: `${T} 「${b.name}」 ${i + 1}번째 조건은 숫자를 넣어야 합니다` });
         }));
         break;
-      case 'form': {
-        const fs: { key: string; label: string; type: string; options?: string[]; visible?: { target?: string } | null }[] = c.fields || [];
-        if (!fs.length) out.push({ level: 'err', node: n.id, text: `${T}에 입력 항목이 없습니다` });
-        const keys = fs.map((f) => f.key);
-        fs.forEach((f, i) => {
-          if (!KEY_RE.test(f.key)) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」의 저장 이름은 영문 소문자·숫자·밑줄만 쓸 수 있습니다` });
-          if (keys.indexOf(f.key) !== i) out.push({ level: 'err', node: n.id, text: `${T}의 저장 이름 「${f.key}」가 겹칩니다` });
-          if (['radio', 'select'].includes(f.type) && !(f.options || []).length) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」에 보기가 없습니다` });
-          if (f.visible && f.visible.target && keys.indexOf(f.visible.target) >= i) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」의 보이는 조건은 앞 항목만 쓸 수 있습니다` });
-        });
+      case 'form':
+        // 설계 서비스(FormRules.php)와 같은 규칙 — 공개를 막는 것(항목 · 보기 없음)과 저장을 막는 것(이름 · 겹침 · 상한 · 조건 순서)
+        [...formPublishErrors(c, T), ...formCfgErrors(c, T)].forEach((text) => out.push({ level: 'err', node: n.id, text }));
         break;
-      }
       case 'list': {
         // 옛 설정(틀 없음)은 지금까지의 규칙 그대로. 새 설정은 설계 서비스와 같은 규칙(list.ts)
         const legacy = typeof c.html !== 'string';

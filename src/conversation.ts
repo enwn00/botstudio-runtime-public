@@ -5,6 +5,7 @@ import { foldOf, listRows, listSpec, type ListLayout, type ListPick } from './en
 import { renderList } from './render/list.ts';
 import { signCss, signRich, type Rich } from './render/rich.ts';
 import { mediaPath } from './fetch/media.ts';
+import { visibleOf } from './engine/cond.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
 import { checkCode, choose, exitForm, formNodeOf, maskBiz, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, submitForm, userText, type Msg, type Session } from './engine/engine.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
@@ -31,7 +32,7 @@ export type ViewMessage =
   | { index: number; type: 'user'; text: string }
   | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; links?: { label: string; url: string }[]; via?: string }
   | { index: number; type: 'notice'; text: string; tone?: 'warn' | 'err' }
-  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string }>; done: boolean; abandoned: boolean }
+  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean> }
   /**
    * 목록 — 항목마다 그린 카드(정리된 나무)와 범위를 묶은 CSS(scope 는 목록 상자의 data-lst 값). 원래 항목 값은 내보내지 않는다(틀에 쓴 것만 보인다).
    * fold 는 처음에 보일 개수이자 「더보기」로 더 펼칠 개수(0 이면 접지 않음), names 는 항목마다 읽히는 이름, links 는 pick 이 link 일 때 항목마다 열 주소(없으면 빈 값).
@@ -233,7 +234,11 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
       if (m.who === 'form') {
         // testCode — 문자를 보내지 않는 시험 방식에서 화면에 보여 줄 인증번호. 인증을 마쳤거나 만료됐으면 없다
         const verify = Object.fromEntries(Object.entries(m.verify || {}).map(([k, v]) => [k, { sent: !!v.sent, ok: !!v.ok, ...(v.shown && !v.ok && (v.until || 0) >= Date.now() ? { testCode: v.shown } : {}), ...(debug ? { tries: v.tries || 0 } : {}) }]));
-        messages.push({ index, type: 'form', title: String(node.cfg.title || ''), desc: String(node.cfg.desc || ''), fields: (node.cfg.fields || []) as FieldSpec[], values: m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned });
+        // 폼 밖 변수를 보는 보이는 조건은 화면이 판정할 수 없다(대화 변수를 보내지 않는다) — 서버가 판정한 값만 실어 보낸다(fixed)
+        const fields = (node.cfg.fields || []) as FieldSpec[];
+        const keys = new Set(fields.map((f) => f.key));
+        const fixed = Object.fromEntries(fields.filter((f) => f.visible?.target && !keys.has(f.visible.target)).map((f) => [f.key, visibleOf(f, {}, s.vars)]));
+        messages.push({ index, type: 'form', title: String(node.cfg.title || ''), desc: String(node.cfg.desc || ''), fields, values: m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}) });
         return;
       }
     });
