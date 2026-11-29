@@ -3,12 +3,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { evalRow, visibleOf } from '../src/engine/cond.ts';
-import { FORM_LIMITS, formCfgErrors, formPublishErrors, formSpec } from '../src/engine/form.ts';
+import { FORM_FIELD_TYPES, FORM_LIMITS, formCfgErrors, formPublishErrors, formSpec } from '../src/engine/form.ts';
 import { FIELD_TYPES } from '../src/engine/catalog.ts';
 import { parseInput } from '../src/app.ts';
 import type { Snapshot } from '../src/snapshot.ts';
 import type { ViewMessage } from '../src/conversation.ts';
-import { fixture, serve, talk } from './helpers.ts';
+import { SECRET, fixture, serve, talk } from './helpers.ts';
 
 const T = '「회원 확인」';
 const field = (over: Record<string, unknown>) => ({ key: 'name', label: '이름', type: 'text', required: true, visible: null, ...over });
@@ -20,11 +20,13 @@ test('옛 설정을 그대로 읽는다 — 보기는 글자 배열, 보이는 �
     'garbage', { key: 3, label: null, type: 'text', options: 'x' },
   ] });
   assert.equal(spec.fields.length, 3);
-  assert.deepEqual(spec.fields[0].options, ['개인', '법인']);
+  assert.deepEqual(spec.fields[0].choices, [{ value: '개인', label: '개인' }, { value: '법인', label: '법인' }]);
+  assert.equal(spec.fields[0].labeled, false, '옛 보기는 {key}_label 변수를 만들지 않는다');
   assert.deepEqual(spec.fields[1].visible, { target: 'member_type', op: 'eq', value: '법인' });
   assert.equal(spec.fields[1].required, false);
-  assert.deepEqual([spec.fields[2].key, spec.fields[2].label, spec.fields[2].options], ['3', '', []]);
-  assert.deepEqual(Object.keys(FIELD_TYPES).sort(), ['bizno', 'date', 'number', 'phone_verify', 'radio', 'select', 'text', 'time'], '화면의 유형 이름표와 같은 목록');
+  assert.deepEqual([spec.fields[2].key, spec.fields[2].label, spec.fields[2].choices], ['3', '', []]);
+  assert.deepEqual([spec.fields[1].maxLength, spec.fields[1].range, spec.fields[1].verify, spec.echo], [500, 'future', { tries: 3, ttlMin: 3, resendSec: 0 }, true], '새 칸이 없으면 지금까지의 동작');
+  assert.deepEqual(Object.keys(FIELD_TYPES).sort(), [...FORM_FIELD_TYPES].sort(), '화면의 유형 이름표와 같은 목록');
 });
 
 test('저장 규칙 — 지금 문제 탭의 문장 그대로에, 이름(sys_) · 파생 이름 겹침 · 종류 · 보기 겹침 · 인증 하나 · 상한을 더한다', () => {
@@ -101,4 +103,142 @@ test('낸 값의 상한 — 값 하나 500자 · 50개 · 모두 16KB, 넘으면
   const started = await app.inject({ method: 'POST', url: '/v1/bots/b1/sessions' });
   const res = await app.inject({ method: 'POST', url: `/v1/sessions/${started.json().sessionId}/input`, payload: { type: 'form', values: { name: 'x'.repeat(501) } } });
   assert.equal(res.statusCode, 422);
+  assert.equal(res.json().message, '입력한 내용이 너무 깁니다. 줄여서 다시 보내 주세요.', '화면이 고객에게 그대로 보여 줄 수 있는 문장');
+});
+
+/* ── 4-2a 카드 넓히기 ── */
+
+/** 시작 → 입력 폼(fields, more) → 끝. 폼의 출구는 모두 끝으로 */
+async function formTalk(fields: Record<string, unknown>[], more: Record<string, unknown> = {}, before: Record<string, string> = {}) {
+  const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
+  const snap = fixture();
+  const sets = Object.entries(before).map(([key, value], i) => ({ id: `s${i}`, type: 'set', title: key, cfg: { key, value } }));
+  const chain = ['a', ...sets.map((x) => x.id), 'f'];
+  const flow = {
+    id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1,
+    graph: {
+      nodes: [{ id: 'a', type: 'start', title: '시작', cfg: {} }, ...sets, { id: 'f', type: 'form', title: '정보', cfg: { title: '정보', desc: '', fields, ...more } }, { id: 'z', type: 'end', title: '끝', cfg: { text: '끝' } }],
+      edges: [...chain.slice(0, -1).map((id, i) => e(`c${i}`, id, '다음', chain[i + 1])), e('d1', 'f', '완료', 'z'), e('d2', 'f', '나가기', 'z'), e('d3', 'f', '인증 3회 실패', 'z')],
+    },
+  };
+  const { app, store } = await serve({ ...snap, intro: { ...snap.intro, use: false }, flows: [flow] } as unknown as Snapshot);
+  const t = await talk(app);
+  const formOf = () => t.view().messages.findLast((m) => m.type === 'form') as Extract<ViewMessage, { type: 'form' }>;
+  const vars = async () => (await store.session(t.id))!.state.vars;
+  const state = async () => JSON.stringify((await store.session(t.id))!.state);
+  return { t, formOf, vars, state };
+}
+const CATS = [{ value: 'A', label: '회의실' }, { value: 'B', label: '라운지' }];
+const SUBS = [{ value: 'A1', label: '소회의실', parent: 'A' }, { value: 'A2', label: '대회의실', parent: 'A' }, { value: 'B1', label: '자유석', parent: 'B' }];
+
+test('보기 — 표시명 · 저장값을 따로 적으면 {key}_label 을 만들고(표시명은 서버가 보기에서 정함), 하위 항목은 고른 상위값의 보기만 받는다', async () => {
+  const { t, formOf, vars } = await formTalk([
+    field({ key: 'cat', label: '공간', type: 'radio', choices: CATS }),
+    field({ key: 'sub', label: '세부', type: 'select', parent: 'cat', choices: SUBS }),
+  ]);
+  assert.deepEqual(formOf().fields[1].choices, SUBS, '화면이 상위값으로 거를 수 있게 보기 전부와 상위값을 보낸다');
+  await t.send({ type: 'form', values: { cat: 'A', sub: 'B1' } });
+  assert.equal(formOf().errors.sub, '하나를 골라 주세요.', '상위값에 맞지 않는 하위값은 고르지 않은 것');
+  await t.send({ type: 'form', values: { cat: 'A', sub: 'A2', cat_label: '가짜' } });
+  assert.deepEqual(Object.fromEntries(Object.entries(await vars()).filter(([k]) => /^(cat|sub)/.test(k))), { cat: 'A', cat_label: '회의실', sub: 'A2', sub_label: '대회의실' });
+  assert.equal(t.view().messages.findLast((m) => m.type === 'user')!.type === 'user' && t.view().messages.findLast((m) => m.type === 'user')!.text, '회의실 · 대회의실', '말풍선은 표시명');
+});
+
+test('동의 · 주소 · 글자 수 · 자릿수 — 값의 모양과 상한을 서버가 본다', async () => {
+  const { t, formOf, vars } = await formTalk([
+    field({ key: 'agree', label: '개인정보 수집에 동의합니다', type: 'consent' }),
+    field({ key: 'mkt', label: '광고 수신에 동의합니다', type: 'consent', required: false }),
+    field({ key: 'addr', label: '주소', type: 'address' }),
+    field({ key: 'memo', label: '메모', type: 'text', maxLength: 5, required: false }),
+    field({ key: 'pin', label: '사원번호', type: 'number', digits: { min: 6, max: 6 } }),
+  ]);
+  await t.send({ type: 'form', values: { agree: '네', addr: '서울시 강남구 테헤란로 1', addr_detail: '가'.repeat(201), memo: '여섯 글자요', pin: '12345' } });
+  assert.deepEqual(formOf().errors, { agree: '동의해 주세요.', addr: '주소는 칸마다 200자까지 입력할 수 있어요.', memo: '5자까지 입력할 수 있어요.', pin: '6자리 숫자로 입력해 주세요.' });
+  await t.send({ type: 'form', values: { agree: '예', addr: '서울시 강남구 테헤란로 1', addr_detail: '3층', addr_zip: '06236', memo: '다섯글자', pin: '123456' } });
+  const v = await vars();
+  assert.deepEqual([v.agree, v.mkt, v.addr, v.addr_detail, v.addr_zip, v.memo, v.pin], ['예', '아니오', '서울시 강남구 테헤란로 1', '3층', '06236', '다섯글자', '123456']);
+});
+
+test('날짜 — 달력의 「YYYY-MM-DD」도 읽고 {key}_iso 를 남기며, 「지난 날도」면 지난 날을 받는다(기본은 오늘부터)', async () => {
+  const past = '2026-01-05';
+  const fwd = await formTalk([field({ key: 'day', label: '날짜', type: 'date' })]);
+  await fwd.t.send({ type: 'form', values: { day: past } });
+  assert.equal(fwd.formOf().errors.day, '지난 날짜예요. 오늘이나 그 뒤로 적어 주세요.');
+  const any = await formTalk([field({ key: 'day', label: '생일', type: 'date', range: 'any' })]);
+  assert.equal(any.formOf().fields[0].range, 'any');
+  await any.t.send({ type: 'form', values: { day: past } });
+  const v = await any.vars();
+  assert.deepEqual([v.day, v.day_iso], ['1/5(월)', past]);
+});
+
+test('보이는 조건 「그중 하나」(여러 값) — 숨은 항목의 값은 버리고 저장하지 않는다', async () => {
+  const { t, vars } = await formTalk([
+    field({ key: 'kind', label: '유형', type: 'radio', choices: [{ value: 'p', label: '개인' }, { value: 'c', label: '법인' }, { value: 'g', label: '단체' }] }),
+    field({ key: 'org', label: '기관명', visible: { target: 'kind', op: 'in', value: '', values: ['c', 'g'] } }),
+  ]);
+  await t.send({ type: 'form', values: { kind: 'p', org: '숨은 값' } });
+  const v = await vars();
+  assert.equal(v.kind, 'p');
+  assert.equal('org' in v, false, '숨은 항목은 저장하지 않는다');
+  assert.ok(!t.raw().includes('숨은 값'), '폼 메시지에도 남기지 않는다');
+});
+
+test('마스킹 — 기본은 가린 값만 변수 · 대화 상태 · 말풍선에, 「원본도 보관」이면 {key} 원본 + {key}_masked. 말풍선은 끌 수 있다', async () => {
+  const hidden = await formTalk([field({ key: 'nm', label: '이름', mask: 'name' }), field({ key: 'mail', label: '이메일', mask: 'email' })]);
+  await hidden.t.send({ type: 'form', values: { nm: '홍길동', mail: 'gildong@example.test' } });
+  const v = await hidden.vars();
+  assert.deepEqual([v.nm, v.mail], ['홍*동', 'gi*****@example.test']);
+  const all = await hidden.state();
+  assert.ok(!all.includes('홍길동') && !all.includes('gildong@'), '원문은 대화 상태(DB) 어디에도 없다');
+  const kept = await formTalk([field({ key: 'nm', label: '이름', mask: 'name', keepRaw: true })], { echo: false });
+  await kept.t.send({ type: 'form', values: { nm: '홍길동' } });
+  const k = await kept.vars();
+  assert.deepEqual([k.nm, k.nm_masked], ['홍길동', '홍*동']);
+  assert.ok(!kept.t.view().messages.some((m) => m.type === 'user'), '말풍선을 끄면 완료 카드만');
+});
+
+test('인증 설정 — 횟수 · 다시 받기 간격을 항목마다, 남은 횟수 · 기다릴 초를 화면에 보낸다', async () => {
+  const { t, formOf } = await formTalk([field({ key: 'phone', label: '휴대폰', type: 'phone_verify', verify: { tries: 5, resendSec: 30, ttlMin: 1 } })]);
+  await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' });
+  const sent = formOf().verify.phone;
+  assert.equal(sent.left, 5);
+  assert.ok(sent.until! - Date.now() <= 60_000 && sent.until! - Date.now() > 50_000, '유효 시간 1분');
+  await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' });
+  assert.match(formOf().errors.phone, /^\d+초 뒤에 다시 받을 수 있어요\.$/);
+  assert.ok((formOf().verify.phone.wait ?? 0) > 0);
+  const right = formOf().verify.phone.testCode!;
+  const wrong = right === '000000' ? '111111' : '000000';
+  for (let i = 0; i < 4; i++) await t.send({ type: 'check_code', field: 'phone', code: wrong });
+  assert.equal(formOf().errors.phone, '인증번호가 맞지 않아요. 1번 더 시도할 수 있어요.');
+  await t.send({ type: 'check_code', field: 'phone', code: wrong });
+  assert.equal(t.botTexts().at(-1), '끝', '정한 횟수(5번)를 다 틀리면 「인증 3회 실패」 출구');
+});
+
+test('저장 규칙 — 상위 항목 · 상위값, 마스킹과 유형, 원본 보관, 인증 범위, 여러 값 조건, 버튼 배치', () => {
+  const has = (fields: Record<string, unknown>[], part: string) => formCfgErrors({ fields }, T).some((e) => e.includes(part));
+  assert.ok(has([field({ key: 'sub', type: 'select', parent: 'cat', choices: SUBS })], '상위 항목은 앞에 있는 선택 항목만'));
+  assert.ok(has([field({ key: 'cat', type: 'radio', choices: CATS }), field({ key: 'sub', label: '세부', type: 'select', parent: 'cat', choices: [{ value: 'X1', label: '엑스', parent: 'X' }] })], '상위값 「X」가 「이름」의 저장값에 없습니다'));
+  assert.ok(has([field({ type: 'radio', choices: [{ value: 'a', label: '가', parent: 'p' }] })], '상위 항목을 고르지 않았습니다'));
+  assert.ok(has([field({ type: 'radio', choices: CATS, mask: 'name' })], '마스킹을 쓸 수 없습니다'));
+  assert.ok(has([field({ keepRaw: true })], '마스킹을 고른 항목만 원본을'));
+  assert.ok(has([field({ type: 'phone_verify', verify: { tries: 11 } })], '인증 설정은 횟수 1~10'));
+  assert.ok(has([field({ key: 'k', type: 'radio', choices: CATS }), field({ visible: { target: 'k', op: 'in', value: '', values: [] } })], '값을 하나 이상'));
+  assert.ok(has([field({ type: 'radio', choices: CATS, columns: 5 })], '한 줄에 1~4개'));
+  assert.ok(has([field({ maxLength: 501 })], '최대 글자 수는 1~500'));
+  assert.ok(has([field({ type: 'number', digits: { min: 8, max: 6 } })], '자릿수는'));
+  assert.ok(has([field({ type: 'radio', choices: [{ value: 'a', label: '가' }, { value: 'a', label: '나' }] })], '보기 「a」가 겹칩니다'));
+  assert.ok(has([field({ type: 'date', range: 'past' })], '날짜 범위는'));
+  assert.ok(has([field({ key: 'a', type: 'address' }), field({ key: 'a_zip', label: '우편' })], '「a_zip」가 겹칩니다'), '주소가 만드는 변수와도 겹치면 안 된다');
+  assert.deepEqual(formCfgErrors({ fields: [field({ key: 'cat', type: 'radio', choices: CATS }), field({ key: 'sub', label: '세부', type: 'select', parent: 'cat', choices: SUBS })] }, T), []);
+});
+
+test('노드 미리보기가 입력 폼도 그린다(설정 창의 고객 화면)', async () => {
+  const { app } = await serve(null);
+  const res = await app.inject({
+    method: 'POST', url: '/internal/preview/node', headers: { 'x-internal-secret': SECRET },
+    payload: { snapshot: { ...fixture(), release: undefined }, node: { id: 'p', type: 'form', title: '미리보기', cfg: { title: '정보', desc: '', fields: [field({ type: 'radio', choices: CATS })] } }, vars: {} },
+  });
+  assert.equal(res.statusCode, 200, res.body);
+  const form = (res.json().messages as ViewMessage[]).find((m) => m.type === 'form') as Extract<ViewMessage, { type: 'form' }>;
+  assert.deepEqual(form.fields[0].choices, CATS);
 });

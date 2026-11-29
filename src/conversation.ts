@@ -6,6 +6,8 @@ import { renderList } from './render/list.ts';
 import { signCss, signRich, type Rich } from './render/rich.ts';
 import { mediaPath } from './fetch/media.ts';
 import { visibleOf } from './engine/cond.ts';
+import { formSpec, inputKeys, type FormField } from './engine/form.ts';
+import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
 import { checkCode, choose, exitForm, formNodeOf, maskBiz, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, submitForm, userText, type Msg, type Session } from './engine/engine.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
@@ -25,14 +27,31 @@ export type Input =
 /** 지금 대화 상태에서는 받을 수 없는 입력(예: 기다리는 폼이 없는데 폼을 냈다) */
 export class NotApplicable extends Error {}
 
-interface FieldSpec { key: string; label: string; type: string; required?: boolean; options?: string[]; visible?: { target: string; op: string; value: string } | null }
+/**
+ * 화면에 보내는 항목 — 정리된 모양(form.ts formSpec). options 는 옛 화면을 위한 저장값 목록이고, 새 화면은 choices(표시명 · 저장값 · 상위값)를 쓴다.
+ * 상위 항목이 있으면 화면이 고른 상위값의 보기만 보여 준다(서버도 그것만 받는다)
+ */
+interface FieldSpec {
+  key: string; label: string; type: string; required?: boolean; options?: string[];
+  choices?: { value: string; label: string; parent?: string; wide?: boolean }[]; parent?: string;
+  hint?: string; maxLength?: number; digits?: { min: number; max: number } | null; range?: 'any'; columns?: number;
+  visible?: { target: string; op: string; value: string; values?: string[] } | null;
+}
+const viewField = (f: FormField): FieldSpec => ({
+  key: f.key, label: f.label, type: f.type, required: f.required, visible: f.visible,
+  ...(f.choices.length || PICK.includes(f.type) ? { options: f.choices.map((c) => c.value), choices: f.choices } : {}),
+  ...(f.parent ? { parent: f.parent } : {}), ...(f.hint ? { hint: f.hint } : {}),
+  ...(f.type === 'text' ? { maxLength: f.maxLength } : {}), ...(f.type === 'number' && f.digits ? { digits: f.digits } : {}),
+  ...(f.type === 'date' && f.range === 'any' ? { range: 'any' as const } : {}), ...(f.columns ? { columns: f.columns } : {}),
+});
+const PICK: readonly string[] = ['radio', 'select'];
 
 /** via · tone · tries 는 미리보기(관리자 테스트 탭)에만 들어간다 */
 export type ViewMessage =
   | { index: number; type: 'user'; text: string }
   | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; links?: { label: string; url: string }[]; via?: string }
   | { index: number; type: 'notice'; text: string; tone?: 'warn' | 'err' }
-  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean> }
+  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string; until?: number; left?: number; wait?: number }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean>; submitLabel?: string }
   /**
    * 목록 — 항목마다 그린 카드(정리된 나무)와 범위를 묶은 CSS(scope 는 목록 상자의 data-lst 값). 원래 항목 값은 내보내지 않는다(틀에 쓴 것만 보인다).
    * fold 는 처음에 보일 개수이자 「더보기」로 더 펼칠 개수(0 이면 접지 않음), names 는 항목마다 읽히는 이름, links 는 pick 이 link 일 때 항목마다 열 주소(없으면 빈 값).
@@ -114,12 +133,17 @@ export function previewNode(bot: Bot, node: GNode, vars: Record<string, unknown>
 function hideRawValues(s: Session): void {
   s.msgs.forEach((m) => {
     if (m.who !== 'form' || !m.values) return;
-    const fields = (formNodeOf(s, m)?.cfg.fields || []) as FieldSpec[];
+    const fields = formSpec(formNodeOf(s, m)?.cfg ?? {}).fields;
     fields.forEach((f) => {
       const v = m.values![f.key];
       if (!v) return;
       if (f.type === 'phone_verify') m.values![f.key] = maskPhone(v);
       if (f.type === 'bizno') m.values![f.key] = maskBiz(v);
+      // 항목별 마스킹 — 「원본도 보관」을 켜지 않았으면 폼 메시지의 원문도 가린다(주소는 상세주소까지)
+      if (f.mask && !f.keepRaw) {
+        m.values![f.key] = maskAs(f.mask, v);
+        if (f.type === 'address' && m.values![`${f.key}_detail`]) m.values![`${f.key}_detail`] = '***';
+      }
     });
   });
 }
@@ -133,13 +157,13 @@ export function apply(bot: Bot, s: Session, input: Input, knowledge: Knowledge):
 
 async function applyInput(s: Session, input: Input): Promise<void> {
   const w = s.wait;
-  const waitingForm = (): { m: Msg; mi: number; fields: FieldSpec[] } => {
+  const waitingForm = (): { m: Msg; mi: number; fields: FormField[] } => {
     if (!w || w.type !== 'form') throw new NotApplicable('지금은 입력 폼을 기다리고 있지 않습니다.');
     const m = s.msgs[w.m], node = formNodeOf(s, m);
     if (!node) throw new NotApplicable('입력 폼을 찾지 못했습니다.');
-    return { m, mi: w.m, fields: (node.cfg.fields || []) as FieldSpec[] };
+    return { m, mi: w.m, fields: formSpec(node.cfg).fields };
   };
-  const verifyField = (fields: FieldSpec[], key: string) => {
+  const verifyField = (fields: FormField[], key: string) => {
     if (!fields.some((f) => f.key === key && f.type === 'phone_verify')) throw new NotApplicable(`「${key}」는 휴대폰 인증 항목이 아닙니다.`);
   };
   switch (input.type) {
@@ -153,7 +177,7 @@ async function applyInput(s: Session, input: Input): Promise<void> {
     }
     case 'form': {
       const { m, mi, fields } = waitingForm();
-      const keys = new Set(fields.map((f) => f.key));
+      const keys = new Set(inputKeys(fields));
       m.values = Object.fromEntries(Object.entries(input.values).filter(([k]) => keys.has(k)).map(([k, v]) => [k, String(v)]));
       await submitForm(s, mi); return;
     }
@@ -233,12 +257,19 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
       if (!node) return;
       if (m.who === 'form') {
         // testCode — 문자를 보내지 않는 시험 방식에서 화면에 보여 줄 인증번호. 인증을 마쳤거나 만료됐으면 없다
-        const verify = Object.fromEntries(Object.entries(m.verify || {}).map(([k, v]) => [k, { sent: !!v.sent, ok: !!v.ok, ...(v.shown && !v.ok && (v.until || 0) >= Date.now() ? { testCode: v.shown } : {}), ...(debug ? { tries: v.tries || 0 } : {}) }]));
+        const spec = formSpec(node.cfg);
+        // until(유효 시각) · left(남은 횟수) · wait(다시 받기까지 남은 초)는 서버가 센 값 — 화면은 보여 주기만 한다
+        const verify = Object.fromEntries(Object.entries(m.verify || {}).map(([k, v]) => {
+          const f = spec.fields.find((x) => x.key === k);
+          const tries = f?.verify.tries ?? 3, wait = Math.max(0, Math.ceil(((v.at || 0) + (f?.verify.resendSec ?? 0) * 1000 - Date.now()) / 1000));
+          const live = !!v.sent && !v.ok && (v.until || 0) >= Date.now();
+          return [k, { sent: !!v.sent, ok: !!v.ok, ...(live && v.shown ? { testCode: v.shown } : {}), ...(live ? { until: v.until } : {}), left: Math.max(0, tries - (v.tries || 0)), ...(v.sent && wait ? { wait } : {}), ...(debug ? { tries: v.tries || 0 } : {}) }];
+        }));
         // 폼 밖 변수를 보는 보이는 조건은 화면이 판정할 수 없다(대화 변수를 보내지 않는다) — 서버가 판정한 값만 실어 보낸다(fixed)
-        const fields = (node.cfg.fields || []) as FieldSpec[];
+        const fields = spec.fields.map(viewField);
         const keys = new Set(fields.map((f) => f.key));
-        const fixed = Object.fromEntries(fields.filter((f) => f.visible?.target && !keys.has(f.visible.target)).map((f) => [f.key, visibleOf(f, {}, s.vars)]));
-        messages.push({ index, type: 'form', title: String(node.cfg.title || ''), desc: String(node.cfg.desc || ''), fields, values: m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}) });
+        const fixed = Object.fromEntries(spec.fields.filter((f) => f.visible?.target && !keys.has(f.visible.target)).map((f) => [f.key, visibleOf(f, {}, s.vars)]));
+        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), fields, values: m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}) });
         return;
       }
     });

@@ -22,8 +22,8 @@ export function evalRow(r: CondRow, vars: Record<string, unknown>): boolean {
   return false;
 }
 
-/** 입력 폼 항목의 보이는 조건 — 앞 항목의 값이나 대화 변수 */
-export interface Visible { target: string; op: string; value: string }
+/** 입력 폼 항목의 보이는 조건 — 앞 항목의 값이나 대화 변수. op 'in' 은 values 중 하나일 때(여러 값) */
+export interface Visible { target: string; op: string; value: string; values?: string[] }
 
 /**
  * 항목이 보이는가. values 는 폼에 지금 적힌 값, vars 는 대화 변수(같은 이름이면 폼 값이 앞선다).
@@ -32,5 +32,7 @@ export interface Visible { target: string; op: string; value: string }
 export function visibleOf(field: { key?: string; visible?: Visible | null }, values: Record<string, string>, vars: Record<string, unknown> = {}, fixed: Record<string, boolean> = {}): boolean {
   if (!field.visible || !field.visible.target) return true;
   if (field.key && field.key in fixed) return fixed[field.key];
-  return evalRow({ target: field.visible.target, op: field.visible.op, value: field.visible.value }, { ...vars, ...values });
+  const all: Record<string, unknown> = { ...vars, ...values };
+  if (field.visible.op === 'in') return (field.visible.values ?? []).includes(String(all[field.visible.target] ?? ''));
+  return evalRow({ target: field.visible.target, op: field.visible.op, value: field.visible.value }, all);
 }

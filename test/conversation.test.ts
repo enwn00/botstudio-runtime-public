@@ -205,7 +205,7 @@ test('날짜 · 시간 항목은 읽지 못하는 말 · 지난 날짜 · 오전
   const errorsOf = (v: Awaited<ReturnType<typeof passBookingForm>>) => { const form = v.messages.at(-1)!; return form.type === 'form' ? form.errors : null; };
 
   const unreadable = await passBookingForm(t, { want_date: 'ㅁㄴㅇ', want_time: '2시' });
-  assert.deepEqual(errorsOf(unreadable), { want_date: '날짜를 알아볼 수 없어요. 「내일」 · 「12월 3일」처럼 적어 주세요.', want_time: '오전인지 오후인지 함께 적어 주세요. 예: 오후 2시' });
+  assert.deepEqual(errorsOf(unreadable), { want_date: '날짜를 알아볼 수 없어요. 「내일」 · 「12월 3일」처럼 적거나 달력에서 골라 주세요.', want_time: '오전인지 오후인지 함께 적어 주세요. 예: 오후 2시' });
   const past = await passBookingForm(t, { want_date: '어제', want_time: '25시' });
   assert.deepEqual(errorsOf(past), { want_date: '지난 날짜예요. 오늘이나 그 뒤로 적어 주세요.', want_time: '시간을 알아볼 수 없어요. 「오후 2시」 · 「14:30」처럼 적어 주세요.' });
   assert.equal((await store.session(t.id))!.state.vars.want_date, undefined, '받지 않은 값은 변수에 남기지 않는다');
@@ -265,19 +265,21 @@ test('인증번호는 받을 때마다 새로 만들고, 문자를 보내지 않
   // 예전에는 늘 123456 이면 통과했다 — 이제 지금 만든 번호가 아니면 틀린 것이다
   const wrong = await t.send({ type: 'check_code', field: 'phone', code: first === '123456' ? '654321' : '123456' });
   const failed = wrong.messages.at(-1)!;
-  assert.equal(failed.type === 'form' && failed.errors.phone, '인증번호가 맞지 않아요.');
+  assert.equal(failed.type === 'form' && failed.errors.phone, '인증번호가 맞지 않아요. 2번 더 시도할 수 있어요.', '남은 횟수를 함께 알린다');
+  assert.equal(failed.type === 'form' && failed.verify.phone.left, 2);
 
   // 다시 받으면 앞의 번호는 못 쓴다
   const second = shownCode(await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' }))!;
   if (second !== first) {
     const stale = await t.send({ type: 'check_code', field: 'phone', code: first! });
     const form = stale.messages.at(-1)!;
-    assert.equal(form.type === 'form' && form.errors.phone, '인증번호가 맞지 않아요.');
+    assert.match(String(form.type === 'form' && form.errors.phone), /^인증번호가 맞지 않아요\./);
   }
   const passed = await t.send({ type: 'check_code', field: 'phone', code: shownCode(t.view())! });
 
   const done = passed.messages.at(-1)!;
-  assert.deepEqual(done.type === 'form' && done.verify.phone, { sent: true, ok: true }, '인증을 마치면 인증번호는 더 내려오지 않는다');
+  const doneVerify = done.type === 'form' ? done.verify.phone : undefined;
+  assert.deepEqual([doneVerify?.sent, doneVerify?.ok, doneVerify?.testCode, doneVerify?.until], [true, true, undefined, undefined], '인증을 마치면 인증번호 · 유효 시각은 더 내려오지 않는다');
   const after = (await state()).msgs.findLast((m) => m.who === 'form')!.verify!.phone;
   assert.deepEqual([after.shown, after.code, after.until], [undefined, undefined, undefined]);
 });
@@ -324,7 +326,9 @@ test('인증번호만 받고 그만둔 폼에도 번호 원문이 남지 않는�
 
   const form = sent.messages.at(-1)!;
   assert.equal(form.type === 'form' && form.values.phone, '010-****-5678');
-  assert.deepEqual(form.type === 'form' && form.verify.phone, { sent: true, ok: false, testCode: shownCode(sent) });
+  const v = form.type === 'form' ? form.verify.phone : undefined;
+  assert.deepEqual([v?.sent, v?.ok, v?.testCode, v?.left], [true, false, shownCode(sent), 3]);
+  assert.ok((v?.until ?? 0) > Date.now(), '유효 시각(남은 시간 표시용)');
   assert.doesNotMatch(JSON.stringify((await store.session(t.id))!.state), /01012345678|1234-?5678/);
 });
 
@@ -338,7 +342,8 @@ test('인증번호를 받은 번호와 다른 번호를 내면 통과시키지 �
 
   const form = rejected.messages.at(-1)!;
   assert.equal(form.type === 'form' && form.errors.phone, '인증한 번호와 달라요. 번호를 확인하고 다시 인증해 주세요.');
-  assert.deepEqual(form.type === 'form' && form.verify.phone, { sent: false, ok: false }, '인증을 무른다');
+  const undone = form.type === 'form' ? form.verify.phone : undefined;
+  assert.deepEqual([undone?.sent, undone?.ok, undone?.until], [false, false, undefined], '인증을 무른다');
   assert.equal(rejected.wait?.type, 'form');
 });
 

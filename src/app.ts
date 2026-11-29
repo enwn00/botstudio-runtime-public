@@ -76,6 +76,10 @@ function sameSecret(given: unknown, expected: string): boolean {
 }
 
 /** 요청 본문을 입력으로 읽는다. 모양이 틀리면 사람이 읽을 문장(들)을 돌려준다. */
+/** 길이 상한에 걸린 입력 — 응답 문장을 「입력한 내용이 너무 깁니다」로 해서 화면이 고객에게 그대로 보여 줄 수 있게 한다 */
+const tooLong = (why: string): string[] => Object.assign([why], { tooLong: true });
+const inputFailure = (errors: string[]) => ((errors as { tooLong?: boolean }).tooLong ? '입력한 내용이 너무 깁니다. 줄여서 다시 보내 주세요.' : '입력의 모양이 맞지 않습니다.');
+
 export function parseInput(body: unknown): Input | string[] {
   const fields = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
   const textOf = (key: string): string | null => (typeof fields[key] === 'string' ? (fields[key] as string) : null);
@@ -84,7 +88,7 @@ export function parseInput(body: unknown): Input | string[] {
     case 'text': {
       const text = textOf('text');
       if (text === null) return ['text 에 보낼 말을 넣어 주세요.'];
-      if (text.length > MAX_TEXT_LENGTH) return [`한 번에 ${MAX_TEXT_LENGTH}자까지 보낼 수 있습니다.`];
+      if (text.length > MAX_TEXT_LENGTH) return tooLong(`한 번에 ${MAX_TEXT_LENGTH}자까지 보낼 수 있습니다.`);
       return { type: 'text', text };
     }
     case 'choice': {
@@ -98,10 +102,10 @@ export function parseInput(body: unknown): Input | string[] {
       if (!isTextMap) return ['values 는 항목 이름과 글자 값의 묶음이어야 합니다.'];
       // 값의 상한 — 폼 노드의 상한(form.ts FORM_LIMITS)과 같다. 대화 상태(DB) · 변수에 들어가는 값이라 요청 본문 상한보다 좁게 본다
       const entries = Object.entries(values as Record<string, string>);
-      if (entries.length > FORM_LIMITS.values) return [`한 번에 ${FORM_LIMITS.values}개 항목까지 낼 수 있습니다.`];
+      if (entries.length > FORM_LIMITS.values) return tooLong(`한 번에 ${FORM_LIMITS.values}개 항목까지 낼 수 있습니다.`);
       const long = entries.find(([, v]) => [...v].length > FORM_LIMITS.value);
-      if (long) return [`「${long[0].slice(0, 40)}」 값은 ${FORM_LIMITS.value}자까지입니다.`];
-      if (Buffer.byteLength(JSON.stringify(values)) > FORM_LIMITS.valueBytes) return [`낸 값이 모두 합쳐 ${FORM_LIMITS.valueBytes / 1024}KB 를 넘습니다.`];
+      if (long) return tooLong(`「${long[0].slice(0, 40)}」 값은 ${FORM_LIMITS.value}자까지입니다.`);
+      if (Buffer.byteLength(JSON.stringify(values)) > FORM_LIMITS.valueBytes) return tooLong(`낸 값이 모두 합쳐 ${FORM_LIMITS.valueBytes / 1024}KB 를 넘습니다.`);
       return { type: 'form', values: values as Record<string, string> };
     }
     case 'form_exit':
@@ -110,14 +114,14 @@ export function parseInput(body: unknown): Input | string[] {
       const field = textOf('field');
       const phone = textOf('phone');
       if (field === null || phone === null) return ['field 와 phone 을 넣어 주세요.'];
-      if (field.length > 64 || phone.length > 30) return ['field · phone 이 너무 깁니다.'];
+      if (field.length > 64 || phone.length > 30) return tooLong('field · phone 이 너무 깁니다.');
       return { type: 'send_code', field, phone };
     }
     case 'check_code': {
       const field = textOf('field');
       const code = textOf('code');
       if (field === null || code === null) return ['field 와 code 를 넣어 주세요.'];
-      if (field.length > 64 || code.length > 12) return ['field · code 가 너무 깁니다.'];
+      if (field.length > 64 || code.length > 12) return tooLong('field · code 가 너무 깁니다.');
       return { type: 'check_code', field, code };
     }
     case 'pick': {
@@ -295,7 +299,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     internal.post<{ Params: { sessionId: string } }>('/preview/sessions/:sessionId/input', async (request, reply) => {
       const body = bodyOf(request.body);
       const input = parseInput(body.input);
-      if (Array.isArray(input)) return fail(reply, 422, '입력의 모양이 맞지 않습니다.', input);
+      if (Array.isArray(input)) return fail(reply, 422, inputFailure(input), input);
       const toolResults = toolResultsOf(body.toolResults);
       if (!toolResults) return fail(reply, 422, 'toolResults 는 도구 이름과 결과 이름의 묶음이어야 합니다.');
       const record = previews.get(request.params.sessionId);
@@ -321,7 +325,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const errors = snapshotErrors(body.snapshot, { preview: true });
       if (errors.length) return fail(reply, 422, '미리보기 스냅샷의 모양이 맞지 않습니다.', errors);
       const node = body.node as GNode | undefined;
-      if (!node || typeof node !== 'object' || !['list', 'web'].includes(String(node.type)) || typeof node.cfg !== 'object' || node.cfg === null) return fail(reply, 422, 'node 는 목록 · 웹 콘텐츠 노드여야 합니다({ type, cfg }).');
+      if (!node || typeof node !== 'object' || !['list', 'web', 'form'].includes(String(node.type)) || typeof node.cfg !== 'object' || node.cfg === null) return fail(reply, 422, 'node 는 목록 · 웹 콘텐츠 · 입력 폼 노드여야 합니다({ type, cfg }).');
       const vars = typeof body.vars === 'object' && body.vars !== null && !Array.isArray(body.vars) ? body.vars as Record<string, unknown> : {};
       const snapshot = body.snapshot as Snapshot;
       const one: GNode = { id: String(node.id || 'preview'), type: node.type, title: String(node.title || '미리보기'), cfg: node.cfg, x: 0, y: 0 };
@@ -449,7 +453,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
 
     v1.post<{ Params: { sessionId: string } }>('/sessions/:sessionId/input', async (request, reply) => {
       const input = parseInput(request.body);
-      if (Array.isArray(input)) return fail(reply, 422, '입력의 모양이 맞지 않습니다.', input);
+      if (Array.isArray(input)) return fail(reply, 422, inputFailure(input), input);
       const record = await store.session(request.params.sessionId);
       if (!record) return fail(reply, 404, '대화를 찾을 수 없어요. 새로 시작해 주세요.');
       const snapshot = await store.release(record.botId, record.release);
