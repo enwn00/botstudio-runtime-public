@@ -68,13 +68,17 @@ export function fillTemplate(tree: TNode[], row: Record<string, string>, vars: R
   return build(tree);
 }
 
-/** 범위를 묶은 CSS. 검사에 걸리면 null(그 목록은 기본 모양으로만 그린다) */
-export function scopeCss(css: string, scope: string): string | null {
+/**
+ * 범위를 묶은 CSS. 검사에 걸리면 null(그 목록 · 웹 콘텐츠는 기본 모양으로만 그린다).
+ * kind 'lst' 는 목록 상자 [data-lst="범위"](.lst 는 상자 자신), 'web' 은 웹 콘텐츠 카드 · 시트 [data-web="범위"](.web 은 상자 자신)
+ */
+export function scopeCss(css: string, scope: string, kind: 'lst' | 'web' = 'lst'): string | null {
   if (!css.trim()) return '';
-  if (cssErrors(css).length) return null;
+  if (cssErrors(css, kind).length) return null;
   const blocks = parseCss(stripCssComments(css)!) as CssBlock[];
-  const box = `[data-lst="${scope}"]`;
-  const one = (sel: string) => (/^\.lst(?![A-Za-z0-9_-])/.test(sel) ? box + sel.slice(4) : `${box} ${sel}`);
+  const box = `[data-${kind}="${scope}"]`;
+  const self = new RegExp(`^\\.${kind}(?![A-Za-z0-9_-])`);
+  const one = (sel: string) => (self.test(sel) ? box + sel.slice(kind.length + 1) : `${box} ${sel}`);
   // 채팅창 글자 크기(스킨)를 따라 커지게 — px 로 적은 글자 크기에 배율을 곱한다(이미지 · 여백은 그대로)
   const body = (b: string) => b.trim().replace(/font-size\s*:\s*([0-9]*\.?[0-9]+)px/gi, 'font-size: calc($1px * var(--lst-fs, 1))');
   const write = (list: CssBlock[]): string => list.map((b) => (b.kind === 'group'

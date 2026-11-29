@@ -61,7 +61,7 @@ export type ViewMessage =
    * 웹 콘텐츠 — 노드가 실행될 때 한 번 가져와 정리한 본문(정리된 나무). ok 가 거짓이면 「불러오지 못했어요」 카드(failText · 원문 링크).
    * display 가 sheet 면 화면은 입구 카드(site · title · lead · cover · [자세히 보기])를 남기고 본문은 전체 화면 시트로 연다(open 이 auto 면 새로 온 것만 바로)
    */
-  | { index: number; type: 'web'; ok: boolean; title: string; desc?: string; site?: string; url?: string; body: Rich[]; truncated: boolean; fold: boolean; display: 'card' | 'sheet'; open: 'button' | 'auto'; cover?: string; lead: string; failText?: string; compacted?: boolean }
+  | { index: number; type: 'web'; ok: boolean; title: string; desc?: string; site?: string; url?: string; body: Rich[]; truncated: boolean; fold: boolean; display: 'card' | 'sheet'; open: 'button' | 'auto'; cover?: string; lead: string; failText?: string; compacted?: boolean; scope?: string; css?: string }
   | { index: number; type: 'list'; title: string; layout: ListLayout; cols: number; fold: number; pick: ListPick; scope: string; css: string; cards: Rich[][]; names: string[]; links?: string[]; chosen: number | null; done: boolean; compacted?: boolean };
 
 export interface View {
@@ -233,6 +233,8 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
           index, type: 'web', ok: w.ok, title: w.title, ...(w.desc ? { desc: w.desc } : {}), ...(w.site ? { site: w.site } : {}), ...(w.url ? { url: w.url } : {}),
           body: signRich(w.body, offline), truncated: w.truncated, fold: w.fold, display: w.display, open: w.open, ...(cover ? { cover } : {}), lead: w.lead,
           ...(w.ok ? {} : { failText: w.failText }), ...(w.compacted ? { compacted: true } : {}),
+          // 노드 CSS(범위를 묶은 것) — 카드 · 시트 상자의 data-web 이 scope 다. url(https://…) 은 대신 받기 주소로
+          ...(w.css && w.scope ? { scope: w.scope, css: signCss(w.css, offline) } : {}),
         });
         return;
       }

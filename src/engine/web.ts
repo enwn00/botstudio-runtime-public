@@ -1,6 +1,7 @@
-// 웹 콘텐츠 노드의 설정 — 가져오는 곳 둘(페이지 링크 / 붙여 넣은 HTML) + 보여 줄 영역(CSS 선택자) + 카드 표시.
+// 웹 콘텐츠 노드의 설정 — 가져오는 곳 둘(페이지 링크 / 붙여 넣은 HTML) + 보여 줄 영역(CSS 선택자) + 카드 표시 + 이 노드만의 CSS.
 // 대화 실행 서비스(엔진)와 관리자 편집기(검사 · 설정 창)가 같이 쓴다 — botstudio-admin/src/lib/web.ts 에 같은 사본이 있다(check-shared-code.sh).
 // 설계 서비스(WebRules.php)가 같은 상한 · 거부 규칙으로 저장을 막는다. 가져오기 · 정리는 대화 실행 서비스(render/web.ts)에서만 한다.
+import { cssErrors } from './list.ts';
 import type { Cfg } from './types.ts';
 
 export interface WebSpec {
@@ -24,9 +25,15 @@ export interface WebSpec {
   /** 시트를 버튼을 눌러서 / 도착하면 자동으로 */
   open: 'button' | 'auto';
   failText: string;
+  /**
+   * 이 노드의 카드 · 시트에만 적용하는 CSS(목록 노드의 CSS 와 같은 검사 · 범위 묶기). 비우면 기본 모양.
+   * 채우면 영역 안의 class 를 남기고, class 가 있는 div · section · span 같은 틀도 벗기지 않는다 — 그 class 로 꾸밀 수 있게.
+   * .web 은 카드 · 시트 상자 자신, 그 밖의 선택자는 상자 안(.web-x · .web-btn · .web-sheet-title 같은 틀 부분 포함)
+   */
+  css: string;
 }
 
-export const WEB_LIMITS = { url: 1000, html: 20_000, selector: 200, title: 100, desc: 200, failText: 200, cfgBytes: 60 * 1024 } as const;
+export const WEB_LIMITS = { url: 1000, html: 20_000, selector: 200, title: 100, desc: 200, failText: 200, css: 8000, cfgBytes: 60 * 1024 } as const;
 export const DEFAULT_FAIL_TEXT = '내용을 불러오지 못했어요.';
 
 const str = (v: unknown): string => (v === null || v === undefined || typeof v === 'object' ? '' : String(v));
@@ -45,6 +52,7 @@ export function webSpec(c: Cfg): WebSpec {
     display: c.display === 'sheet' ? 'sheet' : 'card',
     open: c.open === 'auto' ? 'auto' : 'button',
     failText: str(c.failText),
+    css: str(c.css),
   };
 }
 
@@ -89,6 +97,8 @@ export function webCfgErrors(c: Cfg, T: string): string[] {
   if (spec.failText.length > L.failText) out.push(`${T}: 불러오지 못했을 때 문구는 ${L.failText}자까지입니다`);
   if (c.display !== undefined && c.display !== 'card' && c.display !== 'sheet') out.push(`${T}: 표시 방식은 「대화창 카드」 · 「전체 화면 시트」 중 하나여야 합니다`);
   if (c.open !== undefined && c.open !== 'button' && c.open !== 'auto') out.push(`${T}: 열리는 방식은 「버튼을 눌러서」 · 「도착하면 자동으로」 중 하나여야 합니다`);
+  // 상한(8,000자)은 목록 CSS 와 같다 — cssErrors 가 길이도 본다
+  out.push(...cssErrors(spec.css, 'web').map((e) => `${T}: ${e}`));
   if (new TextEncoder().encode(JSON.stringify(c)).length > L.cfgBytes) out.push(`${T}: 웹 콘텐츠 설정이 ${L.cfgBytes / 1024}KB 를 넘습니다`);
   return out;
 }

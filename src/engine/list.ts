@@ -332,13 +332,16 @@ export function parseCss(css: string, depth = 0): CssBlock[] | string {
   return blocks;
 }
 
+/** CSS 를 묶는 상자 — 'lst' 목록 상자(.lst), 'web' 웹 콘텐츠 카드 · 시트(.web) */
+export type CssBox = 'lst' | 'web';
+
 /**
- * 상자 선택자(.lst 로 시작)에서 상자 자신을 가리키는 첫 덩어리가 끝난 뒤의 결합자. 괄호 · 대괄호의 깊이를 세어
+ * 상자 선택자(.lst · .web 로 시작)에서 상자 자신을 가리키는 첫 덩어리가 끝난 뒤의 결합자. 괄호 · 대괄호의 깊이를 세어
  * :not(.a .b) · :is(.x, .y) 처럼 가짜 클래스 인자 안의 공백 · 쉼표 · 결합자를 덩어리의 끝으로 보지 않는다
  */
-export function boxCombinator(sel: string): string | null {
-  if (!/^\.lst(?![A-Za-z0-9_-])/.test(sel)) return null;
-  let depth = 0, i = 4;
+export function boxCombinator(sel: string, box: CssBox = 'lst'): string | null {
+  if (!new RegExp(`^\\.${box}(?![A-Za-z0-9_-])`).test(sel)) return null;
+  let depth = 0, i = box.length + 1;
   for (; i < sel.length; i++) {
     const ch = sel[i];
     if (ch === '(' || ch === '[') depth++;
@@ -350,16 +353,16 @@ export function boxCombinator(sel: string): string | null {
 }
 
 /** 선택자 하나의 오류 — 상자 밖을 가리키는 선택자(+ · ~ 로 상자의 이웃, 앞에 붙은 결합자)는 받지 않는다 */
-function selectorError(sel: string): string | null {
+function selectorError(sel: string, box: CssBox): string | null {
   if (!sel) return '빈 선택자가 있습니다';
   if (/^[>+~]/.test(sel)) return `선택자 「${sel}」 앞에 결합자(> + ~)를 쓸 수 없습니다`;
-  const next = boxCombinator(sel);
-  if (next === '+' || next === '~') return `선택자 「${sel}」는 목록 상자 밖(이웃)을 가리킵니다`;
+  const next = boxCombinator(sel, box);
+  if (next === '+' || next === '~') return `선택자 「${sel}」는 ${box === 'lst' ? '목록' : '웹 콘텐츠'} 상자 밖(이웃)을 가리킵니다`;
   return null;
 }
 
 /** 관리자 CSS 의 오류 — 주석을 걷어 낸 뒤 본다. 대소문자 · 공백 · 줄바꿈 변형도 막는다 */
-export function cssErrors(css: string): string[] {
+export function cssErrors(css: string, box: CssBox = 'lst'): string[] {
   const out: string[] = [];
   if (css.length > LIST_LIMITS.css) out.push(`CSS 는 ${LIST_LIMITS.css.toLocaleString()}자까지 쓸 수 있습니다`);
   const text = stripCssComments(css);
@@ -378,7 +381,7 @@ export function cssErrors(css: string): string[] {
   if (typeof blocks === 'string') return [blocks];
   const walk = (list: CssBlock[]) => list.forEach((b) => {
     if (b.kind === 'group') walk(b.rules);
-    else b.selectors.forEach((sel) => { const e = selectorError(sel); if (e) out.push(e); });
+    else b.selectors.forEach((sel) => { const e = selectorError(sel, box); if (e) out.push(e); });
   });
   walk(blocks);
   return [...new Set(out)];

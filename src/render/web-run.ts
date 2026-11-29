@@ -19,7 +19,7 @@ export function readRenderMessage(m: unknown): { page: RenderedPage } | { error:
   return { error: String(got.error ?? '까닭 모름').slice(0, 120) };
 }
 
-export async function runRenderPage(input: { html: string; selector: string; base?: string; images: boolean; title: string }): Promise<RenderedPage> {
+export async function runRenderPage(input: { html: string; selector: string; base?: string; images: boolean; title: string; classes?: boolean }): Promise<RenderedPage> {
   const depth = nestingDepth(input.html);
   if (depth > MAX_NESTING) throw new RenderError(`문서가 너무 깊게 겹쳐 있음(${depth.toLocaleString()}겹 > ${MAX_NESTING.toLocaleString()}겹)`);
   const worker = new Worker(new URL('./web-worker.ts', import.meta.url), { workerData: input, resourceLimits: { maxOldGenerationSizeMb: 256, stackSizeMb: 8 } });

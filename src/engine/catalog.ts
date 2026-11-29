@@ -299,7 +299,7 @@ export function defaultCfg(type: NodeType): Cfg {
     case 'handoff': return { message: '상담사에게 연결할게요.', pass: [] };
     case 'doc': return { sources: [] };
     // 웹 콘텐츠 — 주소 · 영역은 설정 창에서 정한다. 원문 보기 · 긴 글 접기 · 이미지는 켜고, 대화창 카드로
-    case 'web': return { from: 'url', url: '', html: '', selector: '', title: '', desc: '', showSource: true, fold: true, images: true, display: 'card', open: 'button', failText: '' };
+    case 'web': return { from: 'url', url: '', html: '', selector: '', title: '', desc: '', showSource: true, fold: true, images: true, display: 'card', open: 'button', failText: '', css: '' };
     default: return {};
   }
 }

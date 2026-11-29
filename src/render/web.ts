@@ -5,6 +5,8 @@
 //   통째로 지움   script style noscript iframe(유튜브 빼고) object embed svg canvas form input button select textarea nav header footer aside template link meta video audio
 //   남기는 태그   p br h1~h4 ul ol li strong b em i u a img table thead tbody tr th td blockquote pre code hr — 그 밖(div span section …)은 태그만 벗기고 내용은 남긴다
 //   남기는 속성   a[href](http(s) · 화면이 새 창 · noopener 로 연다) · img[src alt](http(s) — 실행 서비스가 대신 받는다). 그 밖은 모두 지운다
+//   노드 CSS      노드에 CSS 를 적었으면(classes) 남기는 태그의 class(이름 꼴만 · 10개까지)도 남기고, class 가 있는 틀(div · section · article · main · figure · dl · dt · dd → div,
+//                span · small → span)은 벗기지 않는다 — 노드의 CSS 로 꾸밀 수 있게. 잡음 · 지우는 태그 규칙은 같다
 //   주소         상대 주소는 원문 주소 기준으로 절대 주소로. 쓸 수 없는 주소의 링크는 글자만 남기고, 글자 없는 링크(아이콘 버튼)는 통째로 지운다
 //   잡음         div section ul aside 의 class · id 에 공유 · 광고 · 댓글 같은 낱말이 있으면 통째로 지운다(낱말 경계 기준)
 //   유튜브       embed 틀은 영상 ID 만 뽑아 섬네일(누르면 재생)로
@@ -23,6 +25,10 @@ const VOID = new Set(['br', 'img', 'hr']);
 const INLINE = new Set(['strong', 'b', 'em', 'i', 'u', 'a', 'code', 'br', 'img']);
 const BLOCK = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'ul', 'ol', 'li', 'table', 'blockquote', 'pre', 'hr', 'div', 'section', 'article', 'main', 'figure', 'tr', 'dl', 'dd', 'dt']);
 const NOISE_HOLDERS = new Set(['div', 'section', 'ul', 'aside']);
+/** 노드 CSS 가 있을 때 class 가 있으면 벗기지 않는 틀 → 남길 태그 */
+const FRAME: Record<string, 'div' | 'span'> = { div: 'div', section: 'div', article: 'div', main: 'div', figure: 'div', figcaption: 'div', dl: 'div', dt: 'div', dd: 'div', span: 'span', small: 'span' };
+/** class — 이름 꼴(영문 · 숫자 · _ · -)만, 10개까지(목록 틀 · 화면의 classOf 와 같은 규칙) */
+const classOf = (v: string | undefined): string => (v ?? '').split(/\s+/).filter((x) => /^[A-Za-z_][A-Za-z0-9_-]{0,40}$/.test(x)).slice(0, 10).join(' ');
 const NOISE = /(^|[^a-z0-9])(share|sns|social|bookmark|advert|ads?|banner|breadcrumb|pagination|paging|related|comments?|reply|replies|copyright)([^a-z0-9]|$)/i;
 
 export const WEB_TEXT_LIMIT = 12_000;
@@ -125,7 +131,7 @@ export function youtubeIdOf(url: string): string | null {
 const ytNode = (id: string): Rich => ({ t: 'yt', a: { id, thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` } });
 
 /* ── 정리 ── */
-export interface CleanOptions { base?: string; images: boolean; title?: string }
+export interface CleanOptions { base?: string; images: boolean; title?: string; /** 노드 CSS 가 있어 class 와 class 달린 틀을 남긴다 */ classes?: boolean }
 export interface Cleaned { body: Rich[]; text: string; truncated: boolean }
 
 const absolute = (raw: string | undefined, base?: string): string | null => {
@@ -170,14 +176,22 @@ function cleanNodes(nodes: P5[], o: CleanOptions, inPre: boolean, depth = 0): Ri
     if (tag === 'img') {
       if (!o.images) continue;
       const src = absolute(attr(n, 'src') ?? attr(n, 'data-src'), o.base);
-      if (src) out.push({ t: 'img', a: { src, alt: (attr(n, 'alt') ?? '').slice(0, 200) } });
+      const cls = o.classes ? classOf(attr(n, 'class')) : '';
+      if (src) out.push({ t: 'img', a: { src, alt: (attr(n, 'alt') ?? '').slice(0, 200), ...(cls ? { class: cls } : {}) } });
       continue;
     }
     if (tag === 'a') {
       const href = absolute(attr(n, 'href'), o.base);
       const hasText = !!richTextOf(kids);
       if (!href) { if (hasText) out.push(...kids.filter((k) => typeof k === 'string' || k.t !== 'img')); continue; } // 쓸 수 없는 주소 — 글자만, 아이콘뿐이면 통째로 지움
-      if (kids.length) out.push({ t: 'a', a: { href }, c: kids });
+      const cls = o.classes ? classOf(attr(n, 'class')) : '';
+      if (kids.length) out.push({ t: 'a', a: { href, ...(cls ? { class: cls } : {}) }, c: kids });
+      continue;
+    }
+    const cls = o.classes ? classOf(attr(n, 'class')) : '';
+    if (!KEEP.has(tag) && cls && FRAME[tag]) {
+      // 노드 CSS 로 꾸밀 틀 — 글 · 이미지가 있을 때만 남긴다
+      if (richTextOf(kids) || kids.some((k) => typeof k !== 'string' && (k.t === 'img' || k.t === 'yt'))) out.push({ t: FRAME[tag], a: { class: cls }, c: kids });
       continue;
     }
     if (!KEEP.has(tag)) {
@@ -188,11 +202,11 @@ function cleanNodes(nodes: P5[], o: CleanOptions, inPre: boolean, depth = 0): Ri
       } else out.push(...kids);
       continue;
     }
-    if (VOID.has(tag)) { out.push({ t: tag }); continue; }
+    if (VOID.has(tag)) { out.push(cls ? { t: tag, a: { class: cls } } : { t: tag }); continue; }
     // 내용이 없는 요소는 지운다(표의 칸은 남긴다)
     if (!kids.length && !['td', 'th'].includes(tag)) continue;
     if (!['td', 'th', 'tr', 'thead', 'tbody', 'table'].includes(tag) && !richTextOf(kids) && !kids.some((k) => typeof k !== 'string' && (k.t === 'img' || k.t === 'yt'))) continue;
-    out.push({ t: tag, c: kids });
+    out.push(cls ? { t: tag, a: { class: cls }, c: kids } : { t: tag, c: kids });
   }
   return out;
 }
@@ -271,9 +285,9 @@ export function nestingDepth(html: string): number {
 export interface RenderedPage { found: boolean; title: string; image: string; usedFallback: boolean; body: Rich[]; text: string; truncated: boolean }
 
 /** 페이지 하나를 읽고 보여 줄 부분을 정리한다(작업 스레드 안에서 돈다 — web-run.ts) */
-export function renderPage({ html, selector, base, images, title }: { html: string; selector: string; base?: string; images: boolean; title: string }): RenderedPage {
+export function renderPage({ html, selector, base, images, title, classes = false }: { html: string; selector: string; base?: string; images: boolean; title: string; classes?: boolean }): RenderedPage {
   const page = readPage(html, selector, base);
   if (!page.region) return { found: false, title: page.title, image: page.image, usedFallback: page.usedFallback, body: [], text: '', truncated: false };
-  const cleaned = cleanRegion(page.region, { base, images, title: title || page.title });
+  const cleaned = cleanRegion(page.region, { base, images, title: title || page.title, classes });
   return { found: true, title: page.title, image: page.image, usedFallback: page.usedFallback, ...cleaned };
 }
