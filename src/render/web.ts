@@ -26,6 +26,12 @@ const NOISE_HOLDERS = new Set(['div', 'section', 'ul', 'aside']);
 const NOISE = /(^|[^a-z0-9])(share|sns|social|bookmark|advert|ads?|banner|breadcrumb|pagination|paging|related|comments?|reply|replies|copyright)([^a-z0-9]|$)/i;
 
 export const WEB_TEXT_LIMIT = 12_000;
+/**
+ * 겹침 깊이의 상한. parse5 는 깊게 겹친 문서에서 깊이의 제곱으로 느려지므로(2,000겹 33ms · 50,000겹 13초) 읽기 전에 재서 넘으면 읽지 않는다.
+ * 보통 페이지는 수십 겹이다. 걷기는 이 깊이를 넘는 곳의 글을 평평하게 모은다
+ */
+export const MAX_NESTING = 1_500;
+export const MAX_WALK_DEPTH = 400;
 export const WEB_TREE_BYTES = 40 * 1024;
 
 const attr = (n: P5, name: string) => n.attrs?.find((a) => a.name === name)?.value;
@@ -86,16 +92,19 @@ function matchSteps(n: P5, steps: Step[], i = steps.length - 1): boolean {
   if (i === 0) return true;
   let p = n.parentNode;
   if (steps[i].combinator === '>') return !!p && matchSteps(p, steps, i - 1);
-  for (; p; p = p.parentNode) if (matchSteps(p, steps, i - 1)) return true;
+  // 조상은 정해 둔 깊이까지만 본다(겹침이 깊은 문서에서 단계마다 끝까지 오르지 않게)
+  for (let up = 0; p && up < MAX_WALK_DEPTH; p = p.parentNode, up++) if (matchSteps(p, steps, i - 1)) return true;
   return false;
 }
 
-/** 문서 차례로 처음 맞는 요소 */
+/** 문서 차례로 처음 맞는 요소 — 되부르지 않고 쌓아 두며 걷는다(깊게 겹친 문서에서 스택이 넘치지 않게) */
 function findFirst(root: P5, test: (n: P5) => boolean): P5 | null {
-  for (const c of root.childNodes ?? []) {
+  const stack: P5[] = [...(root.childNodes ?? [])].reverse();
+  while (stack.length) {
+    const c = stack.pop()!;
     if (test(c)) return c;
-    const hit = findFirst(c.nodeName === 'template' && c.content ? c.content : c, test);
-    if (hit) return hit;
+    const kids = (c.nodeName === 'template' && c.content ? c.content : c).childNodes ?? [];
+    for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
   }
   return null;
 }
@@ -127,8 +136,23 @@ const absolute = (raw: string | undefined, base?: string): string | null => {
 /** 나무의 글자(띄어 쓰기로 이음) */
 export const richTextOf = (nodes: Rich[]): string => nodes.map((n) => (typeof n === 'string' ? n : n.t === 'br' ? '\n' : richTextOf(n.c ?? []))).join(' ').replace(/\s+/g, ' ').trim();
 
-function cleanNodes(nodes: P5[], o: CleanOptions, inPre: boolean): Rich[] {
+/** 깊이 상한을 넘은 곳 — 태그는 버리고 글만 이어 붙인다(되부르지 않음) */
+function flatText(nodes: P5[]): string {
+  const parts: string[] = [];
+  const stack = [...nodes].reverse();
+  while (stack.length) {
+    const n = stack.pop()!;
+    if (n.nodeName === '#text') { parts.push(n.value ?? ''); continue; }
+    if (DROP.has(tagOf(n))) continue;
+    const kids = n.childNodes ?? [];
+    for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function cleanNodes(nodes: P5[], o: CleanOptions, inPre: boolean, depth = 0): Rich[] {
   const out: Rich[] = [];
+  if (depth > MAX_WALK_DEPTH) { const t = flatText(nodes); return t ? [t] : []; }
   for (const n of nodes) {
     if (n.nodeName === '#text') {
       const v = inPre ? n.value ?? '' : (n.value ?? '').replace(/\s+/g, ' ');
@@ -142,7 +166,7 @@ function cleanNodes(nodes: P5[], o: CleanOptions, inPre: boolean): Rich[] {
     if (tag === 'iframe') { const id = youtubeIdOf(attr(n, 'src') ?? ''); if (id) out.push(ytNode(id)); continue; }
     if (DROP.has(tag)) continue;
     if (NOISE_HOLDERS.has(tag) && NOISE.test(`${attr(n, 'class') ?? ''} ${attr(n, 'id') ?? ''}`)) continue;
-    const kids = VOID.has(tag) ? [] : cleanNodes(n.childNodes ?? [], o, inPre || tag === 'pre');
+    const kids = VOID.has(tag) ? [] : cleanNodes(n.childNodes ?? [], o, inPre || tag === 'pre', depth + 1);
     if (tag === 'img') {
       if (!o.images) continue;
       const src = absolute(attr(n, 'src') ?? attr(n, 'data-src'), o.base);
@@ -225,4 +249,31 @@ export function readPage(html: string, selector: string, base?: string): ReadPag
     if (hit) return { region: hit, title, image, usedFallback: !!selector };
   }
   return { region: parseFragment(html) as unknown as P5, title, image, usedFallback: !!selector };
+}
+
+/**
+ * 겹침 깊이를 읽지 않고 잰다(태그만 훑음, 문서 길이에 비례). 저절로 닫히는 태그(p · li · td 등)와 빈 태그는 세지 않는다 —
+ * 닫지 않고 쓰는 옛 페이지가 깊게 잡히지 않게. 대략의 값이지만 「너무 깊다」를 가르는 데는 충분하다
+ */
+const SELF_CLOSING = new Set([...VOID, 'p', 'li', 'dt', 'dd', 'tr', 'td', 'th', 'thead', 'tbody', 'tfoot', 'option', 'optgroup', 'colgroup', 'col', 'rp', 'rt', 'meta', 'link', 'input', 'source', 'wbr', 'area', 'base', 'embed', 'param', 'track', 'html', 'head', 'body']);
+export function nestingDepth(html: string): number {
+  let depth = 0, max = 0;
+  for (const m of html.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)[^>]*?(\/?)>/g)) {
+    const tag = m[2].toLowerCase();
+    if (SELF_CLOSING.has(tag) || m[3]) continue;
+    if (m[1]) depth = Math.max(0, depth - 1);
+    else if (++depth > max) max = depth;
+  }
+  return max;
+}
+
+/** 읽고 정리한 결과 — 작업 스레드가 돌려준다(나무는 글자 · 객체뿐이라 그대로 넘어온다) */
+export interface RenderedPage { found: boolean; title: string; image: string; usedFallback: boolean; body: Rich[]; text: string; truncated: boolean }
+
+/** 페이지 하나를 읽고 보여 줄 부분을 정리한다(작업 스레드 안에서 돈다 — web-run.ts) */
+export function renderPage({ html, selector, base, images, title }: { html: string; selector: string; base?: string; images: boolean; title: string }): RenderedPage {
+  const page = readPage(html, selector, base);
+  if (!page.region) return { found: false, title: page.title, image: page.image, usedFallback: page.usedFallback, body: [], text: '', truncated: false };
+  const cleaned = cleanRegion(page.region, { base, images, title: title || page.title });
+  return { found: true, title: page.title, image: page.image, usedFallback: page.usedFallback, ...cleaned };
 }
