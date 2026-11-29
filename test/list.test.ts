@@ -183,6 +183,8 @@ test('옛 설정 — 출구 · 모양 · 동작이 그대로다(고른 번호만
   const legacy = { source: 'reservations', title: '바꿀 예약을 골라 주세요', columns: ['when', 'branch', 'room', 'status'], saveTo: 'selected_reservation_no' };
   assert.deepEqual(listPorts(legacy), ['고름', '0건']);
   assert.deepEqual(listPorts(defaultCfg('list')), ['고름', '0건', '불러오지 못함'], '새 목록 노드는 「불러오지 못함」 출구가 있다');
+  assert.deepEqual(listPorts({ ...defaultCfg('list'), from: 'manual' }), ['고름'], '직접 입력은 비거나 불러오지 못할 수 없어 그 출구가 없다');
+  assert.deepEqual(listPorts({ ...defaultCfg('list'), from: 'manual', pick: 'link' }), ['다음']);
   const t = await talk((await serve(snapWith(legacy, '{selected_reservation_no}|{picked_no}'))).app);
   const list = listOf(t.view())!;
   assert.equal(list.title, '바꿀 예약을 골라 주세요');

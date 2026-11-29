@@ -52,7 +52,7 @@ export const LIST_LIMITS = {
 } as const;
 export const LIST_LAYOUTS: ListLayout[] = ['vertical', 'carousel', 'grid'];
 export const LAYOUT_LABELS: Record<ListLayout, string> = { vertical: '세로 목록', carousel: '가로로 넘기기', grid: '바둑판' };
-export const FIELD_TYPE_LABELS: Record<FieldType, string> = { text: '글자', number: '숫자', image: '이미지(https 주소)', link: '링크(주소)' };
+export const FIELD_TYPE_LABELS: Record<FieldType, string> = { text: '글자', number: '숫자', image: '이미지(주소)', link: '링크(주소)' };
 /** 고정 접기 — 세로 목록은 처음 5개 + 5개씩, 바둑판은 처음 3줄 + 3줄씩, 가로로 넘기기는 접지 않는다 */
 export const foldOf = (layout: ListLayout, cols: number): number => (layout === 'vertical' ? 5 : layout === 'grid' ? cols * 3 : 0);
 
@@ -173,6 +173,8 @@ export function listSpec(c: Cfg, columnsOf: (source: string) => [string, string]
 /** 노드의 출구 — 고르면 「고름」, 보여 주기만 하면 「다음」. 비었으면 「0건」, 원본이 배열이 아니면(failExit 일 때) 「불러오지 못함」 */
 export function listPorts(c: Cfg): string[] {
   const pick = typeof c.html === 'string' && (c.pick === 'none' || c.pick === 'link') ? '다음' : '고름';
+  // 직접 입력은 항목이 늘 1~20개라(저장 규칙) 비거나 불러오지 못할 수 없다 — 그 출구를 두지 않는다
+  if (typeof c.html === 'string' && c.from === 'manual') return [pick];
   return [pick, '0건', ...(typeof c.html === 'string' && c.failExit === true ? ['불러오지 못함'] : [])];
 }
 
