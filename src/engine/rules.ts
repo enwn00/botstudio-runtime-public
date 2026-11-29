@@ -3,7 +3,7 @@
 import { ENDABLE, LIST_COLUMNS, listColumnsOf, partById, portTone, portsOf } from './catalog.ts';
 import { listCfgErrors, listSpec, listVars, templateTokens } from './list.ts';
 import { webCfgErrors } from './web.ts';
-import { NO, PICK_TYPES, YES, derivedVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
+import { NO, PICK_TYPES, YES, checkVars, derivedVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
 import { evalRow, type CondRow } from './cond.ts';
 import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
 import { eulreul, euro, iga } from './josa.ts';
@@ -33,13 +33,15 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
       const mf = bot?.flows.find((f) => f.id === c.module && f.kind === '모듈');
       return mf ? mf.graph.nodes.filter((x) => x.type !== 'module' && x.type !== 'start').flatMap((x) => varsProduced(x, bot)) : [];
     }
-    case 'form':
-      // 항목의 저장 이름과, 항목이 함께 만드는 변수(표시명 · 날짜 YYYY-MM-DD · 상세주소 · 우편번호 · 인증 여부 · 가린 값)
-      return formSpec(c).fields.flatMap((f) => {
+    case 'form': {
+      // 항목의 저장 이름과, 항목이 함께 만드는 변수(표시명 · 날짜 YYYY-MM-DD · 상세주소 · 우편번호 · 인증 여부 · 가린 값), 제출 시 검증이 받는 변수
+      const spec = formSpec(c);
+      return [...spec.fields.flatMap((f) => {
         const choice = PICK_TYPES.includes(f.type) || f.type === 'consent';
         const own: Produced = { key: f.key, label: f.label, type: choice ? 'choice' : f.type === 'number' ? 'number' : 'text', options: f.type === 'consent' ? [YES, NO] : PICK_TYPES.includes(f.type) ? f.choices.map((o) => o.value) : undefined };
         return [own, ...derivedVars(f).map((d): Produced => ({ key: d.key, label: `${f.label} ${d.label}`, type: d.key.endsWith('_verified') ? 'choice' : 'text', ...(d.key.endsWith('_verified') ? { options: [YES, NO] } : d.key.endsWith('_label') ? { options: [...new Set(f.choices.map((o) => o.label))] } : {}) }))];
-      });
+      }), ...checkVars(spec).map((d): Produced => ({ key: d.key, label: d.label, type: 'text' }))];
+    }
     case 'choice': return c.saveTo ? [{ key: c.saveTo, label: '고른 보기', type: 'choice', options: (c.options || []).map((o: { label: string }) => o.label) }] : [];
     case 'tool': { const p = partById(c.part); return p ? p.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })) : []; }
     case 'list': return listVars(listSpec(c, listColumnsOf));
@@ -56,7 +58,15 @@ export function varsUsed(n: GNode): { key: string; where: string }[] {
   switch (n.type) {
     case 'tool': return Object.entries(c.inputs || {}).filter(([, v]) => v).map(([k, v]) => ({ key: v as string, where: `입력 「${k}」` }));
     case 'condition': return (c.branches || []).flatMap((b: { name: string; rows: { target: string }[] }) => b.rows.filter((r) => r.target).map((r) => ({ key: r.target, where: `조건 「${b.name}」` })));
-    case 'form': return (c.fields || []).filter((f: { visible?: { target?: string } }) => f.visible && f.visible.target).map((f: { label: string; visible: { target: string } }) => ({ key: f.visible.target, where: `「${f.label}」 보이는 조건` }));
+    case 'form': {
+      // 보이는 조건이 보는 변수, 제출 시 검증의 입력 중 이 폼의 항목이 아닌 것(앞에서 만든 대화 변수)
+      const spec = formSpec(c);
+      const own = new Set(spec.fields.flatMap((f) => [f.key, ...derivedVars(f).map((d) => d.key)]));
+      return [
+        ...(c.fields || []).filter((f: { visible?: { target?: string } }) => f.visible && f.visible.target).map((f: { label: string; visible: { target: string } }) => ({ key: f.visible.target, where: `「${f.label}」 보이는 조건` })),
+        ...Object.entries(spec.check?.inputs ?? {}).filter(([, v]) => !own.has(v)).map(([k, v]) => ({ key: v, where: `제출 시 검증 입력 「${k}」` })),
+      ];
+    }
     case 'list': {
       // 원본 변수, 문구의 {변수}, 틀에서 항목 값이 아닌 {자리}(전역 변수로 찾는다)
       const spec = listSpec(c, listColumnsOf);
@@ -183,6 +193,13 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
       case 'form':
         // 설계 서비스(FormRules.php)와 같은 규칙 — 공개를 막는 것(항목 · 보기 없음)과 저장을 막는 것(이름 · 겹침 · 상한 · 조건 순서)
         [...formPublishErrors(c, T), ...formCfgErrors(c, T)].forEach((text) => out.push({ level: 'err', node: n.id, text }));
+        {
+          // 제출 시 검증 — 도구가 이 봇에 있는지(등록 도구만), 필수 입력을 이었는지
+          const check = formSpec(c).check;
+          const tool = check ? (bot.tools || []).find((t) => t.id === check.tool) : undefined;
+          if (check && !tool) out.push({ level: 'err', node: n.id, text: `${T}: 제출 시 검증의 도구 「${check.tool}」가 이 봇의 API 도구에 없습니다` });
+          if (check && tool) tool.inputs.forEach((i) => { if (i.req && !check.inputs[i.label]) out.push({ level: 'err', node: n.id, text: `${T}: 제출 시 검증의 필수 입력 「${i.label}」${iga(i.label)} 연결되지 않았습니다` }); });
+        }
         break;
       case 'list': {
         // 옛 설정(틀 없음)은 지금까지의 규칙 그대로. 새 설정은 설계 서비스와 같은 규칙(list.ts)

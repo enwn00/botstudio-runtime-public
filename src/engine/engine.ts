@@ -1,6 +1,6 @@
 // 대화 실행 엔진. botstudio-runtime(대화 실행 서비스)과 botstudio-admin(테스트 탭)에 같은 사본이 있다 — 고칠 때는 두 곳을 같이 고친다.
 // 시나리오 중간에 온 질문은 문서로 답하고 하던 단계로 돌아온다.
-import { ENDABLE, listColumnsOf, partById, type ListItem } from './catalog.ts';
+import { ENDABLE, listColumnsOf, partById, pathGet, requestTool, type ListItem, type ToolHttp } from './catalog.ts';
 import { foldOf, listRows, listSpec, pickValues, safeLink, type ListLayout, type ListPick } from './list.ts';
 import { renderList } from '../render/list.ts';
 import { richBytes, type Rich } from '../render/rich.ts';
@@ -14,7 +14,8 @@ import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch } from './rules.ts';
 import { visibleOf, type Visible } from './cond.ts';
-import { FORM_LIMITS, NO as FORM_NO, PICK_TYPES, YES as FORM_YES, choicesFor, formSpec, inputKeys, type FormField } from './form.ts';
+import { FORM_LIMITS, NO as FORM_NO, PICK_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, type FormCheck, type FormField } from './form.ts';
+import { isSampleUrl, sampleApi } from '../fetch/sample-api.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
 import { CODE_DELIVERY, CODE_MAX_SENDS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
@@ -43,6 +44,8 @@ export interface Msg {
    * shown 은 화면에 보여 줄 인증번호 원문 — 문자를 보내지 않는 시험 방식(CODE_DELIVERY 'screen')에서만, 인증을 마치기 전까지만 둔다.
    */
   verify?: Record<string, { sent?: boolean; ok?: boolean; tries?: number; code?: string; to?: string; until?: number; sends?: number; shown?: string; at?: number }>;
+  /** 입력 폼의 제출 시 검증 — 업무 실패 횟수(tries) · 부른 횟수(calls) · 지금 보일 실패 문구(error: 업무 실패 check · 시스템 오류 system) */
+  check?: { tries: number; calls: number; error?: { kind: 'check' | 'system'; text: string } };
   /** 목록: 누를 때 쓸 행(그린 항목만). 옛 대화에는 받은 항목 그대로만 있다(cards 없음 — 볼 때 옛 모양으로 그린다) */
   items?: ListItem[] | Record<string, string>[];
   chosen?: number | null;
@@ -634,6 +637,7 @@ function fieldError(f: FormField, values: Record<string, string>): string | null
 export async function submitForm(s: Session, mi: number) {
   const m = s.msgs[mi], n = formNodeOf(s, m); if (!n) return;
   m.errors = {};
+  if (m.check) delete m.check.error;
   const spec = formSpec(n.cfg);
   const fields = spec.fields;
   m.values = acceptedValues(fields, m.values || {});
@@ -653,44 +657,110 @@ export async function submitForm(s: Session, mi: number) {
     if (error) m.errors![f.key] = error;
   });
   if (Object.keys(m.errors).length) return;
-  const shown: string[] = [];
+  // 저장할 값을 먼저 만든다 — 제출 시 검증이 있으면 통과한 뒤에만 변수 · 화면 값에 넣는다.
+  // stored 는 변수에 들어갈 값(가린 값), raw 는 가리기 전 값(원본을 받는 도구에만 넘긴다), shown 은 말풍선
+  const stored: Record<string, unknown> = {}, raw: Record<string, string> = {}, read: Record<string, string> = {}, shown: string[] = [];
   vis.forEach((f) => {
     let v = String(m.values![f.key] || '').trim();
     let show = v;
-    if (f.type === 'phone_verify') { v = show = maskPhone(v); s.vars[f.key + '_verified'] = FORM_YES; }
-    if (f.type === 'bizno') v = show = maskBiz(v);
     // 날짜 · 시간은 적은 말(「내일」 · 「오후 2시」)이 아니라 읽은 값(「11/29(일)」 · 「14:00」)으로 남긴다 — 뒤의 도구와 안내가 같은 값을 쓰고, 고객도 어떻게 읽혔는지 본다.
     // 날짜는 도구에 넘길 「YYYY-MM-DD」도 {key}_iso 로 함께 남긴다
-    if (f.type === 'date') { const day = v ? readDate(v) : null; if (day) { v = show = m.values![f.key] = dayText(day); } s.vars[f.key + '_iso'] = day ? isoDay(day) : ''; }
-    if (f.type === 'time' && v) v = show = m.values![f.key] = clockText(readTime(v) as number);
+    if (f.type === 'date') { const day = v ? readDate(v) : null; if (day) { v = show = read[f.key] = dayText(day); } stored[f.key + '_iso'] = raw[f.key + '_iso'] = day ? isoDay(day) : ''; }
+    if (f.type === 'time' && v) v = show = read[f.key] = clockText(readTime(v) as number);
+    raw[f.key] = v;
+    if (f.type === 'phone_verify') { v = show = maskPhone(v); stored[f.key + '_verified'] = raw[f.key + '_verified'] = FORM_YES; }
+    if (f.type === 'bizno') v = show = maskBiz(v);
     if (PICK_TYPES.includes(f.type)) {
       const choice = choicesFor(f, m.values!).find((c) => c.value === v);
       show = choice?.label ?? v;
       // 표시명은 보기에 적힌 것으로 서버가 정한다(화면이 보낸 글을 쓰지 않는다)
-      if (f.labeled) s.vars[f.key + '_label'] = choice?.label ?? '';
+      if (f.labeled) stored[f.key + '_label'] = raw[f.key + '_label'] = choice?.label ?? '';
     }
     // 동의는 말풍선에 넣지 않는다(「예 · 아니오」만 늘어서 읽기 어렵다) — 변수에는 예 · 아니오
-    if (f.type === 'consent') { v = v === FORM_YES ? FORM_YES : FORM_NO; show = ''; }
+    if (f.type === 'consent') { v = raw[f.key] = v === FORM_YES ? FORM_YES : FORM_NO; show = ''; }
     if (f.type === 'address') {
       const detail = m.values![`${f.key}_detail`] || '', zip = m.values![`${f.key}_zip`] || '';
-      s.vars[f.key + '_detail'] = f.mask && !f.keepRaw && detail ? '***' : detail;
-      s.vars[f.key + '_zip'] = zip;
+      stored[f.key + '_detail'] = f.mask && !f.keepRaw && detail ? '***' : detail;
+      raw[f.key + '_detail'] = detail;
+      stored[f.key + '_zip'] = raw[f.key + '_zip'] = zip;
     }
     // 마스킹 — 기본은 가린 값만 변수에. 「원본도 보관」이면 변수는 원본, {key}_masked 는 가린 값
     if (f.mask) {
       const masked = maskAs(f.mask, v);
-      if (f.keepRaw) s.vars[f.key + '_masked'] = masked; else v = masked;
+      if (f.keepRaw) stored[f.key + '_masked'] = raw[f.key + '_masked'] = masked; else v = masked;
       show = masked;
     }
-    s.vars[f.key] = v;
+    stored[f.key] = v;
     if (show) shown.push(show);
   });
+  if (spec.check) {
+    // 이 폼이 만드는 이름은 숨겨져 값이 없으면 빈 값으로 보낸다(같은 이름의 예전 대화 변수를 보내지 않게)
+    const own = new Set(fields.flatMap((f) => [...inputKeys([f]), ...derivedKeys(f)]));
+    const out = await runCheck(s, m, spec.check, own, stored, raw);
+    if (!out.ok) {
+      const st = m.check!;
+      if (out.kind === 'system') { st.error = { kind: 'system', text: out.text }; return; }
+      st.tries += 1;
+      if (st.tries >= spec.check.maxTries) {
+        m.done = true; s.wait = null;
+        tr(s, '검증', `${spec.check.maxTries}번 실패 → 검증 실패`);
+        await follow(s, m.flow!, m.node!, '검증 실패');
+        return;
+      }
+      const left = spec.check.maxTries - st.tries;
+      const text = out.text + (left <= 2 ? ` (${left}번 더 시도할 수 있어요)` : '');
+      // 실패 문구는 정한 항목 아래(그 항목이 보일 때), 아니면 확인 버튼 위
+      if (spec.check.field && vis.some((f) => f.key === spec.check!.field)) m.errors[spec.check.field] = text;
+      else st.error = { kind: 'check', text };
+      return;
+    }
+    Object.assign(stored, out.vars);
+  }
+  Object.assign(m.values, read);
+  Object.assign(s.vars, stored);
   tr(s, '저장', vis.map((f) => f.key).join(', ') + ' (개인정보는 가려서 저장)');
   m.done = true;
   // 낸 값을 「나」의 말풍선으로 남긴다(가린 값 · 표시명) — 폼 설정에서 끄면 완료 카드만 남는다
   if (spec.echo) say(s, 'me', shown.join(' · '));
   s.wait = null;
   await follow(s, m.flow!, m.node!, '완료');
+}
+
+/** 시스템 오류일 때 고객에게 보일 문구 — 까닭(시간 초과 · 허용 호스트 밖 …)은 실행 기록에만 남긴다 */
+export const CHECK_SYSTEM_TEXT = '지금은 확인할 수 없어요. 잠시 뒤 다시 눌러 주세요.';
+/** 실패 응답에서 꺼낸 문구 — 글자만(태그 · 줄바꿈 정리), 200자까지 */
+const checkMessage = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, FORM_LIMITS.checkText);
+/** 이 대화가 쓸 바깥 호출 — 바깥 가져오기를 하지 않는 대화(읽기 전용 데모의 미리보기)는 예시 API 만 */
+const httpOf = (s: Session): ToolHttp => (s.offline ? (req) => (isSampleUrl(req.url) ? sampleApi(req) : Promise.reject(new Error('미리보기에서는 바깥 API 를 부르지 않습니다'))) : toolHttp);
+
+/**
+ * 제출 시 검증 — 등록 도구를 불러 판정한다. 입력은 이 폼의 항목(저장할 값)이나 앞에서 만든 대화 변수다.
+ * 원본을 받는 도구(raw)가 아니면 가린 값을 보낸다(항목의 마스킹 · 휴대폰 · 사업자등록번호, 그리고 언어 모델에 보낼 때와 같은 가리기).
+ * 판정: 2xx + 통과 값 → 통과, 2xx 인데 다름 · 4xx → 업무 실패(응답의 문구), 시간 초과 · 5xx · 그 밖 → 시스템 오류
+ */
+async function runCheck(s: Session, m: Msg, k: FormCheck, own: Set<string>, stored: Record<string, unknown>, raw: Record<string, string>): Promise<{ ok: true; vars: Record<string, unknown> } | { ok: false; kind: 'check' | 'system'; text: string }> {
+  const st = m.check ??= { tries: 0, calls: 0 };
+  const tool = (curBot().tools || []).find((t) => t.id === k.tool);
+  const fail = (kind: 'check' | 'system', text: string, why: string) => { tr(s, '검증', `${tool?.name ?? k.tool} → ${kind === 'check' ? '실패' : '시스템 오류'} · ${why}`); return { ok: false as const, kind, text }; };
+  if (!tool) return fail('system', CHECK_SYSTEM_TEXT, `도구 「${k.tool}」가 없음`);
+  if (st.calls >= FORM_LIMITS.checkCalls) return fail('system', '확인을 너무 여러 번 했어요. 「나가기」를 누른 뒤 처음부터 다시 해 주세요.', `부른 횟수 상한(${FORM_LIMITS.checkCalls}번)`);
+  st.calls += 1;
+  const inputs = Object.fromEntries(Object.entries(k.inputs).map(([label, src]) => {
+    const value = own.has(src) ? String((tool.raw ? raw[src] : stored[src]) ?? '') : String(s.vars[src] ?? '');
+    return [label, tool.raw ? value : maskForModel(value)];
+  }));
+  let res: { status: number; data: unknown };
+  try { res = await requestTool(tool, inputs, httpOf(s)); } catch (error) { return fail('system', CHECK_SYSTEM_TEXT, error instanceof Error ? error.message : String(error)); }
+  if (res.status >= 200 && res.status < 300) {
+    if (!k.pass.path || String(pathGet(res.data, k.pass.path) ?? '') === k.pass.value) {
+      const vars = Object.fromEntries(k.map.filter((x) => x.key && x.path).map((x) => { const v = pathGet(res.data, x.path); return [x.key, v === null || v === undefined || typeof v === 'object' ? '' : String(v).slice(0, FORM_LIMITS.value)]; }));
+      tr(s, '검증', `${tool.name} → 통과(${res.status})`);
+      return { ok: true, vars };
+    }
+    return fail('check', (k.messagePath && checkMessage(pathGet(res.data, k.messagePath))) || k.failText, `${res.status} · ${k.pass.path}=${String(pathGet(res.data, k.pass.path) ?? '(없음)').slice(0, 40)}`);
+  }
+  if (res.status >= 400 && res.status < 500) return fail('check', (k.messagePath && checkMessage(pathGet(res.data, k.messagePath))) || k.failText, `${res.status}`);
+  return fail('system', CHECK_SYSTEM_TEXT, `${res.status}`);
 }
 
 export async function exitForm(s: Session, mi: number) {

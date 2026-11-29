@@ -1,5 +1,6 @@
 // API 도구 계약 · 노드 종류 · 출구 규칙. 지식 문서는 봇마다 설계 서비스에 있다(지식 화면) — 여기에 두지 않는다.
 import { curBot } from './context.ts';
+import { formPorts } from './form.ts';
 import { listPorts } from './list.ts';
 import type { ApiTool, Cfg, Flow, GNode, NodeType } from './types.ts';
 import { newId } from './util.ts';
@@ -215,7 +216,7 @@ export const FIELD_TYPES: Record<string, string> = { radio: '선택(버튼)', se
 export const FIELD_HINTS: Record<string, string> = { bizno: '숫자 10자리', date: '내일, 12월 3일', time: '오후 2시, 14:30' };
 
 const OK_PORTS = ['다음', '완료', '성공', '고름', '답함', '연결됨'];
-const WARN_PORTS = ['그 외', '대상 없음', '0건', '불러오지 못함', '가져오지 못함', '근거 없음', '상담 시간 아님', '인증 3회 실패', '나가기', '변경 불가 시간', '예약 불가 시간'];
+const WARN_PORTS = ['그 외', '대상 없음', '0건', '불러오지 못함', '가져오지 못함', '근거 없음', '상담 시간 아님', '인증 3회 실패', '검증 실패', '나가기', '변경 불가 시간', '예약 불가 시간'];
 /** 비워 둬도 「확인」을 띄우지 않는 출구 — 여기서 대화가 끝나는 것이 정상이다. */
 export const ENDABLE: Partial<Record<NodeType, string[]>> = { handoff: ['연결됨'], doc: ['답함'], web: ['성공'] };
 
@@ -244,7 +245,7 @@ export function portsOf(n: GNode, flows?: Flow[]): string[] {
     case 'module': return moduleExits(c.module, flows || currentFlows());
     case 'start': case 'message': case 'set': return ['다음'];
     case 'choice': return (c.options || []).map((o: { label: string }) => o.label).concat(['그 외']);
-    case 'form': return ['완료'].concat((c.fields || []).some((f: { type: string }) => f.type === 'phone_verify') ? ['인증 3회 실패'] : []).concat(['나가기']);
+    case 'form': return formPorts(c);
     case 'list': return listPorts(c);
     case 'condition': return (c.branches || []).map((b: { name: string }) => b.name).concat(['그 외']);
     case 'tool': { const p = partById(c.part); return p ? p.results.slice() : ['성공', '시스템 오류']; }
