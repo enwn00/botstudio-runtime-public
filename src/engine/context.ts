@@ -6,7 +6,7 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import type { ToolHttp } from './catalog.ts';
 import type { Bot } from './types.ts';
 import { fetchSafe } from '../fetch/safe-fetch.ts';
-import { isSampleUrl, sampleApi } from '../fetch/sample-api.ts';
+import { sampleApi } from '../fetch/sample-api.ts';
 
 /**
  * 문서에서 찾은 답 하나.
@@ -67,10 +67,9 @@ const TOOL_MAX_BYTES = 1024 * 1024;
 /**
  * 등록 도구의 바깥 호출 — 허용 호스트만(리다이렉트한 곳도 다시 검사), 사설 주소는 FETCH_PRIVATE_HOSTS 에 있는 호스트만,
  * 3초 · 1MB, JSON 만. 실패는 예외(엔진이 「시스템 오류」로 본다). 2xx 가 아닌 응답도 본문이 JSON 이면 같이 돌려준다(입력 폼의 제출 시 검증이 실패 문구를 꺼낸다).
- * 예시 API(sample-api.invalid)는 네트워크로 나가지 않고 실행 서비스 안에서 답한다
+ * 예시 API 도구는 이 길을 타지 않는다(sampleHttp) — 등록 도구가 예시 API 주소를 적으면 여기서 허용 호스트 검사에 막힌다
  */
 export const toolHttp: ToolHttp = async ({ method, url, body }) => {
-  if (isSampleUrl(url)) return sampleApi({ method, url, body });
   const res = await fetchSafe(url, {
     hosts: toolHosts, method, body, connectTimeoutMs: TOOL_CONNECT_MS, timeoutMs: TOOL_TIMEOUT_MS, maxBytes: TOOL_MAX_BYTES,
     types: (type) => type === 'application/json' || type.endsWith('+json') || type === 'text/json' || type === 'text/plain',
@@ -83,6 +82,9 @@ export const toolHttp: ToolHttp = async ({ method, url, body }) => {
   }
   return { status: res.status, data: JSON.parse(res.bytes.toString('utf8')) as unknown };
 };
+
+/** 예시 API 도구(catalog.ts SAMPLE_TOOLS)의 호출 — 네트워크로 나가지 않고 흉내 응답으로 답한다. 예시 API 도구만 이것을 쓴다 */
+export const sampleHttp: ToolHttp = (req) => sampleApi(req);
 
 let hashKey = '';
 /** 원문 대신 남길 대조 값을 만들 때 쓰는 열쇠. 서버가 뜰 때 한 번 정한다 */

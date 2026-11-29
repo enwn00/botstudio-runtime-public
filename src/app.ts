@@ -4,7 +4,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { apply, classifyTexts, NotApplicable, previewNode, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
 import { maskForModel } from './knowledge/text.ts';
-import { withBot, toolHttp } from './engine/context.ts';
+import { sampleHttp, withBot, toolHttp } from './engine/context.ts';
 import { partById } from './engine/catalog.ts';
 import { FORM_LIMITS } from './engine/form.ts';
 import type { GNode } from './engine/types.ts';
@@ -346,7 +346,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
         const miss = part.inputs.find((i) => i.req && !given[i.label]);
         if (miss) return fail(reply, 422, `필수 입력 「${miss.label}」에 시험 값을 넣어 주세요.`);
         try {
-          const out = await part.call(given, toolHttp);
+          const out = await part.call(given, part.sample ? sampleHttp : toolHttp);
           return { result: out.result, vars: out.vars };
         } catch (error) {
           return { result: '시스템 오류', vars: {}, why: error instanceof Error ? error.message : String(error) };

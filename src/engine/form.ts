@@ -10,7 +10,7 @@ import type { Cfg } from './types.ts';
 export const FORM_LIMITS = {
   fields: 30, title: 100, desc: 500, label: 40, hint: 60, submitLabel: 20, options: 100, option: 100, cfgBytes: 60 * 1024,
   value: 500, values: 50, valueBytes: 16 * 1024, digits: 30, address: 200, tries: 10, ttlMin: 10, resendSec: 300,
-  checkInputs: 20, checkMap: 10, checkPath: 100, checkText: 200, checkTries: 10, checkCalls: 20,
+  checkInputs: 20, checkMap: 10, checkPath: 100, checkText: 200, checkTries: 10, checkCalls: 15,
 } as const;
 /** 저장 이름 — 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄 41자까지(다른 노드의 저장 이름과 같은 규칙) */
 export const FIELD_KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;

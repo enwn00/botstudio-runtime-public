@@ -1,6 +1,6 @@
 // 대화 실행 엔진. botstudio-runtime(대화 실행 서비스)과 botstudio-admin(테스트 탭)에 같은 사본이 있다 — 고칠 때는 두 곳을 같이 고친다.
 // 시나리오 중간에 온 질문은 문서로 답하고 하던 단계로 돌아온다.
-import { ENDABLE, listColumnsOf, partById, pathGet, requestTool, type ListItem, type ToolHttp } from './catalog.ts';
+import { ENDABLE, apiToolOf, listColumnsOf, partById, pathGet, requestTool, type ListItem, type ToolHttp } from './catalog.ts';
 import { foldOf, listRows, listSpec, pickValues, safeLink, type ListLayout, type ListPick } from './list.ts';
 import { renderList } from '../render/list.ts';
 import { richBytes, type Rich } from '../render/rich.ts';
@@ -15,9 +15,8 @@ import { entityName, extractEntities, isMasked, maskValue, type Found } from './
 import { branchTrue, classify, type Branch } from './rules.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { FORM_LIMITS, NO as FORM_NO, PICK_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, type FormCheck, type FormField } from './form.ts';
-import { isSampleUrl, sampleApi } from '../fetch/sample-api.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
-import { CODE_DELIVERY, CODE_MAX_SENDS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey, toolHttp } from './context.ts';
+import { CODE_DELIVERY, CODE_MAX_SENDS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey, sampleHttp, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
 import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
@@ -246,7 +245,8 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
         // 바깥 API 로 보내기 전에 개인정보(휴대폰 번호 · 사업자등록번호 · 이메일)를 가린다 — 언어 모델로 보낼 때와 같은 규칙
         const inputs = Object.fromEntries(part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => [i.label, maskForModel(String(s.vars[c.inputs[i.label]] ?? ''))]));
         // 실패한 까닭(허용 호스트 밖 · 시간 초과 · 크기 초과 …)은 실행 기록에만 남긴다 — 고객에게는 「시스템 오류」 출구의 안내가 나간다
-        const out: { result: string; vars: Record<string, unknown>; why?: string } = await part.call(inputs, toolHttp)
+        // 예시 API 도구는 흉내 응답으로(네트워크로 나가지 않는다)
+        const out: { result: string; vars: Record<string, unknown>; why?: string } = await part.call(inputs, part.sample ? sampleHttp : toolHttp)
           .catch((error: unknown) => ({ result: '시스템 오류', vars: {}, why: error instanceof Error ? error.message : String(error) }));
         Object.assign(s.vars, out.vars);
         tr(s, '도구', `${part.name}(${sent}) → ${out.result}${out.why ? ` · ${out.why}` : ''}`);
@@ -699,14 +699,16 @@ export async function submitForm(s: Session, mi: number) {
     const out = await runCheck(s, m, spec.check, own, stored, raw);
     if (!out.ok) {
       const st = m.check!;
-      if (out.kind === 'system') { st.error = { kind: 'system', text: out.text }; return; }
-      st.tries += 1;
-      if (st.tries >= spec.check.maxTries) {
-        m.done = true; s.wait = null;
-        tr(s, '검증', `${spec.check.maxTries}번 실패 → 검증 실패`);
+      if (out.kind === 'check') st.tries += 1;
+      // 업무 실패가 정한 횟수에 닿거나, 부른 횟수 전체(업무 실패 + 시스템 오류)가 상한에 닿으면 「검증 실패」 — 바깥 API 가 죽어 있어도 끝없이 부르지 않는다
+      const why = st.tries >= spec.check.maxTries ? `업무 실패 ${st.tries}번` : st.calls >= FORM_LIMITS.checkCalls ? `부른 횟수 ${st.calls}번(상한)` : '';
+      if (why) {
+        m.done = true; s.wait = null; delete st.error;
+        tr(s, '검증', `${why} → 검증 실패`);
         await follow(s, m.flow!, m.node!, '검증 실패');
         return;
       }
+      if (out.kind === 'system') { st.error = { kind: 'system', text: out.text }; return; }
       const left = spec.check.maxTries - st.tries;
       const text = out.text + (left <= 2 ? ` (${left}번 더 시도할 수 있어요)` : '');
       // 실패 문구는 정한 항목 아래(그 항목이 보일 때), 아니면 확인 버튼 위
@@ -730,8 +732,8 @@ export async function submitForm(s: Session, mi: number) {
 export const CHECK_SYSTEM_TEXT = '지금은 확인할 수 없어요. 잠시 뒤 다시 눌러 주세요.';
 /** 실패 응답에서 꺼낸 문구 — 글자만(태그 · 줄바꿈 정리), 200자까지 */
 const checkMessage = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, FORM_LIMITS.checkText);
-/** 이 대화가 쓸 바깥 호출 — 바깥 가져오기를 하지 않는 대화(읽기 전용 데모의 미리보기)는 예시 API 만 */
-const httpOf = (s: Session): ToolHttp => (s.offline ? (req) => (isSampleUrl(req.url) ? sampleApi(req) : Promise.reject(new Error('미리보기에서는 바깥 API 를 부르지 않습니다'))) : toolHttp);
+/** 도구를 부를 길 — 예시 API 도구는 흉내 응답, 등록 도구는 안전한 가져오기. 바깥 가져오기를 하지 않는 대화(읽기 전용 데모의 미리보기)는 예시 API 도구만 */
+const httpOf = (s: Session, sample: boolean): ToolHttp => (sample ? sampleHttp : s.offline ? () => Promise.reject(new Error('미리보기에서는 바깥 API 를 부르지 않습니다')) : toolHttp);
 
 /**
  * 제출 시 검증 — 등록 도구를 불러 판정한다. 입력은 이 폼의 항목(저장할 값)이나 앞에서 만든 대화 변수다.
@@ -740,17 +742,17 @@ const httpOf = (s: Session): ToolHttp => (s.offline ? (req) => (isSampleUrl(req.
  */
 async function runCheck(s: Session, m: Msg, k: FormCheck, own: Set<string>, stored: Record<string, unknown>, raw: Record<string, string>): Promise<{ ok: true; vars: Record<string, unknown> } | { ok: false; kind: 'check' | 'system'; text: string }> {
   const st = m.check ??= { tries: 0, calls: 0 };
-  const tool = (curBot().tools || []).find((t) => t.id === k.tool);
+  const found = apiToolOf(k.tool), tool = found?.tool;
   const fail = (kind: 'check' | 'system', text: string, why: string) => { tr(s, '검증', `${tool?.name ?? k.tool} → ${kind === 'check' ? '실패' : '시스템 오류'} · ${why}`); return { ok: false as const, kind, text }; };
-  if (!tool) return fail('system', CHECK_SYSTEM_TEXT, `도구 「${k.tool}」가 없음`);
-  if (st.calls >= FORM_LIMITS.checkCalls) return fail('system', '확인을 너무 여러 번 했어요. 「나가기」를 누른 뒤 처음부터 다시 해 주세요.', `부른 횟수 상한(${FORM_LIMITS.checkCalls}번)`);
+  if (!found || !tool) return fail('system', CHECK_SYSTEM_TEXT, `도구 「${k.tool}」가 없음`);
+  if (st.calls >= FORM_LIMITS.checkCalls) return fail('system', CHECK_SYSTEM_TEXT, `부른 횟수 상한(${FORM_LIMITS.checkCalls}번)`);
   st.calls += 1;
   const inputs = Object.fromEntries(Object.entries(k.inputs).map(([label, src]) => {
     const value = own.has(src) ? String((tool.raw ? raw[src] : stored[src]) ?? '') : String(s.vars[src] ?? '');
     return [label, tool.raw ? value : maskForModel(value)];
   }));
   let res: { status: number; data: unknown };
-  try { res = await requestTool(tool, inputs, httpOf(s)); } catch (error) { return fail('system', CHECK_SYSTEM_TEXT, error instanceof Error ? error.message : String(error)); }
+  try { res = await requestTool(tool, inputs, httpOf(s, found.sample)); } catch (error) { return fail('system', CHECK_SYSTEM_TEXT, error instanceof Error ? error.message : String(error)); }
   if (res.status >= 200 && res.status < 300) {
     if (!k.pass.path || String(pathGet(res.data, k.pass.path) ?? '') === k.pass.value) {
       const vars = Object.fromEntries(k.map.filter((x) => x.key && x.path).map((x) => { const v = pathGet(res.data, x.path); return [x.key, v === null || v === undefined || typeof v === 'object' ? '' : String(v).slice(0, FORM_LIMITS.value)]; }));
