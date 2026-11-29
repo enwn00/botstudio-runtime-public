@@ -12,7 +12,8 @@ import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
-import { branchTrue, classify, evalRow, type Branch } from './rules.ts';
+import { branchTrue, classify, type Branch } from './rules.ts';
+import { visibleOf, type Visible } from './cond.ts';
 import { CODE_DELIVERY, CODE_MAX_SENDS, CODE_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
@@ -566,9 +567,9 @@ export function formNodeOf(s: Session, m: Msg): GNode | undefined {
   const f = flowById(m.flow!); return f ? gOf(s, f).nodes.find((x) => x.id === m.node) : undefined;
 }
 
-export function fieldVisible(field: { visible?: { target: string; op: string; value: string } | null }, values: Record<string, string>, s: Session): boolean {
-  if (!field.visible || !field.visible.target) return true;
-  return evalRow({ target: field.visible.target, op: field.visible.op, value: field.visible.value }, { ...s.vars, ...values });
+/** 항목이 보이는가 — 화면(채팅창 · 테스트 탭)과 같은 함수(cond.ts visibleOf)로, 서버는 대화 변수까지 넣어 다시 판정한다 */
+export function fieldVisible(field: { visible?: Visible | null }, values: Record<string, string>, s: Session): boolean {
+  return visibleOf(field, values, s.vars);
 }
 
 type Field = { key: string; label: string; type: string; required?: boolean; options?: string[]; visible?: { target: string; op: string; value: string } | null };

@@ -6,6 +6,7 @@ import { apply, classifyTexts, NotApplicable, previewNode, start, startPreview, 
 import { maskForModel } from './knowledge/text.ts';
 import { withBot, toolHttp } from './engine/context.ts';
 import { partById } from './engine/catalog.ts';
+import { FORM_LIMITS } from './engine/form.ts';
 import type { GNode } from './engine/types.ts';
 import { CODE_DELIVERY, CODE_TTL_MS, setHashKey, setToolHosts } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
@@ -95,6 +96,12 @@ export function parseInput(body: unknown): Input | string[] {
       const values = fields.values;
       const isTextMap = typeof values === 'object' && values !== null && !Array.isArray(values) && Object.values(values).every((value) => typeof value === 'string');
       if (!isTextMap) return ['values 는 항목 이름과 글자 값의 묶음이어야 합니다.'];
+      // 값의 상한 — 폼 노드의 상한(form.ts FORM_LIMITS)과 같다. 대화 상태(DB) · 변수에 들어가는 값이라 요청 본문 상한보다 좁게 본다
+      const entries = Object.entries(values as Record<string, string>);
+      if (entries.length > FORM_LIMITS.values) return [`한 번에 ${FORM_LIMITS.values}개 항목까지 낼 수 있습니다.`];
+      const long = entries.find(([, v]) => [...v].length > FORM_LIMITS.value);
+      if (long) return [`「${long[0].slice(0, 40)}」 값은 ${FORM_LIMITS.value}자까지입니다.`];
+      if (Buffer.byteLength(JSON.stringify(values)) > FORM_LIMITS.valueBytes) return [`낸 값이 모두 합쳐 ${FORM_LIMITS.valueBytes / 1024}KB 를 넘습니다.`];
       return { type: 'form', values: values as Record<string, string> };
     }
     case 'form_exit':
@@ -103,12 +110,14 @@ export function parseInput(body: unknown): Input | string[] {
       const field = textOf('field');
       const phone = textOf('phone');
       if (field === null || phone === null) return ['field 와 phone 을 넣어 주세요.'];
+      if (field.length > 64 || phone.length > 30) return ['field · phone 이 너무 깁니다.'];
       return { type: 'send_code', field, phone };
     }
     case 'check_code': {
       const field = textOf('field');
       const code = textOf('code');
       if (field === null || code === null) return ['field 와 code 를 넣어 주세요.'];
+      if (field.length > 64 || code.length > 12) return ['field · code 가 너무 깁니다.'];
       return { type: 'check_code', field, code };
     }
     case 'pick': {

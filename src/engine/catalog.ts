@@ -54,11 +54,23 @@ const byteLength = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).l
 export const pathGet = (data: unknown, path: string | undefined): unknown =>
   String(path || '').split('.').filter(Boolean).reduce<unknown>((v, k) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined), data);
 
-/** 등록 도구를 부른다. http 는 실행 서비스의 안전한 가져오기(허용 호스트만) */
-async function callTool(t: ApiTool, inputs: Record<string, string>, http: ToolHttp): Promise<PartCall> {
+/**
+ * 등록 도구를 부르기만 한다 — 주소 · 본문의 {입력}을 채워 보내고 상태 코드와 받은 본문을 그대로 돌려준다.
+ * 도구 노드는 mapOutputs 로 결과를 꺼내고, 입력 폼의 제출 시 검증은 상태 코드 · 본문으로 직접 판정한다. http 는 실행 서비스의 안전한 가져오기(허용 호스트만)
+ */
+export function requestTool(t: ApiTool, inputs: Record<string, string>, http: ToolHttp): Promise<{ status: number; data: unknown }> {
   const url = t.url.replace(/\{([^{}]+)\}/g, (_m, k: string) => encodeURIComponent(inputs[k] ?? ''));
   const body = t.method === 'POST' ? String(t.body || '{}').replace(/\{([^{}]+)\}/g, (_m, k: string) => JSON.stringify(inputs[k] ?? '').slice(1, -1)) : undefined;
-  const res = await http({ method: t.method, url, body });
+  return http({ method: t.method, url, body });
+}
+
+/** 등록 도구를 부르고 결과를 꺼낸다 — 도구 노드가 쓴다 */
+async function callTool(t: ApiTool, inputs: Record<string, string>, http: ToolHttp): Promise<PartCall> {
+  return mapOutputs(t, await requestTool(t, inputs, http));
+}
+
+/** 받은 응답에서 도구 노드의 결과(출구 · 변수)를 꺼낸다 — 2xx 성공(첫 목록이 비면 대상 없음) · 404 대상 없음 · 그 밖 시스템 오류, 값의 상한 */
+export function mapOutputs(t: ApiTool, res: { status: number; data: unknown }): PartCall {
   if (res.status === 404) return { result: '대상 없음', vars: {} };
   if (res.status < 200 || res.status >= 300) return { result: '시스템 오류', vars: {} };
   const data = res.data;
