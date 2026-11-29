@@ -293,6 +293,47 @@ test('유튜브 주소는 가져오지 않고 영상 카드로 · 붙여 넣은 
   assert.equal(pasted.site, undefined, '붙여 넣은 HTML 은 출처가 없다');
 });
 
+test('노드 CSS — 있으면 class 와 class 달린 틀(div · section · span)을 남기고, 없으면 예전처럼 벗긴다', () => {
+  const html = `<main><section class="pd-size bad!name"><h2 class="pd-h">사이즈</h2><table class="pd-table"><tr><th>S</th><td class="v">57</td></tr></table></section>
+    <div class="pd-mat"><span class="k">Main</span><span class="v">모 100</span></div><div class="empty"></div><div class="share-box">공유</div>
+    <p style="color:red" class="lead" onclick="x()">설명</p><img class="pd-photo" src="https://example.test/a.jpg" alt="사진"></main>`;
+  const page = readPage(html, '', 'https://example.test/');
+  const plain = cleanRegion(page.region!, { images: true, base: 'https://example.test/' }).body;
+  assert.ok(!JSON.stringify(plain).includes('class'), 'CSS 가 없으면 class 를 남기지 않는다');
+  const styled = cleanRegion(page.region!, { images: true, base: 'https://example.test/', classes: true }).body;
+  const json = JSON.stringify(styled);
+  for (const cls of ['pd-size', 'pd-h', 'pd-table', 'pd-mat', 'lead', 'pd-photo']) assert.ok(json.includes(`"class":"${cls}`) || json.includes(` ${cls}`), cls);
+  assert.ok(!json.includes('bad!name'), '이름 꼴이 아닌 class 는 버린다');
+  assert.ok(find(styled, 'span').some((n) => n.a?.class === 'v'), 'class 달린 span 은 span 으로');
+  assert.ok(find(styled, 'div').some((n) => n.a?.class === 'pd-size'), 'class 달린 section 은 div 로');
+  assert.ok(!json.includes('empty'), '내용 없는 틀은 지운다');
+  assert.ok(!json.includes('공유'), '잡음 규칙은 그대로');
+  assert.ok(!/style|onclick|color:red/.test(json), 'style · 이벤트 속성은 여전히 지운다');
+});
+
+test('노드 CSS — 범위를 묶어 메시지에 싣고(.web 은 상자 자신), 검사에 걸리는 CSS 는 공개 검사에서 막는다', async () => {
+  const css = '.web { font-family: Futura, sans-serif; }\n.pd-h { font-size: 14px; }\n.web-btn.pri { background: #000; border-radius: 0; }\n.pd-photo { background: url(https://example.test/bg.png); }';
+  const html = '<h2 class="pd-h">소재</h2><p class="v">모 100</p><img class="pd-photo" src="https://example.test/a.jpg" alt="">';
+  const m = webOf((await talk((await serve(webSnap({ ...defaultCfg('web'), from: 'html', html, title: '상품', css }))).app)).view())!;
+  assert.equal(m.ok, true);
+  assert.match(String(m.scope), /^w\d+$/);
+  const box = `[data-web="${m.scope}"]`;
+  assert.ok(m.css!.includes(`${box} { font-family`), m.css ?? "");
+  assert.ok(m.css!.includes(`${box} .pd-h { font-size: calc(14px * var(--lst-fs, 1))`), m.css ?? "");
+  assert.ok(m.css!.includes(`${box} .web-btn.pri`), '틀 부분(닫기 버튼)도 꾸밀 수 있다');
+  assert.ok(m.css!.includes('url("/runtime/v1/media?u='), 'CSS 의 바깥 이미지는 대신 받기 주소로');
+  assert.equal(find(m.body, 'h2')[0].a?.class, 'pd-h');
+  const none = webOf((await talk((await serve(webSnap({ ...defaultCfg('web'), from: 'html', html, title: '상품' }))).app)).view())!;
+  assert.equal(none.css, undefined);
+  assert.equal(none.scope, undefined);
+  assert.ok(!JSON.stringify(none.body).includes('class'));
+  const T = '「웹」';
+  assert.deepEqual(webCfgErrors({ ...defaultCfg('web'), url: 'https://example.test/', css }, T), []);
+  for (const bad of ['@import url(https://x.test/a.css);', 'p { background: url(http://x.test/a.png) }', 'p { color: red } </style>', '.web + p { color: red }', '.web ~ div { color: red }', 'x'.repeat(8001)]) {
+    assert.ok(webCfgErrors({ ...defaultCfg('web'), url: 'https://example.test/', css: bad }, T).length, bad.slice(0, 40));
+  }
+});
+
 test('읽기 전용 미리보기(fetch:false)는 바깥 페이지를 가져오지 않고, 붙여 넣은 HTML 의 이미지도 서명하지 않는다', async () => {
   const { app } = await serve(null);
   const call = (cfg: Record<string, unknown>, fetch?: boolean) => app.inject({

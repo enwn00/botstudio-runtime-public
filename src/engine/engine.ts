@@ -2,7 +2,7 @@
 // 시나리오 중간에 온 질문은 문서로 답하고 하던 단계로 돌아온다.
 import { ENDABLE, apiToolOf, listColumnsOf, partById, pathGet, requestTool, type ListItem, type ToolHttp } from './catalog.ts';
 import { foldOf, listRows, listSpec, pickValues, safeLink, type ListLayout, type ListPick } from './list.ts';
-import { renderList } from '../render/list.ts';
+import { renderList, scopeCss } from '../render/list.ts';
 import { richBytes, type Rich } from '../render/rich.ts';
 import { DEFAULT_FAIL_TEXT, webSpec, webUrlError } from './web.ts';
 import { richTextOf, youtubeIdOf, type RenderedPage } from '../render/web.ts';
@@ -60,6 +60,8 @@ export interface Msg {
 export interface WebShown {
   ok: boolean; title: string; desc: string; site: string; url: string; body: Rich[]; truncated: boolean;
   fold: boolean; display: 'card' | 'sheet'; open: 'button' | 'auto'; cover: string; lead: string; failText: string; compacted?: boolean;
+  /** 노드 CSS 를 범위로 묶은 것과 그 범위(카드 · 시트의 data-web 값). 노드에 CSS 가 없으면 둘 다 없다(옛 대화 기록도) */
+  css?: string; scope?: string;
 }
 
 export interface Session {
@@ -285,6 +287,10 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       const spec = webSpec(c);
       const plain = (t: string) => fill(s, t).replace(/\(값 없음\)/g, '').trim();
       const shown: WebShown = { ok: false, title: plain(spec.title), desc: plain(spec.desc), site: '', url: '', body: [], truncated: false, fold: spec.fold, display: spec.display, open: spec.open, cover: '', lead: '', failText: spec.failText || DEFAULT_FAIL_TEXT };
+      // 노드 CSS — 검사를 통과한 것만 범위([data-web="w순번"])로 묶어 담는다. 걸리면 기본 모양으로(설정 검사가 공개를 막으므로 보통은 없다)
+      const scoped = spec.css.trim() ? scopeCss(spec.css, `w${s.msgs.length}`, 'web') : '';
+      if (scoped) Object.assign(shown, { css: scoped, scope: `w${s.msgs.length}` });
+      else if (scoped === null) tr(s, '웹', 'CSS 가 검사에 걸려 기본 모양으로 그림');
       const failed = (why: string): StepResult => {
         tr(s, '웹', `가져오지 못함 — ${why}`);
         s.msgs.push({ who: 'web', flow: flow.id, node: n.id, web: { ...shown, display: 'card', title: shown.title || '웹 콘텐츠', ...(spec.showSource ? {} : { site: '', url: '' }) } });
@@ -325,7 +331,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
         // 읽기 · 정리는 작업 스레드에서, 시간 제한과 겹침 깊이 상한 안에서(web-run.ts) — 어떤 문서가 와도 다른 대화가 멈추지 않는다
         let page: RenderedPage;
         try {
-          page = await runRenderPage({ html, selector: spec.selector, base, images: spec.images, title: shown.title || '' });
+          page = await runRenderPage({ html, selector: spec.selector, base, images: spec.images, title: shown.title || '', classes: !!shown.css });
         } catch (error) {
           return failed(error instanceof RenderError ? error.message : '문서를 정리하지 못함');
         }
@@ -836,7 +842,7 @@ export async function pickItem(s: Session, mi: number, j: number) {
  */
 export const SESSION_RICH_BUDGET = 192 * 1024;
 export function compactRich(s: Session): void {
-  const sizeOf = (m: Msg) => (m.list ? richBytes(m.list.cards) + m.list.css.length + richBytes(m.items ?? []) : 0) + (m.web ? richBytes(m.web.body) : 0);
+  const sizeOf = (m: Msg) => (m.list ? richBytes(m.list.cards) + m.list.css.length + richBytes(m.items ?? []) : 0) + (m.web ? richBytes(m.web.body) + (m.web.css?.length ?? 0) : 0);
   let total = s.msgs.reduce((sum, m) => sum + sizeOf(m), 0);
   for (const [i, m] of s.msgs.entries()) {
     if (total <= SESSION_RICH_BUDGET) break;
