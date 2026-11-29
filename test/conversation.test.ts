@@ -19,7 +19,7 @@ test('확신이 부족한 말은 되묻고, 맞다고 하면 그 시나리오를
   const t = await talk(app);
 
   const asked = await t.say('시간 좀 바꿀 수 있을까요');
-  assert.deepEqual(asked.messages.at(-1), { index: 1, type: 'bot', text: '「예약 변경」을 도와드릴까요?', replies: ['네, 맞아요', '아니에요'] });
+  assert.deepEqual(asked.messages.at(-1), { index: 1, type: 'bot', text: '혹시 「예약 변경」을 도와드릴까요?', replies: ['네, 맞아요', '아니에요'] });
   assert.deepEqual(asked.wait, { type: 'confirm', index: 1 });
 
   const started = await t.choose('네, 맞아요');

@@ -463,8 +463,8 @@ async function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: st
  * (상한은 실행 서비스의 knowledge/budget.ts — 하루 총 · 대화당)
  */
 export const LIMIT_NOTICE: Record<'daily' | 'session', string> = {
-  daily: '지금은 이용이 많아 문서를 찾아 답하는 기능을 잠시 쉬고 있어요. 예약 변경 같은 메뉴는 그대로 쓸 수 있고, 「상담사」라고 하시면 연결해 드려요.',
-  session: '이 대화에서 문서를 찾아 답할 수 있는 횟수를 다 썼어요. [처음으로]를 눌러 새로 시작하시거나 「상담사」라고 해 주세요.',
+  daily: '죄송해요, 지금 문의가 많아서 바로 답변드리기 어려워요. 메뉴는 그대로 쓰실 수 있고, 「상담사」라고 하시면 연결해 드릴게요.',
+  session: '죄송해요, 이 대화에서는 더 답변드리기 어려워요. [처음으로]를 눌러 새로 시작하시거나 「상담사」라고 해 주세요.',
 };
 
 /** 앞 말에 기대는 말 — 「그럼」 「그건」 「거기」로 시작하거나 「…은요?」 「…는요?」로 끝난다 */
@@ -532,7 +532,7 @@ export async function userText(s: Session, raw: string) {
   tr(s, '나누기', `「${text}」 → ${c.label}`);
   if (c.ents.length) tr(s, '엔터티', c.ents.map((g) => `@${entityName(bot.entities, g.entity)}=${hideEntity(g.entity, g.value)}`).join(', '));
   if (c.kind === 'intent' && c.band === 'ask') {
-    say(s, 'bot', `「${c.intent}」${eulreul(c.intent)} 도와드릴까요?`, { via: `되물음 · 확신도 ${c.conf.toFixed(2)}`, replies: CONFIRM_REPLIES });
+    say(s, 'bot', `혹시 「${c.intent}」${eulreul(c.intent)} 도와드릴까요?`, { via: `되물음 · 확신도 ${c.conf.toFixed(2)}`, replies: CONFIRM_REPLIES });
     s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1 }; return;
   }
   if (c.kind === 'intent') fillSlots(s, c.it, c.ents);
@@ -548,7 +548,7 @@ export async function userText(s: Session, raw: string) {
     say(s, 'sys', '상담사 연결 흐름이 없어요.', { tone: 'warn' }); return;
   }
   if (c.kind === 'intent' && c.flow) {
-    if (w && w.flow === c.flow.id) { say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 진행하고 있어요.`, { via: '나누기' }); resumePending(s); return; }
+    if (w && w.flow === c.flow.id) { say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return; }
     if (w) abandon(s);
     s.stack = [];
     await run(s, c.flow.id, startOfFlow(s, c.flow)); return;
@@ -557,16 +557,16 @@ export async function userText(s: Session, raw: string) {
     if (c.kind === 'doc') say(s, 'bot', c.doc.answer, { src: `${c.doc.source} · 근거 점수 ${c.doc.score}`, srcs: c.doc.sources, via: '문서 검색 · 하던 단계는 그대로' });
     else if (w.type === 'choice') {
       if (edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그 외')) { s.wait = null; await follow(s, w.flow, w.node, '그 외'); return; }
-      say(s, 'bot', '보기에서 골라 주세요.', { via: '나누기' });
+      say(s, 'bot', '아래 버튼 중에서 골라 주세요.', { via: '나누기' });
     } else if (c.limited) say(s, 'bot', LIMIT_NOTICE[c.limited], { via: '언어 모델 상한 · 하던 단계는 그대로' });
-    else say(s, 'bot', '문서에서 근거를 찾지 못해서 답하지 않을게요. 하던 단계를 이어 가시거나 「상담사」라고 입력해 주세요.', { via: '근거 없음 · 답하지 않음' });
+    else say(s, 'bot', '죄송해요, 그 부분은 제가 정확히 안내해 드리기 어려워요. 하시던 것을 이어 가시거나 「상담사」라고 입력하시면 연결해 드릴게요.', { via: '근거 없음 · 답하지 않음' });
     resumePending(s); return;
   }
   // 문서로 답할 수 있었는데 비용 상한에 닿았다 — 「못 알아들었어요」 대신 그 사정을 알린다
   if (c.kind === 'none' && c.limited) { say(s, 'bot', LIMIT_NOTICE[c.limited], { via: '언어 모델 상한' }); return; }
   const fb = flowOfKind(bot, '폴백');
   if (fb) { s.stack = []; await run(s, fb.id, startOfFlow(s, fb)); return; }
-  say(s, 'bot', '잘 이해하지 못했어요.');
+  say(s, 'bot', '죄송해요, 제가 잘 이해하지 못했어요. 조금 다르게 말씀해 주시겠어요?');
 }
 
 /* ── 입력 폼 · 목록 ── */

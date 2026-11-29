@@ -14,7 +14,7 @@ test('못 알아들은 말을 언어 모델이 고르면 바로 시작하지 않
 
   const asked = await t.say('잡아 둔 거 다른 날로 미뤄 주실래요');
 
-  assert.deepEqual(asked.messages.at(-1), { index: 1, type: 'bot', text: '「예약 변경」을 도와드릴까요?', replies: ['네, 맞아요', '아니에요'] });
+  assert.deepEqual(asked.messages.at(-1), { index: 1, type: 'bot', text: '혹시 「예약 변경」을 도와드릴까요?', replies: ['네, 맞아요', '아니에요'] });
   const started = await t.choose('네, 맞아요');
   assert.equal(started.wait?.type, 'form');
 });
