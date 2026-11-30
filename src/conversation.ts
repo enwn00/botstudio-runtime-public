@@ -363,7 +363,7 @@ function pathOf(s: Session): string[] {
 }
 
 /** 상담사에게 넘기며 끝났는가. 예전에 시작한 대화에는 표시(handedOff)가 없어, 「상담사 연결」 흐름에서 끝났으면 넘긴 것으로 본다 */
-const handedOff = (s: Session): boolean => s.ended && (s.handedOff ?? s.endedIn === '상담사');
+export const handedOff = (s: Session): boolean => s.ended && (s.handedOff ?? s.endedIn === '상담사');
 
 function outcomeOf(s: Session): SessionOutcome {
   if (s.wait) return 'waiting';

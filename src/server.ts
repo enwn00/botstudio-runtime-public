@@ -9,6 +9,7 @@ import { ClaudeAnswerer } from './llm/claude.ts';
 import { ClaudeIntentPicker } from './llm/intent.ts';
 import { ClaudeQueryRewriter } from './llm/rewrite.ts';
 import { OllamaAnswerer, OllamaIntentPicker, OllamaQueryRewriter } from './llm/ollama.ts';
+import { WebhookNotifier } from './notify.ts';
 import { startSessionSweeper } from './session-sweeper.ts';
 import { MemoryStore } from './store/memory.ts';
 import { MysqlStore } from './store/mysql.ts';
@@ -58,8 +59,13 @@ const fallback = config.llm.provider === 'ollama' ? new ExtractiveAnswerer() : u
 // 비용 상한 — 하루 집계는 저장소에 남아 재시작해도 이어진다
 const budget = new UsageBudget(store, config.usage);
 const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: config.knowledgeMinScore, intentPicker, rewriter, budget, fallback, turnBudgetMs: config.llm.turnBudgetMs, groundCheck: config.llm.groundCheck, intentMinScore: config.intentEmbedMin });
+// 새 대화 · 상담사 연결 알림 — 주소가 있을 때만. 보내지 못하면 기록에 경고 한 줄(주소는 적지 않는다)
+const notifier = config.notify.url
+  ? new WebhookNotifier({ ...config.notify, timeZone: config.usage.timeZone, log: (message) => app.log.warn(message) })
+  : undefined;
 const app = buildApp({
   knowledge,
+  notifier,
   store,
   internalSecret: config.internalSecret,
   logger: true,
@@ -90,4 +96,6 @@ app.log.info(`지식 검색: 임베딩 ${embedder ? embedder.key : '없음 — �
 const limit = (n: number) => (n > 0 ? `${n}번` : '제한 없음');
 app.log.info(`비용 상한(${config.usage.timeZone} 하루): 언어 모델 하루 ${limit(config.usage.llmDaily)} · 대화당 ${limit(config.usage.llmPerSession)} · 고객 말 임베딩 하루 ${limit(config.usage.embeddingDaily)} · 데모 안내 ${config.demoNotice ? '켬' : '끔'}`);
 app.log.info(`바깥 호출: 도구 허용 호스트 ${config.toolAllowedHosts.join(', ') || '없음'} · 사설 주소 허용 ${config.fetchPrivateHosts.join(', ') || '없음'} · 이미지 대신 받기 ${config.mediaRateLimitPerMinute > 0 ? `주소마다 1분에 ${config.mediaRateLimitPerMinute}번` : '제한 없음'}`);
+const { notify } = config;
+app.log.info(`대화 알림: ${notify.url ? `켬 — ${notify.events.map((e) => (e === 'start' ? '새 대화' : '상담사 연결')).join(' · ')} · 봇 ${notify.bots.join(', ') || '전부'} · 같은 주소가 ${notify.quietMinutes}분 안에 다시 시작하면 생략 · 한 시간 ${notify.perHour > 0 ? `${notify.perHour}건까지` : '제한 없음'}` : '끔(NOTIFY_WEBHOOK_URL 없음)'}`);
 app.log.info(`호출 제한: ${config.rateLimitPerMinute > 0 ? `주소마다 1분에 ${config.rateLimitPerMinute}번` : '끔'} · 오래된 세션 정리: ${config.sessionIdleHours > 0 ? `${config.sessionIdleHours}시간 입력이 없으면 지움` : '끔'} · 옛 릴리스 정리: ${config.releaseKeep > 0 ? `봇마다 최신 ${config.releaseKeep}개와 하던 대화의 릴리스만 남김` : '끔'}`);
