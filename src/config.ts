@@ -1,4 +1,5 @@
 // 환경 값. 비밀과 DB 접속 정보는 코드에 두지 않고 환경에서 받는다.
+import { NOTIFY_EVENTS, type NotifyEvent } from './notify.ts';
 import type { MysqlConfig } from './store/mysql.ts';
 
 export interface Config {
@@ -46,6 +47,11 @@ export interface Config {
   mediaRateLimitPerMinute: number;
   /** 웹 콘텐츠가 가져올 수 있는 호스트. 비어 있으면 공인 주소 어디든(관리자가 노드에 정한 주소) — 운영에서 좁히고 싶을 때만 넣는다 */
   webAllowedHosts: string[];
+  /**
+   * 대화 알림(notify.ts) — 새 대화 · 상담사 연결을 운영자의 메신저(슬랙 Incoming Webhook 등)로. url 이 비면 끈다.
+   * bots 가 비면 모든 봇, quietMinutes 안에 같은 주소가 다시 시작한 대화는 알리지 않고, 한 시간에 perHour 건까지
+   */
+  notify: { url: string; bots: string[]; events: NotifyEvent[]; quietMinutes: number; perHour: number };
 }
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -102,6 +108,25 @@ function timeZone(env: NodeJS.ProcessEnv): string {
   const raw = (env.USAGE_TIMEZONE ?? '').trim() || 'Asia/Seoul';
   try { new Intl.DateTimeFormat('en-CA', { timeZone: raw }); } catch { throw new Error(`USAGE_TIMEZONE 은 Asia/Seoul 같은 시간대 이름이어야 합니다(지금 값: ${raw}).`); }
   return raw;
+}
+
+/** 알림을 보낼 주소 — 비밀이라 틀려도 값을 오류 문장에 넣지 않는다 */
+function notifyUrl(env: NodeJS.ProcessEnv): string {
+  const raw = (env.NOTIFY_WEBHOOK_URL ?? '').trim();
+  if (!raw) return '';
+  let url: URL;
+  try { url = new URL(raw); } catch { throw new Error('NOTIFY_WEBHOOK_URL 은 https:// 로 시작하는 주소여야 합니다(값은 비밀이라 여기에 적지 않음).'); }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('NOTIFY_WEBHOOK_URL 은 https:// 로 시작하는 주소여야 합니다(값은 비밀이라 여기에 적지 않음).');
+  return raw;
+}
+
+/** 알릴 일(쉼표로 여럿) — 비우면 둘 다 */
+function notifyEvents(env: NodeJS.ProcessEnv): NotifyEvent[] {
+  const given = hostList(env.NOTIFY_EVENTS);
+  if (!given.length) return [...NOTIFY_EVENTS];
+  const wrong = given.filter((e) => !NOTIFY_EVENTS.includes(e as NotifyEvent));
+  if (wrong.length) throw new Error(`NOTIFY_EVENTS 는 ${NOTIFY_EVENTS.join(' · ')} 를 쉼표로 이은 것이어야 합니다(모르는 값: ${wrong.join(', ')}).`);
+  return [...new Set(given)] as NotifyEvent[];
 }
 
 /** 쉼표로 이은 호스트 목록 */
@@ -174,5 +199,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     fetchPrivateHosts: hostList(env.FETCH_PRIVATE_HOSTS),
     mediaRateLimitPerMinute: wholeNumber(env, 'MEDIA_RATE_LIMIT_PER_MINUTE', 600),
     webAllowedHosts: hostList(env.WEB_ALLOWED_HOSTS),
+    notify: {
+      url: notifyUrl(env),
+      bots: hostList(env.NOTIFY_BOTS),
+      events: notifyEvents(env),
+      quietMinutes: wholeNumber(env, 'NOTIFY_QUIET_MINUTES', 30),
+      perHour: wholeNumber(env, 'NOTIFY_PER_HOUR', 30),
+    },
   };
 }

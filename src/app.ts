@@ -2,7 +2,7 @@
 // 계약은 botstudio-docker/docs/설계_MSA_전환.md 의 계약 1(공개 스냅샷) · 계약 2(대화 API)다.
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
-import { apply, classifyTexts, NotApplicable, previewNode, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
+import { apply, classifyTexts, handedOff, NotApplicable, previewNode, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
 import { maskForModel } from './knowledge/text.ts';
 import { sampleHttp, withBot, toolHttp } from './engine/context.ts';
 import { partById } from './engine/catalog.ts';
@@ -16,6 +16,7 @@ import type { Session } from './engine/engine.ts';
 import { mediaTarget, openMedia, setMediaKey } from './fetch/media.ts';
 import { FetchError, setPrivateHosts } from './fetch/safe-fetch.ts';
 import { setWebHosts } from './fetch/page.ts';
+import { noNotifier, type Notifier } from './notify.ts';
 import { openapi } from './openapi.ts';
 import { PreviewSessions, type PreviewOptions } from './preview.ts';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
@@ -50,6 +51,8 @@ export interface AppOptions {
   mediaRateLimit?: RateLimitOptions;
   /** 웹 콘텐츠가 가져올 수 있는 호스트(WEB_ALLOWED_HOSTS). 비어 있으면 공인 주소 어디든 */
   webAllowedHosts?: string[];
+  /** 새 대화 · 상담사 연결을 운영자에게 알리는 곳(NOTIFY_WEBHOOK_URL, notify.ts). 없으면 알리지 않는다 */
+  notifier?: Notifier;
 }
 
 /** 안 쓰는 벡터는 만든 지 이만큼 지난 것만 지운다 — 막 임베딩했지만 릴리스가 아직 저장되지 않은 조각을 지우지 않게 */
@@ -140,7 +143,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [] }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -448,7 +451,11 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const bot = botOf(snapshot);
       const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: await start(bot, snapshot.intro.use, knowledgeOf(snapshot)) };
       await store.createSession(record);
-      return reply.code(201).send({ sessionId: record.id, release: record.release, ...view(bot, record.state) });
+      const shown = view(bot, record.state);
+      // 알림은 기다리지 않는다(notify.ts) — 고객 주소는 같은 사람의 다시 시작을 가려내는 데만 쓴다
+      notifier.sessionStarted({ botId: snapshot.botId, botName: snapshot.name, sessionId: record.id, visitor: request.ip });
+      if (shown.handoff) notifier.handedOff({ botId: snapshot.botId, botName: snapshot.name, sessionId: record.id });
+      return reply.code(201).send({ sessionId: record.id, release: record.release, ...shown });
     });
 
     v1.post<{ Params: { sessionId: string } }>('/sessions/:sessionId/input', async (request, reply) => {
@@ -459,6 +466,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const snapshot = await store.release(record.botId, record.release);
       if (!snapshot) return fail(reply, 409, '이 대화가 쓰던 버전을 더 이상 찾을 수 없어요. 새로 시작해 주세요.');
       const bot = botOf(snapshot);
+      const wasHandedOff = handedOff(record.state);
       try {
         await apply(bot, record.state, input, knowledgeOf(snapshot, record.state));
         await store.saveSession(record);
@@ -466,7 +474,9 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
         if (error instanceof NotApplicable || error instanceof Conflict) return fail(reply, 409, error.message);
         throw error;
       }
-      return view(bot, record.state);
+      const shown = view(bot, record.state);
+      if (shown.handoff && !wasHandedOff) notifier.handedOff({ botId: record.botId, botName: snapshot.name, sessionId: record.id });
+      return shown;
     });
   }, { prefix: '/v1' });
 
