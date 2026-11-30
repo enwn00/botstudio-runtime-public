@@ -37,6 +37,20 @@ export const OLLAMA_ANSWER_SYSTEM = [
   '- 질문에 나온 숫자 · 규격을 조각에 없는데 답에 되풀이하지 않습니다.',
 ].join('\n');
 
+/**
+ * 작은 로컬 모델이 지시문의 말끝 예시(「~해요 · ~예요 · ~드려요」)를 답에 그대로 옮겨 붙이는 것을 지운다.
+ * 2026-11-30 공개 데모에서 qwen3:8b 가 「전액 환불해 드립니다.~예요」 · 「확인해 주세요~예요.」 · 「불가해요~」처럼 써서,
+ * 물결표 금지 지시를 지키지 않은 것만 기계적으로 고친다. 숫자 사이의 범위(1~2일)는 그대로 둔다.
+ */
+export function tidyAnswer(text: string): string {
+  return text
+    .replace(/\s*~+\s*(?:해요|예요|이에요|드려요)(?=$|[\s.!?,])/g, '')
+    .replace(/(?<![0-9])~+(?=$|[\s.!?,)])/g, '')
+    .replace(/([.!?])\s*\.(?=$|\s)/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 const ANSWER_FORMAT = {
   type: 'object',
   properties: { answer: { type: 'string' }, cited: { type: 'array', items: { type: 'integer' } } },
@@ -123,7 +137,7 @@ export class OllamaAnswerer implements Answerer {
     try {
       const { data, model, done } = await this.client.chat(OLLAMA_ANSWER_SYSTEM, `검색 결과:\n${numberedChunks(hits)}\n\n${questionBlock(question)}`, ANSWER_FORMAT, 512, timeoutMs);
       const ms = Date.now() - started;
-      const text = String(data.answer ?? '').trim();
+      const text = tidyAnswer(String(data.answer ?? ''));
       const cited = [...new Set((Array.isArray(data.cited) ? data.cited : []).map((n) => Number(n) - 1))].filter((i) => Number.isInteger(i) && i >= 0 && i < hits.length);
       const name = `ollama:${model}`;
       if (!text || text.includes(NO_ANSWER)) return { kind: 'no_answer', reason: '모델이 근거로 답할 수 없다고 함', model: name, ms };
