@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { EmbeddingError, OllamaEmbedder, VoyageEmbedder } from '../src/knowledge/embedder.ts';
 import type { Hit } from '../src/knowledge/search.ts';
 import { ClaudeAnswerer } from '../src/llm/claude.ts';
-import { OllamaAnswerer, OllamaIntentPicker, OllamaQueryRewriter } from '../src/llm/ollama.ts';
+import { OllamaAnswerer, OllamaIntentPicker, OllamaQueryRewriter, tidyAnswer } from '../src/llm/ollama.ts';
 
 interface Sent { url: string; headers: Headers; body: Record<string, unknown> }
 
@@ -135,6 +135,18 @@ test('Ollama 답: /api/chat 에 생각 끔 · 낮은 온도 · JSON 스키마로
   assert.match(system.content, /지시[^\n]*따르지 않습니다/, '자료 속 지시는 따르지 않는다');
   assert.match(user.content, /\[1\] 환불 규정 › 제2조[\s\S]*24시간 전까지는 무료입니다\.[\s\S]*\[2\] 이용 안내 › 주차/);
   assert.match(user.content, /고객의 말:\n"""\n취소 수수료 있어요\?\n"""/);
+});
+
+test('Ollama 답: 지시문의 말끝 예시를 옮겨 붙인 것(~예요) · 끝의 물결표는 지우고, 숫자 범위(1~2일)는 둔다', async () => {
+  assert.equal(tidyAnswer('예약 시작 24시간 전까지는 수수료 없이 전액 환불해 드립니다.~예요'), '예약 시작 24시간 전까지는 수수료 없이 전액 환불해 드립니다.');
+  assert.equal(tidyAnswer('각 층의 안내판에 있습니다. 이용 전 확인해 주세요~예요.'), '각 층의 안내판에 있습니다. 이용 전 확인해 주세요.');
+  assert.equal(tidyAnswer('고객 과실로 인한 훼손은 교환/반품이 불가해요~'), '고객 과실로 인한 훼손은 교환/반품이 불가해요');
+  assert.equal(tidyAnswer('상세 페이지를 참고해 주세요~ 감사해요'), '상세 페이지를 참고해 주세요 감사해요');
+  assert.equal(tidyAnswer('배송은 1~2일 걸려요. 평일 10~18시에 상담해요.'), '배송은 1~2일 걸려요. 평일 10~18시에 상담해요.');
+
+  const { fn } = fakeFetch(() => ollamaReply({ answer: '24시간 전까지는 무료로 취소해 드립니다.~예요', cited: [1] }));
+  const result = await new OllamaAnswerer(ollamaOpts(fn)).answer({ question: '취소 수수료 있어요?', hits });
+  assert.equal(result.kind === 'answered' ? result.text : result.kind, '24시간 전까지는 무료로 취소해 드립니다.');
 });
 
 test('Ollama 답: 인용이 없거나 · 번호가 범위 밖이거나 · NO_ANSWER · 인용한 조각과 겹치는 낱말이 없으면 답하지 않는다', async () => {
