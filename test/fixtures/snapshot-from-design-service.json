@@ -1685,7 +1685,7 @@
                         "type": "end",
                         "title": "안내 끝",
                         "cfg": {
-                            "text": "더 궁금한 점이 있으면 편하게 물어보세요."
+                            "text": ""
                         },
                         "x": 1140,
                         "y": 200
@@ -1953,7 +1953,7 @@
                         "type": "end",
                         "title": "끝",
                         "cfg": {
-                            "text": "더 궁금한 점이 있으면 편하게 물어보세요."
+                            "text": ""
                         },
                         "x": 860,
                         "y": 40
@@ -2334,7 +2334,7 @@
                         "title": "쿠폰 확인",
                         "cfg": {
                             "title": "쿠폰 등록",
-                            "desc": "쿠폰 번호를 넣으면 바로 확인해 드려요(예시 API — 흉내 응답).",
+                            "desc": "쿠폰 번호와 쓸 지점을 고르면 바로 확인해 드려요(예시 API — 흉내 응답).",
                             "submitLabel": "쿠폰 확인",
                             "fields": [
                                 {
@@ -2347,25 +2347,36 @@
                                     "maxLength": 20
                                 },
                                 {
+                                    "key": "coupon_region",
+                                    "label": "지역",
+                                    "type": "select",
+                                    "required": true,
+                                    "visible": null,
+                                    "source": {
+                                        "tool": "sample_regions",
+                                        "inputs": {},
+                                        "list": "regions",
+                                        "value": "code",
+                                        "label": "name"
+                                    }
+                                },
+                                {
                                     "key": "coupon_branch",
                                     "label": "쓸 지점",
                                     "type": "select",
                                     "required": true,
                                     "visible": null,
-                                    "choices": [
-                                        {
-                                            "value": "GN",
-                                            "label": "강남점"
+                                    "parent": "coupon_region",
+                                    "source": {
+                                        "tool": "sample_branches",
+                                        "inputs": {
+                                            "지역": "coupon_region"
                                         },
-                                        {
-                                            "value": "PG",
-                                            "label": "판교점"
-                                        },
-                                        {
-                                            "value": "SS",
-                                            "label": "성수점"
-                                        }
-                                    ]
+                                        "list": "branches",
+                                        "value": "code",
+                                        "label": "name",
+                                        "emptyText": "이 지역에는 아직 지점이 없어요. 다른 지역을 골라 주세요."
+                                    }
                                 }
                             ],
                             "check": {
@@ -2411,7 +2422,7 @@
                         "type": "end",
                         "title": "끝",
                         "cfg": {
-                            "text": "더 궁금한 점이 있으면 편하게 물어보세요."
+                            "text": ""
                         },
                         "x": 860,
                         "y": 40

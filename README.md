@@ -21,7 +21,9 @@
 | GET | `/v1/openapi.json` | 이 API 의 계약 문서(OpenAPI 3.1). `test/openapi.test.ts` 가 실제 응답을 이 문서의 스키마로 검사한다 — 응답 모양을 바꾸면 문서도 고쳐야 테스트가 통과한다 |
 | GET | `/health` | 상태. `knowledge` 에 임베딩 · 답 방식(바깥 모델인지 키 없는 모드인지), 근거 기준, 오늘의 사용량 · 상한(`usage`) |
 
-입력(`type`): `text`(`text`) · `choice`(`label`) · `form`(`values`) · `form_exit` · `send_code`(`field`, `phone`) · `check_code`(`field`, `code`) · `pick`(`index`)
+입력(`type`): `text`(`text`) · `choice`(`label`) · `form`(`values`) · `form_exit` · `form_options`(`field`, `values`) · `send_code`(`field`, `phone`) · `check_code`(`field`, `code`) · `pick`(`index`)
+
+- API 선택지(`form_options`): 보기를 API 도구로 불러오는 선택 항목(`fields[].remote`)은 화면이 지금 폼 값으로 조회하고, 결과는 폼 메시지의 `remote[항목]`(`wait` · `ok` · `empty` · `error`)으로 옵니다. 서버는 폼 값 · 변수를 바꾸지 않고 결과만 보관합니다(10분, 폼 하나에 30번까지 — 넘으면 `retry: false`). 제출할 때 고른 값이 보관한 목록(낡았으면 다시 부른 목록)에 있는지 다시 보고, 표시명(`{key}_label`)은 그 목록에서 정합니다(`src/engine/engine.ts` `loadOptions` · `remoteChecked`). 닫힌 폼에는 닫힌 까닭 `closedBy`(`done` · `exit` · `check_fail` · `verify_fail` · `abandoned`)가 실립니다
 
 - 응답에는 그래프, 실행 기록, 지나간 노드, 상담사에게 넘긴 값이 들어가지 않습니다. 엔진이 시나리오를 만든 사람에게 하는 안내(출구가 비어 있다 등)는 고객용 문장으로 바꿔 보냅니다.
 - 대화는 **시작할 때의 릴리스**로 끝까지 갑니다. 도중에 새로 공개돼도 하던 대화는 바뀌지 않습니다.
@@ -45,6 +47,7 @@
 | POST | `/internal/preview/sessions` · `/internal/preview/sessions/{id}/input` | 미리보기 대화(관리자 테스트 탭) — 초안 스냅샷과 시험 상황으로 같은 엔진을 돌리고, 실행 기록 · 변수 · 지금 노드를 함께 돌려준다. DB 에 남기지 않는다. `fetch: false` 면(읽기 전용 데모 — 설계 서비스가 붙인다) 바깥 가져오기를 하지 않고 이미지 주소도 서명하지 않는다 |
 | POST | `/internal/preview/node` | 노드 하나의 미리보기(목록 · 웹 콘텐츠 설정 창) — 저장하기 전의 설정(`node`)과 시험 값(`vars`, 목록이면 원본 변수에 보기 항목, 웹이면 주소의 변수)으로 고객에게 보일 메시지와 나간 출구. 출구는 따라가지 않는다. `fetch:false`(읽기 전용 데모)면 바깥 페이지 · 이미지를 가져오지 않는다 |
 | POST | `/internal/preview/tool` | 등록 도구 시험 호출(목록 설정 창의 「도구로 불러오기」) — 저장된 봇 설정의 도구를 시험 값으로 실제로 부르고 결과 갈래 · 변수를 돌려준다(개인정보는 가려서 보낸다) |
+| POST | `/internal/preview/options` | API 선택지 시험 호출(입력 폼 설정 창의 [시험 호출]) — 저장하기 전의 항목 설정(`field`)과 도구 입력마다의 시험 값(`inputs`)으로 꺼낸 보기 앞 10개 · 개수 · 상태(`ok` · `empty` · `error`와 까닭). 저장 · 횟수 셈 없음. `fetch:false` 면 예시 API 도구만 |
 | POST | `/internal/preview/classify` | 문장 여러 개를 어디로 보낼지(의도 테스트 · 평가 세트 · 빠른 메뉴 확인). 언어 모델은 부르지 않는다 |
 | POST | `/internal/preview/knowledge` | 검색 시험(지식 화면) — 찾은 조각마다 뜻 · 낱말 · 섞은 점수와 만든 답 |
 | GET | `/internal/bots/{botId}/sessions?limit=30` | 대화 기록 목록 — 고객이 한 번이라도 입력한 대화를 최근에 바뀐 순으로(100개까지). 처음 한 말 · 지나간 흐름 · 결과(`waiting` · `done` · `handoff` · `doc` · `answered` · `missed` · `limited`) |

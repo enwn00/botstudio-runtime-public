@@ -171,7 +171,7 @@ test('입주 상담 신청: 새 폼 기능을 한 폼에 — 상위값 연동 ·
   const errs = first.messages.at(-1)!.type === 'form' ? (first.messages.at(-1) as { errors: Record<string, string> }).errors : {};
   assert.deepEqual(Object.keys(errs).sort(), ['agree', 'space_size']);
   const done = await t.send({ type: 'form', values: { space: 'room', space_size: 'room_4', company: '한빛랩', ...raw, branch: '판교점', visit_date: iso, agree: '예' } });
-  assert.match(t.botTexts().at(-2)!, new RegExp(`^홍\\*동님, ${visit.replace(/[()]/g, '\\$&')} 판교점 방문 상담을 신청했어요\\.\\n공간: 전용 사무실 · 4인실\\n담당자가 010-\\*\\*\\*\\*-5432\\(으\\)로 연락드릴게요\\.$`));
+  assert.match(t.botTexts().at(-1)!, new RegExp(`^홍\\*동님, ${visit.replace(/[()]/g, '\\$&')} 판교점 방문 상담을 신청했어요\\.\\n공간: 전용 사무실 · 4인실\\n담당자가 010-\\*\\*\\*\\*-5432\\(으\\)로 연락드릴게요\\.$`));
   assert.equal(done.closed, true);
   const vars = (await store.session(t.id))!.state.vars;
   assert.deepEqual([vars.applicant, vars.contact, vars.contact_email, vars.contact_email_masked, vars.mail_addr, vars.mail_addr_detail, vars.agree, vars.news, vars.company, vars.visit_date_iso],
@@ -187,16 +187,27 @@ test('입주 상담 신청: 새 폼 기능을 한 폼에 — 상위값 연동 ·
   assert.ok(!t.raw().includes('gildong@example.test'), '끝난 폼의 낸 값은 고객 응답에 다시 싣지 않는다');
 });
 
-test('쿠폰 등록: 제출 시 검증 — 예시 API 도구(흉내 응답)로 확인, 실패 문구는 쿠폰 번호 아래, 통과하면 응답 값을 변수로', async () => {
+test('쿠폰 등록: 지역 · 지점은 예시 API 로 불러오고(상위값 연동), 제출 시 검증으로 확인 — 실패 문구는 쿠폰 번호 아래, 통과하면 응답 값을 변수로', async () => {
   const { app } = await serve(fromDesignService());
   const t = await talk(app);
   const opened = await t.say('쿠폰 등록할게요');
   const form = opened.messages.at(-1)!;
   assert.ok(form.type === 'form' && form.title === '쿠폰 등록' && form.checking === true, t.raw());
-  const used = await t.send({ type: 'form', values: { coupon_code: 'USED10', coupon_branch: 'GN' } });
+  assert.deepEqual(form.type === 'form' && form.fields.map((f) => [f.key, f.remote ?? false]), [['coupon_code', false], ['coupon_region', true], ['coupon_branch', true]]);
+  const remoteOf = (v: Awaited<ReturnType<typeof t.send>>) => { const m = v.messages.at(-1)!; return m.type === 'form' ? m.remote ?? {} : {}; };
+  assert.equal(remoteOf(await t.send({ type: 'form_options', field: 'coupon_region', values: {} })).coupon_region.choices?.length, 5);
+  assert.equal(remoteOf(await t.send({ type: 'form_options', field: 'coupon_branch', values: {} })).coupon_branch.text, '먼저 「지역」을 골라 주세요.');
+  assert.deepEqual(remoteOf(await t.send({ type: 'form_options', field: 'coupon_branch', values: { coupon_region: 'JEJU' } })).coupon_branch.text, '이 지역에는 아직 지점이 없어요. 다른 지역을 골라 주세요.');
+  assert.deepEqual(remoteOf(await t.send({ type: 'form_options', field: 'coupon_branch', values: { coupon_region: 'SEOUL' } })).coupon_branch.choices, [{ value: 'GN', label: '강남점' }, { value: 'SS', label: '성수점' }]);
+  const used = await t.send({ type: 'form', values: { coupon_code: 'USED10', coupon_region: 'SEOUL', coupon_branch: 'GN' } });
   const last = used.messages.at(-1)!;
   assert.equal(last.type === 'form' && last.errors.coupon_code, '이미 사용한 쿠폰이에요. (2번 더 시도할 수 있어요)');
-  const done = await t.send({ type: 'form', values: { coupon_code: 'gangnam10', coupon_branch: 'GN' } });
-  assert.equal(t.botTexts().at(-2), '「강남점 10% 할인」 쿠폰을 강남점에 등록했어요. 2027-03-31까지 쓸 수 있어요.');
+  const other = await t.send({ type: 'form', values: { coupon_code: 'gangnam10', coupon_region: 'SEOUL', coupon_branch: 'SS' } });
+  const shop = other.messages.at(-1)!;
+  assert.equal(shop.type === 'form' && shop.errors.coupon_code, '강남점에서만 쓸 수 있는 쿠폰이에요. (1번 더 시도할 수 있어요)', '도구에는 지점 코드(SS)가 간다');
+  const done = await t.send({ type: 'form', values: { coupon_code: 'gangnam10', coupon_region: 'SEOUL', coupon_branch: 'GN' } });
+  assert.equal(t.botTexts().at(-1), '「강남점 10% 할인」 쿠폰을 강남점에 등록했어요. 2027-03-31까지 쓸 수 있어요.', '끝 노드는 맺음말을 붙이지 않는다');
   assert.equal(done.closed, true);
+  const card = done.messages.find((m) => m.type === 'form')!;
+  assert.ok(card.type === 'form' && card.closedBy === 'done' && card.remote === undefined);
 });
