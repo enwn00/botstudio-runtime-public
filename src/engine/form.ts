@@ -11,6 +11,7 @@ export const FORM_LIMITS = {
   fields: 30, title: 100, desc: 500, label: 40, hint: 60, submitLabel: 20, options: 100, option: 100, cfgBytes: 60 * 1024,
   value: 500, values: 50, valueBytes: 16 * 1024, digits: 30, address: 200, tries: 10, ttlMin: 10, resendSec: 300,
   checkInputs: 20, checkMap: 10, checkPath: 100, checkText: 200, checkTries: 10, checkCalls: 15,
+  sourceInputs: 10, sourcePath: 100, remoteCalls: 30, remoteRows: 100, remoteText: 100, remoteTtlMs: 600_000, emptyText: 60,
 } as const;
 /** 저장 이름 — 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄 41자까지(다른 노드의 저장 이름과 같은 규칙) */
 export const FIELD_KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;
@@ -29,6 +30,26 @@ export const DATE_RANGES = ['future', 'any'] as const;
 export const YES = '예', NO = '아니오';
 
 export interface Choice { value: string; label: string; parent?: string; wide?: boolean }
+/**
+ * 선택지를 API 로 불러오기 — 등록 API 도구(예시 API 도구 포함)를 불러 보기를 만든다. 선택 항목(radio · select)에만.
+ * 조회는 화면이 시작하고(form_options 입력), 엔진이 결과를 폼 메시지에 보관해 제출할 때 고른 값이 그 목록에 있는지 다시 본다(engine.ts loadOptions)
+ */
+export interface ChoiceSource {
+  /** 등록 도구 id 또는 예시 API 도구 id */
+  tool: string;
+  /** 도구 입력 이름 → 앞 항목의 저장 이름 또는 대화 변수 이름 */
+  inputs: Record<string, string>;
+  /** 응답에서 배열이 있는 점 경로 — 비우면 응답 전체가 배열 */
+  list: string;
+  /** 줄 안에서 저장값 경로 */
+  value: string;
+  /** 줄 안에서 표시명 경로 — 비우면 저장값과 같다 */
+  label: string;
+  /** 0건일 때 문구 — 비우면 기본 문구(EMPTY_TEXT) */
+  emptyText: string;
+}
+/** 선택지를 불러왔는데 0건일 때의 기본 문구 */
+export const EMPTY_TEXT = '고를 수 있는 항목이 없어요.';
 export interface FormField {
   key: string; label: string; type: string; required: boolean;
   /** 보기 — 옛 설정(options: 글자 배열)은 값 = 표시명으로 읽는다 */
@@ -52,6 +73,8 @@ export interface FormField {
   /** 선택 버튼 배치 — 0 이면 자동 */
   columns: number;
   verify: { tries: number; ttlMin: number; resendSec: number };
+  /** 보기를 API 로 불러온다 — 있으면 choices 는 비어 있고 늘 {key}_label 을 만든다 */
+  source: ChoiceSource | null;
 }
 /**
  * 제출 시 검증 — 확인 버튼을 누르면(항목 검사를 다 통과한 뒤) 등록 API 도구를 부른다.
@@ -82,10 +105,24 @@ export interface FormSpec { title: string; desc: string; submitLabel: string; ec
 const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 const int = (v: unknown, min: number, max: number, fallback: number): number => (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : fallback);
 
+const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
+
+/** 선택지 API 설정을 한 모양으로 — 칸이 객체가 아니면 없음(도구를 비워도 있음 — 저장 검사가 「도구를 골라 주세요」를 알린다) */
+function readSource(v: unknown): ChoiceSource | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  return {
+    tool: str(o.tool),
+    inputs: Object.fromEntries(Object.entries(obj(o.inputs)).map(([k, x]) => [k, str(x)]).filter(([, x]) => x)),
+    list: str(o.list), value: str(o.value), label: str(o.label), emptyText: str(o.emptyText),
+  };
+}
+
 function readField(f: Record<string, unknown>): FormField {
   const v = f.visible && typeof f.visible === 'object' ? (f.visible as Record<string, unknown>) : null;
-  const labeled = Array.isArray(f.choices);
-  const choices: Choice[] = labeled
+  const source = readSource(f.source);
+  const labeled = !!source || Array.isArray(f.choices);
+  const choices: Choice[] = source ? [] : Array.isArray(f.choices)
     ? (f.choices as unknown[]).filter((c) => c && typeof c === 'object').map((c) => {
       const o = c as Record<string, unknown>;
       return { value: str(o.value), label: str(o.label) || str(o.value), ...(str(o.parent) ? { parent: str(o.parent) } : {}), ...(o.wide === true ? { wide: true } : {}) };
@@ -104,6 +141,7 @@ function readField(f: Record<string, unknown>): FormField {
     mask: str(f.mask), keepRaw: f.keepRaw === true,
     columns: int(f.columns, 1, 4, 0),
     verify: { tries: int(vf.tries, 1, FORM_LIMITS.tries, VERIFY_DEFAULTS.tries), ttlMin: int(vf.ttlMin, 1, FORM_LIMITS.ttlMin, VERIFY_DEFAULTS.ttlMin), resendSec: int(vf.resendSec, 0, FORM_LIMITS.resendSec, VERIFY_DEFAULTS.resendSec) },
+    source,
   };
 }
 
@@ -112,7 +150,6 @@ function readCheck(v: unknown): FormCheck | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
   if (!str(o.tool)) return null;
-  const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
   const pass = obj(o.pass);
   return {
     tool: str(o.tool),
@@ -137,7 +174,14 @@ export function formPorts(c: Cfg): string[] {
   return ['완료', ...(spec.fields.some((f) => f.type === 'phone_verify') ? ['인증 3회 실패'] : []), ...(spec.check ? ['검증 실패'] : []), '나가기'];
 }
 
-/** 상위값에 맞는 보기 — 상위 항목이 없으면 전부, 있으면 고른 상위값의 것만(상위를 고르기 전에는 없음) */
+/** 선택지를 불러올 때 쓰는 이 폼의 항목(앞 항목의 저장 이름) — 화면이 「다 찼나」를 판정한다. 대화 변수 이름은 넣지 않는다 */
+export function remoteInputs(f: Pick<FormField, 'source' | 'parent'>, fields: Pick<FormField, 'key'>[]): string[] {
+  if (!f.source) return [];
+  const keys = new Set(fields.map((x) => x.key));
+  return [...new Set([...(f.parent ? [f.parent] : []), ...Object.values(f.source.inputs)])].filter((k) => keys.has(k));
+}
+
+/** 상위값에 맞는 보기 — 상위 항목이 없으면 전부, 있으면 고른 상위값의 것만(상위를 고르기 전에는 없음). API 로 불러오는 항목은 없음(엔진이 보관한 목록을 본다) */
 export const choicesFor = (f: FormField, values: Record<string, string>): Choice[] => (f.parent ? f.choices.filter((c) => c.parent === (values[f.parent] ?? '')) : f.choices);
 
 /** 항목이 저장 이름 말고도 만드는 변수와 그 뜻 */
@@ -197,11 +241,13 @@ export function formCfgErrors(c: Cfg, T: string): string[] {
     if (f.parent) {
       const pi = keys.indexOf(f.parent), p = spec.fields[pi];
       if (!p || pi >= i || !PICK_TYPES.includes(p.type)) out.push(`${T} 「${label}」의 상위 항목은 앞에 있는 선택 항목만 쓸 수 있습니다`);
-      else {
+      // 상위가 API 로 불러오는 항목이면 상위값을 미리 알 수 없어 보지 않는다
+      else if (!p.source) {
         const wrong = f.choices.filter((o) => !p.choices.some((pc) => pc.value === o.parent));
         if (wrong.length) out.push(`${T} 「${label}」의 보기 「${wrong[0].label}」의 상위값 「${wrong[0].parent ?? ''}」가 「${p.label}」의 저장값에 없습니다`);
       }
     } else if (f.choices.some((o) => o.parent)) out.push(`${T} 「${label}」의 보기에 상위값이 있는데 상위 항목을 고르지 않았습니다`);
+    if (f.source) out.push(...sourceErrors(f, i, spec.fields, T));
     if (r.columns !== undefined && f.columns === 0) out.push(`${T} 「${label}」의 버튼 배치는 한 줄에 1~4개입니다`);
     // 유형별 값
     if (r.maxLength !== undefined && (typeof r.maxLength !== 'number' || f.maxLength !== r.maxLength)) out.push(`${T} 「${label}」의 최대 글자 수는 1~${L.value}입니다`);
@@ -221,6 +267,23 @@ export function formCfgErrors(c: Cfg, T: string): string[] {
   if (spec.fields.filter((f) => f.type === 'phone_verify').length > 1) out.push(`${T}: 휴대폰 인증 항목은 하나만 둘 수 있습니다`);
   out.push(...checkErrors(c, spec, made, T));
   if (new TextEncoder().encode(JSON.stringify(c)).length > L.cfgBytes) out.push(`${T}: 입력 폼 설정이 ${L.cfgBytes / 1024}KB 를 넘습니다`);
+  return out;
+}
+
+/** 선택지 API 의 저장 규칙 — 도구가 봇에 있는지 · 필수 입력은 문제 탭(rules.ts)이 본다 */
+function sourceErrors(f: FormField, i: number, fields: FormField[], T: string): string[] {
+  const L = FORM_LIMITS, k = f.source!, label = f.label, out: string[] = [];
+  const keys = fields.map((x) => x.key);
+  if (!PICK_TYPES.includes(f.type)) out.push(`${T} 「${label}」은 선택 항목만 보기를 API 로 불러올 수 있습니다`);
+  if (!k.tool) out.push(`${T} 「${label}」의 API 도구를 골라 주세요`);
+  const inputs = Object.values(k.inputs);
+  if (inputs.length > L.sourceInputs || inputs.some((v) => !FIELD_KEY_RE.test(v))) out.push(`${T} 「${label}」의 API 입력은 ${L.sourceInputs}개까지이고 항목 · 변수 이름만 넣을 수 있습니다`);
+  if (inputs.some((v) => keys.includes(v) && keys.indexOf(v) >= i)) out.push(`${T} 「${label}」의 API 입력은 앞에 있는 항목만 쓸 수 있습니다`);
+  if (inputs.some((v) => { const x = fields[keys.indexOf(v)]; return !!x && keys.indexOf(v) < i && (!!x.mask || x.type === 'phone_verify' || x.type === 'bizno'); })) out.push(`${T} 「${label}」의 API 입력에는 가리는 항목을 쓸 수 없습니다`);
+  const p = f.parent ? fields[keys.indexOf(f.parent)] : undefined;
+  if (p && !inputs.includes(f.parent)) out.push(`${T} 「${label}」은 상위 항목 「${p.label}」을 API 입력에 넣어야 합니다`);
+  if (!k.value || [k.list, k.value, k.label].some((x) => x && (x.length > L.sourcePath || !CHECK_PATH_RE.test(x)))) out.push(`${T} 「${label}」의 응답 경로는 점으로 이은 영문 · 숫자 · 밑줄 ${L.sourcePath}자까지입니다(예: data.items)`);
+  if (k.emptyText.length > L.emptyText) out.push(`${T} 「${label}」의 0건 문구는 ${L.emptyText}자까지입니다`);
   return out;
 }
 
@@ -259,6 +322,6 @@ export function formPublishErrors(c: Cfg, T: string): string[] {
   const spec = formSpec(c);
   const out: string[] = [];
   if (!spec.fields.length) out.push(`${T}에 입력 항목이 없습니다`);
-  spec.fields.forEach((f) => { if (PICK_TYPES.includes(f.type) && !f.choices.length) out.push(`${T} 「${f.label}」에 보기가 없습니다`); });
+  spec.fields.forEach((f) => { if (PICK_TYPES.includes(f.type) && !f.source && !f.choices.length) out.push(`${T} 「${f.label}」에 보기가 없습니다`); });
   return out;
 }
