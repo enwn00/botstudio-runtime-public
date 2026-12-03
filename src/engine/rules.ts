@@ -38,8 +38,8 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
       const spec = formSpec(c);
       return [...spec.fields.flatMap((f) => {
         const choice = PICK_TYPES.includes(f.type) || f.type === 'consent';
-        const own: Produced = { key: f.key, label: f.label, type: choice ? 'choice' : f.type === 'number' ? 'number' : 'text', options: f.type === 'consent' ? [YES, NO] : PICK_TYPES.includes(f.type) ? f.choices.map((o) => o.value) : undefined };
-        return [own, ...derivedVars(f).map((d): Produced => ({ key: d.key, label: `${f.label} ${d.label}`, type: d.key.endsWith('_verified') ? 'choice' : 'text', ...(d.key.endsWith('_verified') ? { options: [YES, NO] } : d.key.endsWith('_label') ? { options: [...new Set(f.choices.map((o) => o.label))] } : {}) }))];
+        const own: Produced = { key: f.key, label: f.label, type: choice ? 'choice' : f.type === 'number' ? 'number' : 'text', options: f.type === 'consent' ? [YES, NO] : PICK_TYPES.includes(f.type) && !f.source ? f.choices.map((o) => o.value) : undefined };
+        return [own, ...derivedVars(f).map((d): Produced => ({ key: d.key, label: `${f.label} ${d.label}`, type: d.key.endsWith('_verified') ? 'choice' : 'text', ...(d.key.endsWith('_verified') ? { options: [YES, NO] } : d.key.endsWith('_label') && !f.source ? { options: [...new Set(f.choices.map((o) => o.label))] } : {}) }))];
       }), ...checkVars(spec).map((d): Produced => ({ key: d.key, label: d.label, type: 'text' }))];
     }
     case 'choice': return c.saveTo ? [{ key: c.saveTo, label: '고른 보기', type: 'choice', options: (c.options || []).map((o: { label: string }) => o.label) }] : [];
@@ -65,6 +65,7 @@ export function varsUsed(n: GNode): { key: string; where: string }[] {
       return [
         ...(c.fields || []).filter((f: { visible?: { target?: string } }) => f.visible && f.visible.target).map((f: { label: string; visible: { target: string } }) => ({ key: f.visible.target, where: `「${f.label}」 보이는 조건` })),
         ...Object.entries(spec.check?.inputs ?? {}).filter(([, v]) => !own.has(v)).map(([k, v]) => ({ key: v, where: `제출 시 검증 입력 「${k}」` })),
+        ...spec.fields.flatMap((f) => Object.entries(f.source?.inputs ?? {}).filter(([, v]) => !own.has(v)).map(([k, v]) => ({ key: v, where: `「${f.label}」 API 입력 「${k}」` }))),
       ];
     }
     case 'list': {
@@ -199,6 +200,14 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
           const tool = check ? apiToolOf(check.tool, bot.tools || [])?.tool : undefined;
           if (check && !tool) out.push({ level: 'err', node: n.id, text: `${T}: 제출 시 검증의 도구 「${check.tool}」가 이 봇의 API 도구에 없습니다` });
           if (check && tool) tool.inputs.forEach((i) => { if (i.req && !check.inputs[i.label]) out.push({ level: 'err', node: n.id, text: `${T}: 제출 시 검증의 필수 입력 「${i.label}」${iga(i.label)} 연결되지 않았습니다` }); });
+          // API 선택지 — 제출 시 검증과 같은 꼴
+          formSpec(c).fields.forEach((f) => {
+            const src = f.source;
+            if (!src || !src.tool) return;
+            const t = apiToolOf(src.tool, bot.tools || [])?.tool;
+            if (!t) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」: 선택지 API 도구 「${src.tool}」가 이 봇의 API 도구에 없습니다` });
+            else t.inputs.forEach((i) => { if (i.req && !src.inputs[i.label]) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」: 선택지 API 의 필수 입력 「${i.label}」${iga(i.label)} 연결되지 않았습니다` }); });
+          });
         }
         break;
       case 'list': {
