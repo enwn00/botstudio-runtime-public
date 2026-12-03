@@ -1,0 +1,316 @@
+// 입력 폼의 API 선택지 — 선택 항목의 보기를 등록 API 도구(예시 API 도구 포함)로 불러온다.
+// 조회(form_options) · 상태(wait · ok · empty · error) · 보관 재사용 · 30번 한도 · 줄 꺼내기, 제출 재검증(표시명은 서버가), 닫힌 까닭(closedBy), 저장 규칙 · 문제 탭, 시험 호출.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { formCfgErrors, formPublishErrors } from '../src/engine/form.ts';
+import { problems } from '../src/engine/rules.ts';
+import { sampleApi, setSampleSlowMs } from '../src/fetch/sample-api.ts';
+import { setToolHosts } from '../src/engine/context.ts';
+import { setPrivateHosts } from '../src/fetch/safe-fetch.ts';
+import type { ViewMessage } from '../src/conversation.ts';
+import { toBot, type Snapshot } from '../src/snapshot.ts';
+import type { ApiTool, Bot, Flow } from '../src/engine/types.ts';
+import { SECRET, fixture, serve, talk } from './helpers.ts';
+
+let api: Server;
+let base = '';
+let lastUrl = '';
+/** 시험용 바깥 API — /rows?n=…(줄 n 개), /notlist, /dup, /echo?…(받은 값을 그대로 줄로) */
+before(async () => {
+  setSampleSlowMs(0);
+  api = createServer((req, res) => {
+    lastUrl = req.url ?? '';
+    const url = new URL(req.url ?? '/', 'http://x');
+    const json = (status: number, data: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname === '/rows') return json(200, { items: Array.from({ length: Number(url.searchParams.get('n')) }, (_v, i) => ({ id: `v${i}`, name: `<b>이름 ${i}</b>` })) });
+    if (url.pathname === '/notlist') return json(200, { items: { id: 'x' } });
+    if (url.pathname === '/dup') return json(200, { items: [{ id: 'a', name: 'A' }, { id: '', name: '빈 값' }, { id: 'a', name: '겹침' }, { id: 'x'.repeat(150), name: 'y'.repeat(150) }, { id: { o: 1 }, name: '객체' }, { id: 7, name: 7 }] });
+    if (url.pathname === '/echo') return json(200, { items: [{ id: url.searchParams.get('q') ?? '', name: 'echo' }] });
+    json(404, {});
+  });
+  await new Promise<void>((r) => api.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+  setToolHosts(['127.0.0.1']);
+  setPrivateHosts(['127.0.0.1']);
+});
+after(() => { api.close(); setToolHosts([]); setPrivateHosts([]); setSampleSlowMs(3000); });
+
+const REGION = { key: 'region', label: '지역', type: 'select', required: true, visible: null, source: { tool: 'sample_regions', inputs: {}, list: 'regions', value: 'code', label: 'name' } };
+const BRANCH = {
+  key: 'branch', label: '지점', type: 'select', required: true, visible: null, parent: 'region',
+  source: { tool: 'sample_branches', inputs: { 지역: 'region' }, list: 'branches', value: 'code', label: 'name', emptyText: '이 지역에는 아직 지점이 없어요.' },
+};
+const CODE = { key: 'code', label: '쿠폰 번호', type: 'text', required: true, visible: null };
+
+const optionsTalk = (fields: unknown[], tools: ApiTool[] = [], vars: Record<string, string> = {}) => optionsTalkCfg({ fields }, tools, vars);
+async function optionsTalkCfg(cfg: Record<string, unknown>, tools: ApiTool[] = [], vars: Record<string, string> = {}) {
+  const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
+  const snap = fixture();
+  const setVars = Object.entries(vars).map(([key, value], i) => ({ id: `s${i}`, type: 'set', title: '값', cfg: { key, value } }));
+  const chain = ['a', ...setVars.map((n) => n.id), 'f'];
+  const flow = {
+    id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1,
+    graph: {
+      nodes: [
+        { id: 'a', type: 'start', title: '시작', cfg: {} }, ...setVars,
+        { id: 'f', type: 'form', title: '지점 고르기', cfg: { title: '지점 고르기', desc: '', ...cfg } },
+        { id: 'ok', type: 'end', title: '끝', cfg: { text: '{branch_label}({branch})로 정했어요.' } },
+        { id: 'no', type: 'end', title: '나감', cfg: { text: '' } },
+      ],
+      edges: [...chain.slice(1).map((to, i) => e(`p${i}`, chain[i], '다음', to)), e('c1', 'f', '완료', 'ok'), e('c3', 'f', '나가기', 'no'), e('c4', 'f', '검증 실패', 'no'), e('c5', 'f', '인증 3회 실패', 'no')],
+    },
+  };
+  const { app, store } = await serve({ ...snap, tools, intro: { ...snap.intro, use: false }, flows: [flow] } as unknown as Snapshot);
+  // 실행 서비스가 뜰 때 허용 호스트를 다시 정한다 — 시험용 바깥 API(127.0.0.1)를 그 뒤에 허용한다
+  setToolHosts(['127.0.0.1']); setPrivateHosts(['127.0.0.1']);
+  const t = await talk(app);
+  const formOf = () => t.view().messages.findLast((m) => m.type === 'form') as Extract<ViewMessage, { type: 'form' }>;
+  const state = async () => (await store.session(t.id))!.state;
+  const formMsg = async () => (await state()).msgs.findLast((m) => m.who === 'form')!;
+  const load = (field: string, values: Record<string, string> = {}) => t.send({ type: 'form_options', field, values });
+  return { t, app, formOf, state, formMsg, load };
+}
+
+test('예시 API — 지역 목록 · 지점 목록(GET, 물음표 뒤 값)', async () => {
+  const regions = await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/regions' });
+  assert.equal(((regions.data as { regions: unknown[] }).regions).length, 5);
+  assert.deepEqual((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=SEOUL' })).data, { branches: [{ code: 'GN', name: '강남점' }, { code: 'SS', name: '성수점' }] });
+  assert.deepEqual((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=JEJU' })).data, { branches: [] });
+  assert.equal((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=ERROR' })).status, 500);
+  assert.equal((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=MARS' })).status, 400);
+  await assert.rejects(sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=TIMEOUT' }));
+});
+
+test('상위 없는 항목 조회 — ok · 5개, 변수 · 폼 값은 그대로. 화면에 보내는 항목은 remote · remoteInputs 만(보기 없음)', async () => {
+  const { formOf, state, formMsg, load } = await optionsTalk([REGION, BRANCH, CODE]);
+  const opened = formOf();
+  assert.deepEqual(opened.fields[0], { key: 'region', label: '지역', type: 'select', required: true, visible: null, remote: true, remoteInputs: [] });
+  assert.deepEqual(opened.fields[1].remoteInputs, ['region']);
+  assert.equal(opened.fields[1].emptyText, '이 지역에는 아직 지점이 없어요.');
+  assert.equal(opened.fields[1].choices, undefined);
+  assert.equal(opened.remote, undefined, '서버는 미리 부르지 않는다');
+  const varsBefore = JSON.stringify((await state()).vars);
+
+  await load('region', { code: 'X' });
+  const r = formOf().remote!.region;
+  assert.equal(r.state, 'ok');
+  assert.equal(r.choices!.length, 5);
+  assert.deepEqual(r.choices![0], { value: 'SEOUL', label: '서울' });
+  assert.deepEqual(r.for, {});
+  assert.equal(JSON.stringify((await state()).vars), varsBefore);
+  assert.deepEqual((await formMsg()).values, {});
+  assert.ok((await state()).trace.some((x) => x.kind === '선택지' && x.text === '예시 · 지역 목록 → 5개'));
+});
+
+test('상위가 비었을 때 하위 조회는 wait(부르지 않음), 상위 SEOUL → GYEONGGI 면 다시 부르고, 같은 입력은 다시 부르지 않는다', async () => {
+  const { formOf, formMsg, load } = await optionsTalk([REGION, BRANCH]);
+  await load('branch', {});
+  assert.deepEqual(formOf().remote!.branch, { state: 'wait', text: '먼저 「지역」을 골라 주세요.', for: { region: '' } });
+  assert.equal((await formMsg()).remote!.calls, 0);
+
+  await load('branch', { region: 'SEOUL' });
+  assert.equal(formOf().remote!.branch.state, 'wait', '상위 목록을 불러오기 전에는 상위값이 보기 안인지 모른다');
+  await load('region');
+  await load('branch', { region: 'SEOUL' });
+  assert.deepEqual(formOf().remote!.branch, { state: 'ok', choices: [{ value: 'GN', label: '강남점' }, { value: 'SS', label: '성수점' }], for: { region: 'SEOUL' } });
+  await load('branch', { region: 'GYEONGGI' });
+  assert.deepEqual(formOf().remote!.branch.choices, [{ value: 'PG', label: '판교점' }]);
+  assert.equal((await formMsg()).remote!.calls, 3);
+  await load('branch', { region: 'GYEONGGI' });
+  assert.equal((await formMsg()).remote!.calls, 3, '10분 안의 같은 입력은 보관한 것을 쓴다');
+  await load('branch', { region: 'MARS' });
+  assert.equal(formOf().remote!.branch.state, 'wait', '상위 보기 밖 값');
+});
+
+test('0건 · 500 · 시간 초과 · 400 — empty · error · error · error, 문구는 서버가 정한다', async () => {
+  const { formOf, state, load } = await optionsTalk([REGION, BRANCH]);
+  await load('region');
+  await load('branch', { region: 'JEJU' });
+  assert.deepEqual(formOf().remote!.branch, { state: 'empty', text: '이 지역에는 아직 지점이 없어요.', for: { region: 'JEJU' } });
+  for (const region of ['ERROR', 'TIMEOUT']) {
+    await load('branch', { region });
+    assert.deepEqual(formOf().remote!.branch, { state: 'error', text: '목록을 불러오지 못했어요. 다시 시도해 주세요.', for: { region } });
+  }
+  const trace = (await state()).trace.filter((x) => x.kind === '선택지').map((x) => x.text);
+  assert.ok(trace.includes('예시 · 지점 목록 → 0건'));
+  assert.ok(trace.includes('예시 · 지점 목록 → 오류 · 500'));
+  assert.ok(trace.some((x) => x.startsWith('예시 · 지점 목록 → 오류 · 예시 API: 시간 초과')));
+});
+
+test('31번째 조회는 부르지 않고 오류(retry: false)', async () => {
+  const { formOf, formMsg, load } = await optionsTalk([REGION, BRANCH]);
+  await load('region');
+  for (let i = 0; i < 29; i++) await load('branch', { region: i % 2 ? 'ERROR' : 'TIMEOUT' });
+  assert.equal((await formMsg()).remote!.calls, 30);
+  await load('branch', { region: 'SEOUL' });
+  assert.deepEqual(formOf().remote!.branch, { state: 'error', text: '지금은 목록을 불러올 수 없어요. 잠시 뒤 처음부터 다시 해 주세요.', for: { region: 'SEOUL' }, retry: false });
+  assert.equal((await formMsg()).remote!.calls, 30);
+  await load('region');
+  assert.equal(formOf().remote!.region.state, 'ok', '보관한 같은 입력은 한도와 상관없이 쓴다');
+});
+
+test('줄 꺼내기 — 배열이 아니면 오류, 저장값 빈 줄 · 겹친 줄 버림, 100자 · 태그 제거, 101줄은 100개로', async () => {
+  const tool = (id: string, path: string): ApiTool => ({ id, name: id, desc: '', method: 'GET', url: `${base}${path}`, inputs: [], outputs: [] });
+  const f = (key: string, toolId: string) => ({ key, label: key, type: 'radio', required: false, visible: null, source: { tool: toolId, inputs: {}, list: 'items', value: 'id', label: 'name' } });
+  const { formOf, state, load } = await optionsTalk([f('a', 'notlist'), f('b', 'dup'), f('c', 'many')], [tool('notlist', '/notlist'), tool('dup', '/dup'), tool('many', '/rows?n=101')]);
+  await load('a');
+  assert.equal(formOf().remote!.a.state, 'error');
+  await load('b');
+  assert.deepEqual(formOf().remote!.b.choices, [{ value: 'a', label: 'A' }, { value: 'x'.repeat(100), label: 'y'.repeat(100) }, { value: '7', label: '7' }]);
+  await load('c');
+  const c = formOf().remote!.c.choices!;
+  assert.equal(c.length, 100);
+  assert.deepEqual(c[0], { value: 'v0', label: '이름 0' });
+  assert.ok((await state()).trace.some((x) => x.text === 'many → 100개 · 100개로 자름'));
+});
+
+test('기다리는 폼이 아님 · 없는 항목 · source 없는 항목은 409, 상한을 넘는 값은 422', async () => {
+  const { t, app, load } = await optionsTalk([REGION, CODE]);
+  await assert.rejects(load('code'), /409/);
+  await assert.rejects(load('nope'), /409/);
+  const long = await app.inject({ method: 'POST', url: `/v1/sessions/${t.id}/input`, payload: { type: 'form_options', field: 'region', values: { region: 'x'.repeat(501) } } });
+  assert.equal(long.statusCode, 422);
+  const bad = await app.inject({ method: 'POST', url: `/v1/sessions/${t.id}/input`, payload: { type: 'form_options', field: 'Region!' } });
+  assert.equal(bad.statusCode, 422);
+  await t.send({ type: 'form_exit' });
+  await assert.rejects(load('region'), /409/);
+});
+
+test('제출 — 보관과 같은 상위값이면 다시 부르지 않고 통과, 표시명은 목록의 것(화면이 보낸 label 무시), 완료 뒤 remote 없음 · closedBy done', async () => {
+  const { t, formOf, state, formMsg, load } = await optionsTalk([REGION, BRANCH]);
+  await load('region');
+  await load('branch', { region: 'SEOUL' });
+  const calls = (await formMsg()).remote!.calls;
+  await t.send({ type: 'form', values: { region: 'SEOUL', branch: 'SS', branch_label: '가짜점', region_label: '가짜' } });
+  const s = await state();
+  assert.equal(s.vars.branch, 'SS');
+  assert.equal(s.vars.branch_label, '성수점');
+  assert.equal(s.vars.region_label, '서울');
+  assert.equal(t.botTexts().at(-1), '성수점(SS)로 정했어요.');
+  assert.ok(!s.trace.some((x) => x.text.includes('제출 때 다시 불러옴')), `부른 횟수 ${calls} 그대로`);
+  const m = await formMsg();
+  assert.equal(m.remote, undefined);
+  assert.equal(m.closed, 'done');
+  assert.equal(formOf().remote, undefined);
+  assert.equal(formOf().closedBy, 'done');
+});
+
+test('제출 — 보관과 다른 상위값이면 서버가 다시 부르고, 목록 밖 값은 그 항목 오류 · 저장 안 됨 · 폼 유지', async () => {
+  const { t, formOf, state, load } = await optionsTalk([REGION, BRANCH]);
+  await load('region');
+  await load('branch', { region: 'SEOUL' });
+  await t.send({ type: 'form', values: { region: 'GYEONGGI', branch: 'GN' } });
+  assert.equal(formOf().errors.branch, '목록에서 다시 골라 주세요.');
+  assert.equal((await state()).wait?.type, 'form');
+  assert.equal((await state()).vars.branch, undefined);
+  assert.ok((await state()).trace.some((x) => x.text === '예시 · 지점 목록 → 1개 (제출 때 다시 불러옴)'));
+  await t.send({ type: 'form', values: { region: 'GYEONGGI', branch: 'PG' } });
+  assert.equal((await state()).vars.branch_label, '판교점');
+
+  const other = await optionsTalk([REGION, BRANCH]);
+  await other.t.send({ type: 'form', values: { region: 'BUSAN', branch: 'GN' } });
+  assert.equal(other.formOf().errors.region, '목록에서 다시 골라 주세요.', '조회 없이 내도 서버가 불러 본다');
+  assert.equal(other.formOf().errors.branch, undefined, '상위가 통과하지 못하면 하위는 보지 않는다');
+});
+
+test('제출 — 다시 부르기가 실패하면 그 항목 오류, 저장 안 됨', async () => {
+  const flaky: ApiTool = { id: 'flaky', name: 'flaky', desc: '', method: 'GET', url: 'https://sample-api.invalid/branches?region=ERROR', inputs: [], outputs: [] };
+  const f = { key: 'pick', label: '고르기', type: 'select', required: true, visible: null, source: { tool: 'flaky', inputs: {}, list: 'branches', value: 'code', label: 'name' } };
+  const { t, formOf, state } = await optionsTalk([f], [flaky]);
+  await t.send({ type: 'form', values: { pick: 'GN' } });
+  assert.equal(formOf().errors.pick, '목록을 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.');
+  assert.equal((await state()).wait?.type, 'form');
+});
+
+test('원본 보내기가 꺼진 도구는 입력을 가려 보내고, 대화 변수도 입력으로 쓴다', async () => {
+  const echo = (raw: boolean): ApiTool => ({ id: `echo${raw}`, name: 'echo', desc: '', method: 'GET', url: `${base}/echo?q={값}`, inputs: [{ label: '값', req: true }], outputs: [], raw });
+  const f = (raw: boolean) => ({ key: `e${raw}`, label: 'e', type: 'select', required: false, visible: null, source: { tool: `echo${raw}`, inputs: { 값: 'contact' }, list: 'items', value: 'id' } });
+  const { formOf, load } = await optionsTalk([f(false), f(true)], [echo(false), echo(true)], { contact: '01012345678' });
+  await load('efalse');
+  assert.ok(!lastUrl.includes('01012345678'));
+  assert.notEqual(formOf().remote!.efalse.choices![0].value, '01012345678');
+  await load('etrue');
+  assert.equal(formOf().remote!.etrue.choices![0].value, '01012345678');
+  assert.deepEqual(formOf().remote!.etrue.for, {}, '대화 변수 값은 for 에 싣지 않는다');
+});
+
+test('허용 호스트 밖 등록 도구 · 없는 도구는 error', async () => {
+  const outside: ApiTool = { id: 'outside', name: 'outside', desc: '', method: 'GET', url: 'https://example.invalid/x', inputs: [], outputs: [] };
+  const f = (key: string, tool: string) => ({ key, label: key, type: 'select', required: false, visible: null, source: { tool, inputs: {}, list: '', value: 'id' } });
+  const { formOf, load } = await optionsTalk([f('a', 'outside'), f('b', 'ghost')], [outside]);
+  await load('a');
+  assert.equal(formOf().remote!.a.state, 'error');
+  await load('b');
+  assert.equal(formOf().remote!.b.state, 'error');
+});
+
+test('closedBy — 나가기 · 검증 실패 · 인증 실패 · 다른 문의로 넘어감, 나가면 remote 를 지운다', async () => {
+  const exit = await optionsTalk([REGION]);
+  await exit.load('region');
+  await exit.t.send({ type: 'form_exit' });
+  assert.equal((await exit.formMsg()).closed, 'exit');
+  assert.equal((await exit.formMsg()).remote, undefined);
+  assert.equal(exit.formOf().closedBy, 'exit');
+
+  const opened = await optionsTalk([REGION]);
+  assert.equal(opened.formOf().closedBy, undefined, '열린 폼에는 없다');
+  await opened.load('region');
+  await opened.t.say('상담사 연결해 주세요');
+  assert.equal(opened.formOf().closedBy, 'abandoned');
+  assert.equal((await opened.formMsg()).remote, undefined);
+
+  const COUPON = { tool: 'sample_coupon', inputs: { '쿠폰 번호': 'code' }, pass: { path: 'result', value: 'OK' }, messagePath: 'message', maxTries: 1 };
+  const checked = await optionsTalkCfg({ fields: [CODE], check: COUPON });
+  await checked.t.send({ type: 'form', values: { code: 'USED10' } });
+  assert.equal(checked.formOf().closedBy, 'check_fail');
+
+  const verify = await optionsTalkCfg({ fields: [{ key: 'phone', label: '휴대폰', type: 'phone_verify', required: true, visible: null, verify: { tries: 1 } }] });
+  await verify.t.send({ type: 'send_code', field: 'phone', phone: '01012345678' });
+  await verify.t.send({ type: 'check_code', field: 'phone', code: 'x' });
+  assert.equal(verify.formOf().closedBy, 'verify_fail');
+});
+
+test('저장 규칙(5.4) — 선택 항목만 · 도구 · 입력 · 앞 항목 · 가린 항목 · 상위 입력 · 경로 · 0건 문구, 공개 검사는 보기가 없어도 통과', () => {
+  const errs = (fields: unknown[]) => formCfgErrors({ fields }, '「폼」');
+  assert.deepEqual(errs([REGION, BRANCH]), []);
+  assert.deepEqual(formPublishErrors({ fields: [REGION, BRANCH] }, '「폼」'), []);
+  assert.ok(errs([{ ...REGION, type: 'text' }]).includes('「폼」 「지역」은 선택 항목만 보기를 API 로 불러올 수 있습니다'));
+  assert.ok(errs([{ ...REGION, source: { ...REGION.source, tool: '' } }]).includes('「폼」 「지역」의 API 도구를 골라 주세요'));
+  assert.ok(errs([{ ...REGION, source: { ...REGION.source, inputs: { a: 'Bad Name' } } }]).includes('「폼」 「지역」의 API 입력은 10개까지이고 항목 · 변수 이름만 넣을 수 있습니다'));
+  assert.ok(errs([{ ...REGION, source: { ...REGION.source, inputs: Object.fromEntries(Array.from({ length: 11 }, (_v, i) => [`i${i}`, `v${i}`])) } }]).includes('「폼」 「지역」의 API 입력은 10개까지이고 항목 · 변수 이름만 넣을 수 있습니다'));
+  assert.ok(errs([{ ...REGION, source: { ...REGION.source, inputs: { a: 'branch' } } }, { ...BRANCH, parent: '', source: { ...BRANCH.source, inputs: {} } }]).includes('「폼」 「지역」의 API 입력은 앞에 있는 항목만 쓸 수 있습니다'));
+  assert.ok(errs([{ ...CODE, mask: 'name' }, { ...REGION, source: { ...REGION.source, inputs: { a: 'code' } } }]).includes('「폼」 「지역」의 API 입력에는 가리는 항목을 쓸 수 없습니다'));
+  assert.ok(errs([REGION, { ...BRANCH, source: { ...BRANCH.source, inputs: {} } }]).includes('「폼」 「지점」은 상위 항목 「지역」을 API 입력에 넣어야 합니다'));
+  assert.ok(errs([{ ...REGION, source: { ...REGION.source, value: '' } }]).includes('「폼」 「지역」의 응답 경로는 점으로 이은 영문 · 숫자 · 밑줄 100자까지입니다(예: data.items)'));
+  assert.ok(errs([{ ...REGION, source: { ...REGION.source, list: 'a..b' } }]).includes('「폼」 「지역」의 응답 경로는 점으로 이은 영문 · 숫자 · 밑줄 100자까지입니다(예: data.items)'));
+  assert.ok(errs([{ ...REGION, source: { ...REGION.source, emptyText: '가'.repeat(61) } }]).includes('「폼」 「지역」의 0건 문구는 60자까지입니다'));
+  // 상위가 API 인 직접 입력 하위 — 상위값 검사를 건너뛴다
+  assert.deepEqual(errs([REGION, { key: 'room', label: '방', type: 'radio', required: false, visible: null, parent: 'region', choices: [{ value: 'A', label: 'A', parent: 'SEOUL' }] }]), []);
+  // {key}_label 은 늘 만든다 — 겹침 검사에 들어간다
+  assert.ok(errs([REGION, { ...CODE, key: 'region_label' }]).includes('「폼」의 저장 이름 「region_label」가 겹칩니다'));
+});
+
+test('문제 탭 — 선택지 도구가 봇에 없음 · 필수 입력을 잇지 않음', () => {
+  const snap = fixture();
+  const flow = (fields: unknown[]): Flow => ({ id: 'f1', name: '흐름', kind: '일반', active: true, graph: { nodes: [{ id: 's', type: 'start', title: '시작', cfg: { intent: '' }, x: 0, y: 0 }, { id: 'f', type: 'form', title: '폼', cfg: { title: '폼', fields }, x: 0, y: 0 }], edges: [] }, saved: { nodes: [], edges: [] }, savedName: '흐름', live: null, updated: '', dirty: false });
+  const bot = (fields: unknown[]): Bot => ({ ...toBot(snap as Snapshot), flows: [flow(fields)] });
+  const texts = (fields: unknown[]) => { const b = bot(fields); return problems(b.flows[0], b).map((p) => p.text); };
+  assert.ok(texts([{ ...REGION, source: { ...REGION.source, tool: 'ghost' } }]).includes('「폼」 「지역」: 선택지 API 도구 「ghost」가 이 봇의 API 도구에 없습니다'));
+  assert.ok(texts([REGION, { ...BRANCH, parent: '', source: { ...BRANCH.source, inputs: {} } }]).includes('「폼」 「지점」: 선택지 API 의 필수 입력 「지역」이 연결되지 않았습니다'));
+});
+
+test('시험 호출 /internal/preview/options — 꺼낸 보기 앞 10개 · 개수 · 상태, 0건 · 오류 까닭', async () => {
+  const { app } = await serve();
+  const call = (field: unknown, inputs: Record<string, string> = {}) => app.inject({ method: 'POST', url: '/internal/preview/options', headers: { 'x-internal-secret': SECRET }, payload: { snapshot: fixture(), field, inputs } });
+  const ok = await call(REGION);
+  assert.equal(ok.statusCode, 200);
+  const got = ok.json<{ state: string; count: number; choices: unknown[] }>();
+  assert.deepEqual({ ...got, choices: got.choices.length }, { state: 'ok', count: 5, choices: 5 });
+  assert.deepEqual((await call(BRANCH, { 지역: 'JEJU' })).json(), { state: 'empty', count: 0, choices: [], text: '이 지역에는 아직 지점이 없어요.' });
+  const error = (await call(BRANCH, { 지역: 'ERROR' })).json();
+  assert.equal(error.state, 'error');
+  assert.equal(error.why, '500');
+  assert.equal((await call({ key: 'x', type: 'select' })).statusCode, 422);
+});

@@ -121,6 +121,7 @@ export const openapi = {
           { type: 'object', required: ['type', 'label'], properties: { type: { const: 'choice' }, label: text } },
           { type: 'object', required: ['type', 'values'], properties: { type: { const: 'form' }, values: { type: 'object', additionalProperties: text } } },
           { type: 'object', required: ['type'], properties: { type: { const: 'form_exit' } } },
+          { type: 'object', required: ['type', 'field', 'values'], description: 'API 선택지 조회 — 보기를 API 로 불러오는 항목(field)의 보기를 지금 폼 값(values — 그 항목의 remoteInputs 만 읽는다)으로 불러 폼 메시지의 remote 에 담는다. 폼 값은 저장하지 않는다. 같은 대화에는 한 번에 하나만 보낸다(늦은 쪽은 409)', properties: { type: { const: 'form_options' }, field: { ...text, pattern: '^[a-z][a-z0-9_]{0,40}$' }, values: { type: 'object', additionalProperties: text } } },
           { type: 'object', required: ['type', 'field', 'phone'], properties: { type: { const: 'send_code' }, field: text, phone: text } },
           { type: 'object', required: ['type', 'field', 'code'], properties: { type: { const: 'check_code' }, field: text, code: text } },
           { type: 'object', required: ['type', 'index'], properties: { type: { const: 'pick' }, index: { type: 'integer', minimum: 0 } } },
@@ -191,6 +192,20 @@ export const openapi = {
           fixed: { type: 'object', additionalProperties: { type: 'boolean' }, description: '폼 밖 대화 변수를 보는 보이는 조건을 서버가 판정한 값(항목 열쇠 → 보임). 화면은 이 항목들을 이 값대로, 나머지는 cond.ts visibleOf 로 판정한다' },
           formError: { type: 'object', required: ['kind', 'text'], properties: { kind: { type: 'string', enum: ['check', 'system'] }, text }, description: '제출 시 검증의 실패 문구 — check 는 업무 실패(입력을 고쳐 다시), system 은 시스템 오류(잠시 뒤 다시). 실패 문구를 보일 항목을 정했으면 errors 에 들어간다' },
           checking: { type: 'boolean', description: '확인 버튼이 바깥 API 로 확인한다 — 화면은 보내는 동안 「확인하는 중」을 보인다' },
+          remote: {
+            type: 'object', description: 'API 선택지(항목 열쇠 → 지금 상태). 끝나지 않은 폼에만 있다. 항목에 결과가 없거나 for 가 지금 값과 다르면 화면은 「불러오는 중」으로 보고 form_options 를 보낸다',
+            additionalProperties: {
+              type: 'object', required: ['state', 'for'], additionalProperties: false,
+              properties: {
+                state: { type: 'string', enum: ['wait', 'ok', 'empty', 'error'], description: 'wait 이 폼 입력 · 상위 항목이 먼저 · ok 보기 · empty 0건 · error 불러오지 못함' },
+                choices: { type: 'array', items: { type: 'object', required: ['value', 'label'], additionalProperties: false, properties: { value: text, label: text } }, description: 'state 가 ok 일 때만' },
+                text: { ...text, description: 'wait · empty · error 일 때 보일 문구' },
+                for: { type: 'object', additionalProperties: text, description: '이 결과를 만든 이 폼 항목 값(remoteInputs 만)' },
+                retry: { const: false, description: '조회 한도(폼 하나 30번)에 걸린 오류 — [다시 시도]를 보이지 않는다' },
+              },
+            },
+          },
+          closedBy: { type: 'string', enum: ['done', 'exit', 'check_fail', 'verify_fail', 'abandoned'], description: '닫힌 폼의 까닭 — 완료 · 나가기 · 검증 실패 · 인증 실패 · 다른 문의로 넘어감. 예전 대화에는 없다' },
           title: text,
           desc: text,
           fields: {
@@ -207,6 +222,9 @@ export const openapi = {
                 digits: { type: 'object', properties: { min: { type: 'integer' }, max: { type: 'integer' } }, description: '숫자 항목의 자릿수' },
                 range: { const: 'any', description: '날짜 항목이 지난 날도 받으면' },
                 columns: { type: 'integer', description: '선택 버튼을 한 줄에 몇 개(없으면 자동)' },
+                remote: { const: true, description: '보기를 API 로 불러오는 항목 — choices · options 가 없고 보기는 폼 메시지의 remote 에 온다' },
+                remoteInputs: { type: 'array', items: text, description: '조회에 쓰는 이 폼 항목 — 모두 값이 있어야(상위 항목은 골라야) 조회할 수 있다' },
+                emptyText: { ...text, description: '0건 문구(없으면 서버 기본 문구가 remote.text 로 온다)' },
                 visible: { description: '다른 항목의 값에 따라 보일 때의 조건(op in 이면 values 중 하나)', oneOf: [{ type: 'null' }, { type: 'object', required: ['target', 'op', 'value'], properties: { target: text, op: text, value: text, values: { type: 'array', items: text } } }] },
               },
             },

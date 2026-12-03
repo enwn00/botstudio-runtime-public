@@ -6,10 +6,10 @@ import { renderList } from './render/list.ts';
 import { signCss, signRich, type Rich } from './render/rich.ts';
 import { mediaPath } from './fetch/media.ts';
 import { visibleOf } from './engine/cond.ts';
-import { formSpec, inputKeys, type FormField } from './engine/form.ts';
+import { formSpec, inputKeys, remoteInputs, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { checkCode, choose, exitForm, formNodeOf, maskBiz, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, submitForm, userText, type Msg, type Session } from './engine/engine.ts';
+import { checkCode, choose, exitForm, formNodeOf, loadOptions, maskBiz, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, submitForm, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
 import type { Bot, Flow, GNode } from './engine/types.ts';
@@ -20,6 +20,7 @@ export type Input =
   | { type: 'choice'; label: string }
   | { type: 'form'; values: Record<string, string> }
   | { type: 'form_exit' }
+  | { type: 'form_options'; field: string; values: Record<string, string> }
   | { type: 'send_code'; field: string; phone: string }
   | { type: 'check_code'; field: string; code: string }
   | { type: 'pick'; index: number };
@@ -36,22 +37,31 @@ interface FieldSpec {
   choices?: { value: string; label: string; parent?: string; wide?: boolean }[]; parent?: string;
   hint?: string; maxLength?: number; digits?: { min: number; max: number } | null; range?: 'any'; columns?: number;
   visible?: { target: string; op: string; value: string; values?: string[] } | null;
+  /** 보기를 API 로 불러오는 항목 — choices · options 를 싣지 않는다. remoteInputs 는 조회에 쓰는 이 폼 항목(화면이 「다 찼나」를 판정), emptyText 는 0건 문구 */
+  remote?: true; remoteInputs?: string[]; emptyText?: string;
 }
-const viewField = (f: FormField): FieldSpec => ({
+const viewField = (f: FormField, all: FormField[]): FieldSpec => ({
   key: f.key, label: f.label, type: f.type, required: f.required, visible: f.visible,
-  ...(f.choices.length || PICK.includes(f.type) ? { options: f.choices.map((c) => c.value), choices: f.choices } : {}),
+  ...(f.source ? { remote: true as const, remoteInputs: remoteInputs(f, all), ...(f.source.emptyText ? { emptyText: f.source.emptyText } : {}) }
+    : f.choices.length || PICK.includes(f.type) ? { options: f.choices.map((c) => c.value), choices: f.choices } : {}),
   ...(f.parent ? { parent: f.parent } : {}), ...(f.hint ? { hint: f.hint } : {}),
   ...(f.type === 'text' ? { maxLength: f.maxLength } : {}), ...(f.type === 'number' && f.digits ? { digits: f.digits } : {}),
   ...(f.type === 'date' && f.range === 'any' ? { range: 'any' as const } : {}), ...(f.columns ? { columns: f.columns } : {}),
 });
 const PICK: readonly string[] = ['radio', 'select'];
 
+/**
+ * API 선택지 한 항목의 지금 상태 — wait(이 폼 입력 · 상위가 먼저) · ok(choices) · empty · error(retry 가 false 면 한도에 걸려 다시 시도할 수 없음).
+ * for 는 이 결과를 만든 이 폼 항목 값(remoteInputs 만) — 화면이 지금 값과 견줘 낡았는지 본다
+ */
+interface RemoteView { state: 'wait' | 'ok' | 'empty' | 'error'; choices?: { value: string; label: string }[]; text?: string; for: Record<string, string>; retry?: false }
+
 /** via · tone · tries 는 미리보기(관리자 테스트 탭)에만 들어간다 */
 export type ViewMessage =
   | { index: number; type: 'user'; text: string }
   | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; links?: { label: string; url: string }[]; via?: string }
   | { index: number; type: 'notice'; text: string; tone?: 'warn' | 'err' }
-  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string; until?: number; left?: number; wait?: number }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean>; submitLabel?: string; formError?: { kind: 'check' | 'system'; text: string }; checking?: boolean }
+  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string; until?: number; left?: number; wait?: number }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean>; submitLabel?: string; formError?: { kind: 'check' | 'system'; text: string }; checking?: boolean; remote?: Record<string, RemoteView>; closedBy?: FormClosedBy }
   /**
    * 목록 — 항목마다 그린 카드(정리된 나무)와 범위를 묶은 CSS(scope 는 목록 상자의 data-lst 값). 원래 항목 값은 내보내지 않는다(틀에 쓴 것만 보인다).
    * fold 는 처음에 보일 개수이자 「더보기」로 더 펼칠 개수(0 이면 접지 않음), names 는 항목마다 읽히는 이름, links 는 pick 이 link 일 때 항목마다 열 주소(없으면 빈 값).
@@ -182,6 +192,13 @@ async function applyInput(s: Session, input: Input): Promise<void> {
       await submitForm(s, mi); return;
     }
     case 'form_exit': await exitForm(s, waitingForm().mi); return;
+    case 'form_options': {
+      const { mi, fields } = waitingForm();
+      const f = fields.find((x) => x.key === input.field);
+      if (!f) throw new NotApplicable(`「${input.field}」는 이 폼의 항목이 아닙니다.`);
+      if (!f.source) throw new NotApplicable(`「${input.field}」는 보기를 API 로 불러오는 항목이 아닙니다.`);
+      await loadOptions(s, mi, f.key, input.values); return;
+    }
     case 'send_code': {
       const { m, mi, fields } = waitingForm();
       verifyField(fields, input.field);
@@ -269,12 +286,18 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
         }));
         // 끝난 폼의 낸 값은 고객 응답에 다시 싣지 않는다(닫힌 카드는 값을 보여 주지 않는다 — 관리자 대화 기록에는 남는다)
         // 폼 밖 변수를 보는 보이는 조건은 화면이 판정할 수 없다(대화 변수를 보내지 않는다) — 서버가 판정한 값만 실어 보낸다(fixed)
-        const fields = spec.fields.map(viewField);
+        const fields = spec.fields.map((f) => viewField(f, spec.fields));
         const keys = new Set(fields.map((f) => f.key));
         const fixed = Object.fromEntries(spec.fields.filter((f) => f.visible?.target && !keys.has(f.visible.target)).map((f) => [f.key, visibleOf(f, {}, s.vars)]));
         // formError — 제출 시 검증의 실패 문구(업무 실패 check · 시스템 오류 system). checking — 확인 버튼이 바깥 API 를 부른다(화면이 「확인하는 중」을 보인다)
         const formError = !m.done && m.check?.error ? { formError: m.check.error } : {};
-        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), fields, values: m.done && !debug ? {} : m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}), ...formError, ...(spec.check ? { checking: true } : {}) });
+        // API 선택지 — 끝나지 않은 폼에만. 대조 값 · 불러온 시각은 싣지 않는다
+        const remote = !m.done && m.remote && Object.keys(m.remote.by).length ? {
+          remote: Object.fromEntries(Object.entries(m.remote.by).map(([k, e]): [string, RemoteView] => [k, {
+            state: e.state, ...(e.state === 'ok' ? { choices: e.rows } : {}), ...(e.text ? { text: e.text } : {}), for: e.for, ...(e.final ? { retry: false as const } : {}),
+          }])),
+        } : {};
+        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), fields, values: m.done && !debug ? {} : m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}), ...formError, ...(spec.check ? { checking: true } : {}), ...remote, ...(m.done && m.closed ? { closedBy: m.closed } : {}) });
         return;
       }
     });

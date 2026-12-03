@@ -99,6 +99,8 @@ export const setHashKey = (key: string) => { hashKey = key; };
  * 열쇠가 있어야 만들 수 있는 값(HMAC)이라, 저장된 값만으로 번호를 하나씩 넣어 보며 찾아낼 수 없다.
  */
 export const phoneKey = (digits: string) => createHmac('sha256', hashKey).update(digits).digest('hex').slice(0, 32);
+/** API 선택지를 불러올 때 쓴 입력값의 대조 값 — 보관한 목록이 지금 값으로 불러온 것인지 볼 때 쓴다(입력값 원문은 남기지 않는다) */
+export const optionsKey = (text: string) => createHmac('sha256', hashKey).update(`options:${text}`).digest('hex').slice(0, 32);
 
 // ── 휴대폰 인증번호 ──
 // 문자를 실제로 보내는 곳(발송기)이 아직 없다. 그래서 만든 인증번호를 고객 화면에 그대로 보여 준다 — 보여 주지 않으면 인증을 마칠 길이 없다.

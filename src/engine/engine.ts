@@ -14,9 +14,9 @@ import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch } from './rules.ts';
 import { visibleOf, type Visible } from './cond.ts';
-import { FORM_LIMITS, NO as FORM_NO, PICK_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, type FormCheck, type FormField } from './form.ts';
+import { EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, remoteInputs, type ChoiceSource, type FormCheck, type FormField } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
-import { CODE_DELIVERY, CODE_MAX_SENDS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, phoneKey, sampleHttp, toolHttp } from './context.ts';
+import { CODE_DELIVERY, CODE_MAX_SENDS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, optionsKey, phoneKey, sampleHttp, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
 import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
@@ -45,6 +45,10 @@ export interface Msg {
   verify?: Record<string, { sent?: boolean; ok?: boolean; tries?: number; code?: string; to?: string; until?: number; sends?: number; shown?: string; at?: number }>;
   /** 입력 폼의 제출 시 검증 — 업무 실패 횟수(tries) · 부른 횟수(calls) · 지금 보일 실패 문구(error: 업무 실패 check · 시스템 오류 system) */
   check?: { tries: number; calls: number; error?: { kind: 'check' | 'system'; text: string } };
+  /** 입력 폼: API 로 불러온 선택지의 보관(항목마다)과 이 폼에서 부른 횟수(calls). 폼이 닫히면 지운다 */
+  remote?: { calls: number; by: Record<string, RemoteEntry> };
+  /** 입력 폼: 닫힌 까닭 — 옛 대화에는 없다 */
+  closed?: FormClosedBy;
   /** 목록: 누를 때 쓸 행(그린 항목만). 옛 대화에는 받은 항목 그대로만 있다(cards 없음 — 볼 때 옛 모양으로 그린다) */
   items?: ListItem[] | Record<string, string>[];
   chosen?: number | null;
@@ -55,6 +59,15 @@ export interface Msg {
   /** 웹 콘텐츠: 노드가 실행될 때 한 번 가져와 정리한 결과(캐시 없음). 이미지 주소는 원래 주소 — 볼 때 서명한다 */
   web?: WebShown;
 }
+
+/** 입력 폼이 닫힌 까닭 — 완료 · 나가기 · 검증 실패 · 인증 실패 · 다른 문의로 넘어감 */
+export type FormClosedBy = 'done' | 'exit' | 'check_fail' | 'verify_fail' | 'abandoned';
+export interface RemoteRow { value: string; label: string }
+/**
+ * API 선택지 한 항목의 보관. sig · at · rows 는 마지막으로 불러온 목록(sig 는 쓴 입력값의 대조 값, at 은 불러온 시각) — 실패하거나 기다릴 때는 그대로 둔다.
+ * state · text · for 는 화면에 보일 지금 상태와, 그 상태를 만든 이 폼 항목 값이다. final 은 한도에 걸려 다시 시도할 수 없는 오류
+ */
+export interface RemoteEntry { sig: string; at: number; rows: RemoteRow[]; state: 'wait' | 'ok' | 'empty' | 'error'; text?: string; for: Record<string, string>; final?: boolean }
 
 /** 웹 콘텐츠 메시지에 담는 것. ok 가 거짓이면 「불러오지 못했어요」 카드(failText · 원문 링크) */
 export interface WebShown {
@@ -397,7 +410,7 @@ function abandon(s: Session) {
   s.stack = [];
   const w = s.wait; if (!w) return;
   const m = s.msgs[w.m];
-  if (m && (m.who === 'form' || m.who === 'list')) { m.done = true; m.abandoned = true; }
+  if (m && (m.who === 'form' || m.who === 'list')) { m.done = true; m.abandoned = true; if (m.who === 'form') { m.closed = 'abandoned'; delete m.remote; } }
   s.wait = null;
   tr(s, '중단', '다른 흐름으로 바뀜');
 }
@@ -592,7 +605,8 @@ function acceptedValues(fields: FormField[], given: Record<string, string>): Rec
   const out: Record<string, string> = {};
   fields.forEach((f) => {
     const v = String(given[f.key] ?? '').trim();
-    if (PICK_TYPES.includes(f.type)) out[f.key] = choicesFor(f, out).some((c) => c.value === v) ? v : '';
+    // API 로 불러오는 항목은 그대로 두고 제출할 때 보관한 목록으로 다시 본다(remoteChecked)
+    if (PICK_TYPES.includes(f.type)) out[f.key] = f.source || choicesFor(f, out).some((c) => c.value === v) ? v : '';
     else if (f.type === 'consent') out[f.key] = v === FORM_YES ? FORM_YES : '';
     else out[f.key] = v;
     if (f.type === 'address') for (const k of [`${f.key}_detail`, `${f.key}_zip`]) out[k] = String(given[k] ?? '').trim();
@@ -612,7 +626,8 @@ function prefilled(fields: FormField[], vars: Record<string, unknown>): { values
     const held = vars[f.key];
     const v = typeof held === 'string' || typeof held === 'number' ? String(held).trim() : '';
     if (!v) return;
-    if (PICK_TYPES.includes(f.type) && !choicesFor(f, values).some((c) => c.value === v)) return;
+    // API 로 불러오는 항목은 목록을 아직 모른다 — 채워 두고, 첫 조회 뒤 목록에 없으면 화면이 지운다(제출 때 서버가 다시 본다)
+    if (PICK_TYPES.includes(f.type) && !f.source && !choicesFor(f, values).some((c) => c.value === v)) return;
     if (f.type === 'number' && !/^\d+$/.test(v)) return;
     values[f.key] = v; filled.push(`${f.label}=${v}`);
   });
@@ -667,6 +682,9 @@ export async function submitForm(s: Session, mi: number) {
     const error = fieldError(f, m.values!);
     if (error) m.errors![f.key] = error;
   });
+  // API 로 불러온 선택지 — 낸 값이 보관한 목록(없거나 낡았으면 다시 불러온 목록)에 있는지. 표시명은 그 목록에서 정한다
+  const remote = await remoteChecked(s, m, fields, vis, m.values);
+  for (const [k, text] of Object.entries(remote.errors)) m.errors[k] ??= text;
   if (Object.keys(m.errors).length) return;
   // 저장할 값을 먼저 만든다 — 제출 시 검증이 있으면 통과한 뒤에만 변수 · 화면 값에 넣는다.
   // stored 는 변수에 들어갈 값(가린 값), raw 는 가리기 전 값(원본을 받는 도구에만 넘긴다), shown 은 말풍선
@@ -682,7 +700,7 @@ export async function submitForm(s: Session, mi: number) {
     if (f.type === 'phone_verify') { v = show = maskPhone(v); stored[f.key + '_verified'] = raw[f.key + '_verified'] = FORM_YES; }
     if (f.type === 'bizno') v = show = maskBiz(v);
     if (PICK_TYPES.includes(f.type)) {
-      const choice = choicesFor(f, m.values!).find((c) => c.value === v);
+      const choice = f.source ? (remote.labels[f.key] !== undefined ? { label: remote.labels[f.key] } : undefined) : choicesFor(f, m.values!).find((c) => c.value === v);
       show = choice?.label ?? v;
       // 표시명은 보기에 적힌 것으로 서버가 정한다(화면이 보낸 글을 쓰지 않는다)
       if (f.labeled) stored[f.key + '_label'] = raw[f.key + '_label'] = choice?.label ?? '';
@@ -714,7 +732,7 @@ export async function submitForm(s: Session, mi: number) {
       // 업무 실패가 정한 횟수에 닿거나, 부른 횟수 전체(업무 실패 + 시스템 오류)가 상한에 닿으면 「검증 실패」 — 바깥 API 가 죽어 있어도 끝없이 부르지 않는다
       const why = st.tries >= spec.check.maxTries ? `업무 실패 ${st.tries}번` : st.calls >= FORM_LIMITS.checkCalls ? `부른 횟수 ${st.calls}번(상한)` : '';
       if (why) {
-        m.done = true; s.wait = null; delete st.error;
+        closeForm(m, 'check_fail'); s.wait = null; delete st.error;
         tr(s, '검증', `${why} → 검증 실패`);
         await follow(s, m.flow!, m.node!, '검증 실패');
         return;
@@ -732,7 +750,7 @@ export async function submitForm(s: Session, mi: number) {
   Object.assign(m.values, read);
   Object.assign(s.vars, stored);
   tr(s, '저장', vis.map((f) => f.key).join(', ') + ' (개인정보는 가려서 저장)');
-  m.done = true;
+  closeForm(m, 'done');
   // 낸 값을 「나」의 말풍선으로 남긴다(가린 값 · 표시명) — 폼 설정에서 끄면 완료 카드만 남는다
   if (spec.echo) say(s, 'me', shown.join(' · '));
   s.wait = null;
@@ -744,7 +762,154 @@ export const CHECK_SYSTEM_TEXT = '지금은 확인할 수 없어요. 잠시 뒤 
 /** 실패 응답에서 꺼낸 문구 — 글자만(태그 · 줄바꿈 정리), 200자까지 */
 const checkMessage = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, FORM_LIMITS.checkText);
 /** 도구를 부를 길 — 예시 API 도구는 흉내 응답, 등록 도구는 안전한 가져오기. 바깥 가져오기를 하지 않는 대화(읽기 전용 데모의 미리보기)는 예시 API 도구만 */
-const httpOf = (s: Session, sample: boolean): ToolHttp => (sample ? sampleHttp : s.offline ? () => Promise.reject(new Error('미리보기에서는 바깥 API 를 부르지 않습니다')) : toolHttp);
+const httpOf = (s: Pick<Session, 'offline'>, sample: boolean): ToolHttp => (sample ? sampleHttp : s.offline ? () => Promise.reject(new Error('미리보기에서는 바깥 API 를 부르지 않습니다')) : toolHttp);
+
+/** 폼을 닫는다 — 닫힌 까닭을 남기고, API 선택지 보관은 지운다(대화 상태를 키우지 않는다) */
+function closeForm(m: Msg, why: FormClosedBy) {
+  m.done = true; m.closed = why;
+  delete m.remote;
+}
+
+/* ── API 선택지 ── */
+
+/** API 선택지의 고객 문구 — 까닭(시간 초과 · 5xx …)은 실행 기록에만 남긴다 */
+export const REMOTE_TEXT = {
+  error: '목록을 불러오지 못했어요. 다시 시도해 주세요.',
+  limit: '지금은 목록을 불러올 수 없어요. 잠시 뒤 처음부터 다시 해 주세요.',
+  outside: '목록에서 다시 골라 주세요.',
+  retry: '목록을 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.',
+} as const;
+/** 보기 하나의 값 — 글자 · 숫자만, 태그를 빼고 100자까지 */
+const optionText = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, FORM_LIMITS.remoteText);
+
+/** 응답에서 보기를 꺼낸다 — 목록 위치가 배열이 아니면 null. 저장값이 빈 줄 · 겹친 줄은 버리고 100개까지(넘으면 cut) */
+export function optionRows(src: ChoiceSource, data: unknown): { rows: RemoteRow[]; cut: boolean } | null {
+  const list = pathGet(data, src.list);
+  if (!Array.isArray(list)) return null;
+  const rows: RemoteRow[] = [], seen = new Set<string>();
+  let cut = false;
+  for (const it of list) {
+    const value = optionText(pathGet(it, src.value));
+    if (!value || seen.has(value)) continue;
+    if (rows.length >= FORM_LIMITS.remoteRows) { cut = true; break; }
+    seen.add(value);
+    rows.push({ value, label: optionText(pathGet(it, src.label || src.value)) || value });
+  }
+  return { rows, cut };
+}
+
+const varText = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
+/** 도구에 보낼 입력 — 이 폼 항목이면 화면이 낸 값, 아니면 대화 변수. empty 는 값이 빈 이 폼 항목 */
+function optionInputs(s: Session, src: ChoiceSource, keys: Set<string>, values: Record<string, string>): { inputs: Record<string, string>; empty: string[] } {
+  const inputs: Record<string, string> = {}, empty: string[] = [];
+  for (const [label, from] of Object.entries(src.inputs)) {
+    const v = keys.has(from) ? String(values[from] ?? '').trim() : varText(s.vars[from]);
+    if (keys.has(from) && !v) empty.push(from);
+    inputs[label] = v;
+  }
+  return { inputs, empty };
+}
+/** 쓴 입력값의 대조 값 — 도구와 입력(이름 차례)을 묶는다 */
+const optionsSig = (tool: string, inputs: Record<string, string>) => optionsKey(JSON.stringify([tool, Object.entries(inputs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))]));
+const shownOf = (src: ChoiceSource, rows: RemoteRow[]): Pick<RemoteEntry, 'state' | 'text'> => (rows.length ? { state: 'ok' } : { state: 'empty', text: src.emptyText || EMPTY_TEXT });
+
+/** 도구를 불러 보기를 꺼낸다. 원본 보내기가 꺼진 도구는 개인정보를 가려 보낸다(제출 시 검증과 같은 규칙) */
+async function fetchOptions(offline: boolean, src: ChoiceSource, inputs: Record<string, string>): Promise<{ name: string } & ({ ok: true; rows: RemoteRow[]; cut: boolean } | { ok: false; why: string })> {
+  const found = apiToolOf(src.tool), tool = found?.tool;
+  if (!found || !tool) return { ok: false, name: src.tool, why: `도구 「${src.tool}」가 없음` };
+  const sent = tool.raw ? inputs : Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, maskForModel(v)]));
+  let res: { status: number; data: unknown };
+  try { res = await requestTool(tool, sent, httpOf({ offline }, found.sample)); } catch (error) { return { ok: false, name: tool.name, why: error instanceof Error ? error.message : String(error) }; }
+  if (res.status < 200 || res.status >= 300) return { ok: false, name: tool.name, why: String(res.status) };
+  const got = optionRows(src, res.data);
+  if (!got) return { ok: false, name: tool.name, why: `${res.status} · 「${src.list || '(응답 전체)'}」가 목록이 아님` };
+  return { ok: true, name: tool.name, ...got };
+}
+const countText = (rows: RemoteRow[], cut: boolean) => (rows.length ? `${rows.length}개` : '0건') + (cut ? ` · ${FORM_LIMITS.remoteRows}개로 자름` : '');
+
+/**
+ * API 선택지 조회(form_options) — 화면이 보낸 이 폼 항목 값으로 도구를 불러 보기를 폼 메시지에 보관한다. 대화 변수 · 폼 값(m.values)은 바꾸지 않는다.
+ * 이 폼 입력이 비었거나 상위값이 상위 보기 밖이면 부르지 않고 wait, 같은 입력으로 10분 안에 불러 둔 것이 있으면 그것을, 폼 하나에서 30번을 넘으면 부르지 않고 error
+ */
+export async function loadOptions(s: Session, mi: number, key: string, given: Record<string, string>) {
+  const m = s.msgs[mi], n = m && formNodeOf(s, m);
+  if (!n) return;
+  const fields = formSpec(n.cfg).fields, f = fields.find((x) => x.key === key), src = f?.source;
+  if (!f || !src) return;
+  const remote = m.remote ??= { calls: 0, by: {} };
+  const own = Object.fromEntries(remoteInputs(f, fields).map((k) => [k, String(given[k] ?? '').trim()]));
+  const prev = remote.by[key];
+  const put = (e: Partial<RemoteEntry>) => { remote.by[key] = { sig: prev?.sig ?? '', at: prev?.at ?? 0, rows: prev?.rows ?? [], state: 'wait', for: own, ...e }; };
+  const keys = new Set(fields.map((x) => x.key));
+  const { inputs, empty } = optionInputs(s, src, keys, own);
+  // 상위값이 상위의 지금 보기 안에 있어야 한다(상위가 API 면 보관한 목록)
+  const p = f.parent ? fields.find((x) => x.key === f.parent) : undefined;
+  if (p) {
+    const pv = own[p.key] ?? '';
+    const known = p.source ? (remote.by[p.key]?.rows ?? []) : p.choices;
+    if (!pv || !known.some((c) => c.value === pv)) return put({ state: 'wait', text: `먼저 「${p.label}」${eulreul(p.label)} 골라 주세요.` });
+  }
+  if (empty.length) {
+    const e = fields.find((x) => x.key === empty[0])!;
+    return put({ state: 'wait', text: `먼저 「${e.label}」${eulreul(e.label)} ${PICK_TYPES.includes(e.type) ? '골라' : '입력해'} 주세요.` });
+  }
+  const sig = optionsSig(src.tool, inputs);
+  if (prev?.at && prev.sig === sig && Date.now() - prev.at < FORM_LIMITS.remoteTtlMs) return put(shownOf(src, prev.rows));
+  if (remote.calls >= FORM_LIMITS.remoteCalls) {
+    tr(s, '선택지', `${apiToolOf(src.tool)?.tool.name ?? src.tool} → 오류 · 조회 ${FORM_LIMITS.remoteCalls}번 넘음`);
+    return put({ state: 'error', text: REMOTE_TEXT.limit, final: true });
+  }
+  remote.calls += 1;
+  const got = await fetchOptions(!!s.offline, src, inputs);
+  if (!got.ok) { tr(s, '선택지', `${got.name} → 오류 · ${got.why}`); return put({ state: 'error', text: REMOTE_TEXT.error }); }
+  tr(s, '선택지', `${got.name} → ${countText(got.rows, got.cut)}`);
+  put({ sig, at: Date.now(), rows: got.rows, ...shownOf(src, got.rows) });
+}
+
+/**
+ * 제출할 때 API 선택지 값을 다시 본다 — 낸 값으로 만든 대조 값이 보관한 목록과 같고 10분 안이면 그 목록을, 아니면 서버가 다시 부른다(30번 한도에 셈).
+ * 목록에 없으면 「목록에서 다시 골라 주세요.」, 다시 부르지 못하면 「잠시 뒤 다시 눌러 주세요.」. 상위가 API 인 하위는 상위가 통과한 뒤에 본다. labels 는 목록의 표시명
+ */
+async function remoteChecked(s: Session, m: Msg, fields: FormField[], vis: FormField[], values: Record<string, string>): Promise<{ errors: Record<string, string>; labels: Record<string, string> }> {
+  const errors: Record<string, string> = {}, labels: Record<string, string> = {};
+  const keys = new Set(fields.map((x) => x.key));
+  for (const f of vis) {
+    const src = f.source, v = String(values[f.key] ?? '').trim();
+    if (!src || !v || (f.parent && errors[f.parent])) continue;
+    const { inputs, empty } = optionInputs(s, src, keys, values);
+    let rows: RemoteRow[] | null = [];
+    if (!empty.length) {
+      const remote = m.remote ??= { calls: 0, by: {} };
+      const sig = optionsSig(src.tool, inputs), e = remote.by[f.key];
+      if (e?.at && e.sig === sig && Date.now() - e.at < FORM_LIMITS.remoteTtlMs) rows = e.rows;
+      else if (remote.calls >= FORM_LIMITS.remoteCalls) rows = null;
+      else {
+        remote.calls += 1;
+        const got = await fetchOptions(!!s.offline, src, inputs);
+        tr(s, '선택지', `${got.name} → ${got.ok ? countText(got.rows, got.cut) : `오류 · ${got.why}`} (제출 때 다시 불러옴)`);
+        rows = got.ok ? got.rows : null;
+        if (got.ok) remote.by[f.key] = { sig, at: Date.now(), rows: got.rows, ...shownOf(src, got.rows), for: Object.fromEntries(remoteInputs(f, fields).map((k) => [k, String(values[k] ?? '').trim()])) };
+      }
+    }
+    const row = rows?.find((r) => r.value === v);
+    if (row) { labels[f.key] = row.label; continue; }
+    errors[f.key] = rows ? REMOTE_TEXT.outside : REMOTE_TEXT.retry;
+    tr(s, '선택지', `재검증 「${f.label}」 → ${rows ? '목록 밖' : '오류'}`);
+  }
+  return { errors, labels };
+}
+
+/**
+ * 관리자 설정 창의 [시험 호출] — 항목 설정과 도구 입력마다 넣은 시험 값으로 도구를 불러 꺼낸 보기(앞 10개) · 개수 · 상태를 돌려준다. 저장 · 횟수 셈 없음.
+ * 지금 봇(withBot) 안에서 부른다 — 도구는 봇의 등록 도구 · 예시 API 도구
+ */
+export async function probeOptions(src: ChoiceSource, given: Record<string, string>, offline = false): Promise<{ state: 'ok' | 'empty' | 'error'; count: number; choices: RemoteRow[]; text?: string; why?: string; cut?: boolean }> {
+  const inputs = Object.fromEntries(Object.keys(src.inputs).map((label) => [label, String(given[label] ?? '').trim()]));
+  const got = await fetchOptions(offline, src, inputs);
+  if (!got.ok) return { state: 'error', count: 0, choices: [], text: REMOTE_TEXT.error, why: got.why };
+  const shown = shownOf(src, got.rows);
+  return { state: shown.state as 'ok' | 'empty', count: got.rows.length, choices: got.rows.slice(0, 10), ...(shown.text ? { text: shown.text } : {}), ...(got.cut ? { cut: true } : {}) };
+}
 
 /**
  * 제출 시 검증 — 등록 도구를 불러 판정한다. 입력은 이 폼의 항목(저장할 값)이나 앞에서 만든 대화 변수다.
@@ -777,7 +942,7 @@ async function runCheck(s: Session, m: Msg, k: FormCheck, own: Set<string>, stor
 }
 
 export async function exitForm(s: Session, mi: number) {
-  const m = s.msgs[mi]; m.done = true; say(s, 'me', '나가기'); s.wait = null; await follow(s, m.flow!, m.node!, '나가기');
+  const m = s.msgs[mi]; closeForm(m, 'exit'); say(s, 'me', '나가기'); s.wait = null; await follow(s, m.flow!, m.node!, '나가기');
 }
 
 /**
@@ -819,7 +984,7 @@ export async function checkCode(s: Session, mi: number, key: string, code: strin
     vs.ok = true; delete vs.code; delete vs.shown; delete vs.until; delete m.errors![key]; tr(s, '인증', '확인 완료'); return;
   }
   vs.tries = (vs.tries || 0) + 1;
-  if (vs.tries >= f.verify.tries) { delete vs.code; delete vs.shown; delete vs.until; m.done = true; s.wait = null; tr(s, '인증', `${f.verify.tries}회 실패`); await follow(s, m.flow!, m.node!, '인증 3회 실패'); }
+  if (vs.tries >= f.verify.tries) { delete vs.code; delete vs.shown; delete vs.until; closeForm(m, 'verify_fail'); s.wait = null; tr(s, '인증', `${f.verify.tries}회 실패`); await follow(s, m.flow!, m.node!, '인증 3회 실패'); }
   else m.errors![key] = `인증번호가 맞지 않아요. ${f.verify.tries - vs.tries}번 더 시도할 수 있어요.`;
 }
 
