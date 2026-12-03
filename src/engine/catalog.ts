@@ -142,6 +142,14 @@ export const SAMPLE_TOOLS: ApiTool[] = [
     body: '{"code":"{쿠폰 번호}","branch":"{지점}"}', inputs: [{ label: '쿠폰 번호', req: true }, { label: '지점', req: false }],
     outputs: [{ key: 'coupon_name', label: '쿠폰 이름', type: 'text', path: 'coupon.name' }, { key: 'coupon_until', label: '쿠폰 기한', type: 'text', path: 'coupon.until' }],
   },
+  {
+    id: 'sample_regions', name: '예시 · 지역 목록', desc: '지역 목록을 돌려줍니다(입력 폼의 API 선택지 예) — regions[].code · regions[].name. 지점 없는 지역(JEJU) · 오류(ERROR) · 시간 초과(TIMEOUT) 예도 들어 있습니다', method: 'GET', url: 'https://sample-api.invalid/regions',
+    inputs: [], outputs: [{ key: 'regions', label: '지역 목록', type: 'list', path: 'regions', idPath: 'code', columns: [{ key: 'name', label: '지역' }] }],
+  },
+  {
+    id: 'sample_branches', name: '예시 · 지점 목록', desc: '지역의 지점 목록을 돌려줍니다(입력 폼의 API 선택지 · 상위값 연동 예) — branches[].code · branches[].name. SEOUL · GYEONGGI · JEJU(0건) · ERROR(500) · TIMEOUT', method: 'GET', url: 'https://sample-api.invalid/branches?region={지역}',
+    inputs: [{ label: '지역', req: true }], outputs: [{ key: 'branches', label: '지점 목록', type: 'list', path: 'branches', idPath: 'code', columns: [{ key: 'name', label: '지점' }] }],
+  },
 ];
 
 /** 입력 폼의 바깥 호출이 쓸 API 도구 — 등록 도구가 먼저(같은 id 면 등록 도구), 그다음 예시 API 도구. sample 이면 흉내 응답으로 부른다 */
