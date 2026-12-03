@@ -6,13 +6,13 @@ import { apply, classifyTexts, handedOff, NotApplicable, previewNode, start, sta
 import { maskForModel } from './knowledge/text.ts';
 import { sampleHttp, withBot, toolHttp } from './engine/context.ts';
 import { partById } from './engine/catalog.ts';
-import { FORM_LIMITS } from './engine/form.ts';
+import { FORM_LIMITS, formSpec } from './engine/form.ts';
 import type { GNode } from './engine/types.ts';
 import { CODE_DELIVERY, CODE_TTL_MS, setHashKey, setToolHosts } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
-import type { Session } from './engine/engine.ts';
+import { probeOptions, type Session } from './engine/engine.ts';
 import { mediaTarget, openMedia, setMediaKey } from './fetch/media.ts';
 import { FetchError, setPrivateHosts } from './fetch/safe-fetch.ts';
 import { setWebHosts } from './fetch/page.ts';
@@ -67,7 +67,7 @@ const STATS_SESSIONS = 1000;
 const MAX_STATS_DAYS = 90;
 /** 릴리스 · 미리보기 스냅샷의 최대 크기 — 지식 문서 조각이 실린다 */
 const RELEASE_BODY_LIMIT = 20 * 1024 * 1024;
-const INPUT_TYPES = 'text · choice · form · form_exit · send_code · check_code · pick';
+const INPUT_TYPES = 'text · choice · form · form_exit · form_options · send_code · check_code · pick';
 
 const fail = (reply: FastifyReply, status: number, message: string, errors?: string[]) => reply.code(status).send({ message, ...(errors ? { errors } : {}) });
 
@@ -82,6 +82,18 @@ function sameSecret(given: unknown, expected: string): boolean {
 /** 길이 상한에 걸린 입력 — 응답 문장을 「입력한 내용이 너무 깁니다」로 해서 화면이 고객에게 그대로 보여 줄 수 있게 한다 */
 const tooLong = (why: string): string[] => Object.assign([why], { tooLong: true });
 const inputFailure = (errors: string[]) => ((errors as { tooLong?: boolean }).tooLong ? '입력한 내용이 너무 깁니다. 줄여서 다시 보내 주세요.' : '입력의 모양이 맞지 않습니다.');
+
+/** 폼 값 — 항목 이름과 글자 값의 묶음. 상한은 폼 노드의 상한(form.ts FORM_LIMITS)과 같다. 대화 상태(DB) · 변수에 들어가는 값이라 요청 본문 상한보다 좁게 본다 */
+function formValuesOf(values: unknown): Record<string, string> | string[] {
+  const isTextMap = typeof values === 'object' && values !== null && !Array.isArray(values) && Object.values(values).every((value) => typeof value === 'string');
+  if (!isTextMap) return ['values 는 항목 이름과 글자 값의 묶음이어야 합니다.'];
+  const entries = Object.entries(values as Record<string, string>);
+  if (entries.length > FORM_LIMITS.values) return tooLong(`한 번에 ${FORM_LIMITS.values}개 항목까지 낼 수 있습니다.`);
+  const long = entries.find(([, v]) => [...v].length > FORM_LIMITS.value);
+  if (long) return tooLong(`「${long[0].slice(0, 40)}」 값은 ${FORM_LIMITS.value}자까지입니다.`);
+  if (Buffer.byteLength(JSON.stringify(values)) > FORM_LIMITS.valueBytes) return tooLong(`낸 값이 모두 합쳐 ${FORM_LIMITS.valueBytes / 1024}KB 를 넘습니다.`);
+  return values as Record<string, string>;
+}
 
 export function parseInput(body: unknown): Input | string[] {
   const fields = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
@@ -100,16 +112,15 @@ export function parseInput(body: unknown): Input | string[] {
       return { type: 'choice', label };
     }
     case 'form': {
-      const values = fields.values;
-      const isTextMap = typeof values === 'object' && values !== null && !Array.isArray(values) && Object.values(values).every((value) => typeof value === 'string');
-      if (!isTextMap) return ['values 는 항목 이름과 글자 값의 묶음이어야 합니다.'];
-      // 값의 상한 — 폼 노드의 상한(form.ts FORM_LIMITS)과 같다. 대화 상태(DB) · 변수에 들어가는 값이라 요청 본문 상한보다 좁게 본다
-      const entries = Object.entries(values as Record<string, string>);
-      if (entries.length > FORM_LIMITS.values) return tooLong(`한 번에 ${FORM_LIMITS.values}개 항목까지 낼 수 있습니다.`);
-      const long = entries.find(([, v]) => [...v].length > FORM_LIMITS.value);
-      if (long) return tooLong(`「${long[0].slice(0, 40)}」 값은 ${FORM_LIMITS.value}자까지입니다.`);
-      if (Buffer.byteLength(JSON.stringify(values)) > FORM_LIMITS.valueBytes) return tooLong(`낸 값이 모두 합쳐 ${FORM_LIMITS.valueBytes / 1024}KB 를 넘습니다.`);
-      return { type: 'form', values: values as Record<string, string> };
+      const values = formValuesOf(fields.values);
+      return Array.isArray(values) ? values : { type: 'form', values };
+    }
+    case 'form_options': {
+      // API 선택지 조회 — 항목 저장 이름과 지금 폼 값(조회에 쓰는 항목만 읽는다)
+      const field = textOf('field');
+      if (field === null || !/^[a-z][a-z0-9_]{0,40}$/.test(field)) return ['field 에 항목의 저장 이름(영문 소문자 · 숫자 · 밑줄 41자까지)을 넣어 주세요.'];
+      const values = formValuesOf(fields.values ?? {});
+      return Array.isArray(values) ? values : { type: 'form_options', field, values };
     }
     case 'form_exit':
       return { type: 'form_exit' };
@@ -355,6 +366,20 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
           return { result: '시스템 오류', vars: {}, why: error instanceof Error ? error.message : String(error) };
         }
       });
+    });
+
+    // API 선택지 시험 호출 — 입력 폼 설정 창의 [시험 호출]. 항목 설정(field — 저장하기 전의 것)과 도구 입력마다의 시험 값으로 보기를 꺼내 본다. 저장 · 횟수 셈 없음
+    internal.post('/preview/options', { bodyLimit: RELEASE_BODY_LIMIT }, async (request, reply) => {
+      const body = bodyOf(request.body);
+      const errors = snapshotErrors(body.snapshot, { preview: true });
+      if (errors.length) return fail(reply, 422, '미리보기 스냅샷의 모양이 맞지 않습니다.', errors);
+      const field = typeof body.field === 'object' && body.field !== null && !Array.isArray(body.field) ? body.field as Record<string, unknown> : null;
+      const src = field ? formSpec({ fields: [field] }).fields[0]?.source : null;
+      if (!src || !src.tool) return fail(reply, 422, 'field 는 보기를 API 로 불러오는 항목 설정이어야 합니다({ source: { tool, list, value, label } }).');
+      if (!src.value) return fail(reply, 422, '저장값 경로(source.value)를 적어 주세요.');
+      const given = typeof body.inputs === 'object' && body.inputs !== null && !Array.isArray(body.inputs) ? body.inputs as Record<string, unknown> : {};
+      const inputs = Object.fromEntries(Object.entries(given).filter(([, v]) => typeof v === 'string' || typeof v === 'number').map(([k, v]) => [k, String(v).slice(0, FORM_LIMITS.value)]));
+      return withBot(toBot(body.snapshot as Snapshot), () => probeOptions(src, inputs, body.fetch === false));
     });
 
     // 검색 시험 — 관리자 지식 화면. 찾은 조각(뜻 · 낱말 · 섞은 점수)과 만든 답을 함께 돌려준다
