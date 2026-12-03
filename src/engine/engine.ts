@@ -63,11 +63,15 @@ export interface Msg {
 /** 입력 폼이 닫힌 까닭 — 완료 · 나가기 · 검증 실패 · 인증 실패 · 다른 문의로 넘어감 */
 export type FormClosedBy = 'done' | 'exit' | 'check_fail' | 'verify_fail' | 'abandoned';
 export interface RemoteRow { value: string; label: string }
+/** 불러온 목록 하나 — sig 는 쓴 입력값의 대조 값, at 은 불러온 시각 */
+export interface RemoteCached { sig: string; at: number; rows: RemoteRow[] }
 /**
- * API 선택지 한 항목의 보관. sig · at · rows 는 마지막으로 불러온 목록(sig 는 쓴 입력값의 대조 값, at 은 불러온 시각) — 실패하거나 기다릴 때는 그대로 둔다.
- * state · text · for 는 화면에 보일 지금 상태와, 그 상태를 만든 이 폼 항목 값이다. final 은 한도에 걸려 다시 시도할 수 없는 오류
+ * API 선택지 한 항목의 보관. cache 는 최근 입력 5개까지의 불러온 목록(오래된 것부터 버림, 성공 결과만 — 오류 · 시간 초과는 넣지 않는다).
+ * state · text · rows · for 는 화면에 보일 지금 상태 · 지금 입력의 목록과, 그 상태를 만든 이 폼 항목 값이다. final 은 한도에 걸려 다시 시도할 수 없는 오류
  */
-export interface RemoteEntry { sig: string; at: number; rows: RemoteRow[]; state: 'wait' | 'ok' | 'empty' | 'error'; text?: string; for: Record<string, string>; final?: boolean }
+export interface RemoteEntry { cache: RemoteCached[]; rows: RemoteRow[]; state: 'wait' | 'ok' | 'empty' | 'error'; text?: string; for: Record<string, string>; final?: boolean }
+/** 항목마다 보관하는 최근 입력 수 */
+export const REMOTE_CACHE_SIZE = 5;
 
 /** 웹 콘텐츠 메시지에 담는 것. ok 가 거짓이면 「불러오지 못했어요」 카드(failText · 원문 링크) */
 export interface WebShown {
@@ -829,7 +833,7 @@ const countText = (rows: RemoteRow[], cut: boolean) => (rows.length ? `${rows.le
 
 /**
  * API 선택지 조회(form_options) — 화면이 보낸 이 폼 항목 값으로 도구를 불러 보기를 폼 메시지에 보관한다. 대화 변수 · 폼 값(m.values)은 바꾸지 않는다.
- * 이 폼 입력이 비었거나 상위값이 상위 보기 밖이면 부르지 않고 wait, 같은 입력으로 10분 안에 불러 둔 것이 있으면 그것을, 폼 하나에서 30번을 넘으면 부르지 않고 error
+ * 이 폼 입력이 비었거나 상위값이 상위 보기 밖이면 부르지 않고 wait, 최근 입력 5개 안에 같은 입력으로 10분 안에 불러 둔 것이 있으면 그것을, 폼 하나에서 30번을 넘으면 부르지 않고 error
  */
 export async function loadOptions(s: Session, mi: number, key: string, given: Record<string, string>) {
   const m = s.msgs[mi], n = m && formNodeOf(s, m);
@@ -838,8 +842,8 @@ export async function loadOptions(s: Session, mi: number, key: string, given: Re
   if (!f || !src) return;
   const remote = m.remote ??= { calls: 0, by: {} };
   const own = Object.fromEntries(remoteInputs(f, fields).map((k) => [k, String(given[k] ?? '').trim()]));
-  const prev = remote.by[key];
-  const put = (e: Partial<RemoteEntry>) => { remote.by[key] = { sig: prev?.sig ?? '', at: prev?.at ?? 0, rows: prev?.rows ?? [], state: 'wait', for: own, ...e }; };
+  const cache = cacheOf(remote.by[key]);
+  const put = (e: Partial<RemoteEntry>) => { remote.by[key] = { cache, rows: [], state: 'wait', for: own, ...e }; };
   const keys = new Set(fields.map((x) => x.key));
   const { inputs, empty } = optionInputs(s, src, keys, own);
   // 상위값이 상위의 지금 보기 안에 있어야 한다(상위가 API 면 보관한 목록)
@@ -854,7 +858,9 @@ export async function loadOptions(s: Session, mi: number, key: string, given: Re
     return put({ state: 'wait', text: `먼저 「${e.label}」${eulreul(e.label)} ${PICK_TYPES.includes(e.type) ? '골라' : '입력해'} 주세요.` });
   }
   const sig = optionsSig(src.tool, inputs);
-  if (prev?.at && prev.sig === sig && Date.now() - prev.at < FORM_LIMITS.remoteTtlMs) return put(shownOf(src, prev.rows));
+  // 최근 입력 5개 안에 같은 입력으로 10분 안에 불러 둔 것이 있으면 부르지 않고(한도에 세지 않음, 한도 뒤에도) 그것을 쓴다
+  const hit = cachedRows(cache, sig);
+  if (hit) return put({ rows: hit, ...shownOf(src, hit) });
   if (remote.calls >= FORM_LIMITS.remoteCalls) {
     tr(s, '선택지', `${apiToolOf(src.tool)?.tool.name ?? src.tool} → 오류 · 조회 ${FORM_LIMITS.remoteCalls}번 넘음`);
     return put({ state: 'error', text: REMOTE_TEXT.limit, final: true });
@@ -863,11 +869,35 @@ export async function loadOptions(s: Session, mi: number, key: string, given: Re
   const got = await fetchOptions(!!s.offline, src, inputs);
   if (!got.ok) { tr(s, '선택지', `${got.name} → 오류 · ${got.why}`); return put({ state: 'error', text: REMOTE_TEXT.error }); }
   tr(s, '선택지', `${got.name} → ${countText(got.rows, got.cut)}`);
-  put({ sig, at: Date.now(), rows: got.rows, ...shownOf(src, got.rows) });
+  remember(cache, sig, got.rows);
+  put({ rows: got.rows, ...shownOf(src, got.rows) });
+}
+
+/** 보관(예전 모양 { sig, at, rows } 는 하나짜리 보관으로 읽는다) */
+function cacheOf(e: RemoteEntry | undefined): RemoteCached[] {
+  if (!e) return [];
+  if (Array.isArray(e.cache)) return e.cache;
+  const old = e as unknown as Partial<RemoteCached>;
+  return old.sig && old.at ? [{ sig: old.sig, at: old.at, rows: old.rows ?? [] }] : [];
+}
+/** 같은 입력으로 10분 안에 불러 둔 목록 — 찾으면 가장 최근으로 옮긴다 */
+function cachedRows(cache: RemoteCached[], sig: string): RemoteRow[] | undefined {
+  const i = cache.findIndex((c) => c.sig === sig && Date.now() - c.at < FORM_LIMITS.remoteTtlMs);
+  if (i < 0) return undefined;
+  const [c] = cache.splice(i, 1);
+  cache.push(c);
+  return c.rows;
+}
+/** 성공한 목록을 보관한다 — 같은 입력은 바꾸고, 5개를 넘으면 오래된 것부터 버린다 */
+function remember(cache: RemoteCached[], sig: string, rows: RemoteRow[]) {
+  const i = cache.findIndex((c) => c.sig === sig);
+  if (i >= 0) cache.splice(i, 1);
+  cache.push({ sig, at: Date.now(), rows });
+  while (cache.length > REMOTE_CACHE_SIZE) cache.shift();
 }
 
 /**
- * 제출할 때 API 선택지 값을 다시 본다 — 낸 값으로 만든 대조 값이 보관한 목록과 같고 10분 안이면 그 목록을, 아니면 서버가 다시 부른다(30번 한도에 셈).
+ * 제출할 때 API 선택지 값을 다시 본다 — 낸 값으로 만든 대조 값이 최근 보관 5개 중 하나와 같고 10분 안이면 그 목록을, 아니면 서버가 다시 부른다(30번 한도에 셈).
  * 목록에 없으면 「목록에서 다시 골라 주세요.」, 다시 부르지 못하면 「잠시 뒤 다시 눌러 주세요.」. 상위가 API 인 하위는 상위가 통과한 뒤에 본다. labels 는 목록의 표시명
  */
 async function remoteChecked(s: Session, m: Msg, fields: FormField[], vis: FormField[], values: Record<string, string>): Promise<{ errors: Record<string, string>; labels: Record<string, string> }> {
@@ -880,15 +910,18 @@ async function remoteChecked(s: Session, m: Msg, fields: FormField[], vis: FormF
     let rows: RemoteRow[] | null = [];
     if (!empty.length) {
       const remote = m.remote ??= { calls: 0, by: {} };
-      const sig = optionsSig(src.tool, inputs), e = remote.by[f.key];
-      if (e?.at && e.sig === sig && Date.now() - e.at < FORM_LIMITS.remoteTtlMs) rows = e.rows;
+      const sig = optionsSig(src.tool, inputs), cache = cacheOf(remote.by[f.key]), hit = cachedRows(cache, sig);
+      if (hit) rows = hit;
       else if (remote.calls >= FORM_LIMITS.remoteCalls) rows = null;
       else {
         remote.calls += 1;
         const got = await fetchOptions(!!s.offline, src, inputs);
         tr(s, '선택지', `${got.name} → ${got.ok ? countText(got.rows, got.cut) : `오류 · ${got.why}`} (제출 때 다시 불러옴)`);
         rows = got.ok ? got.rows : null;
-        if (got.ok) remote.by[f.key] = { sig, at: Date.now(), rows: got.rows, ...shownOf(src, got.rows), for: Object.fromEntries(remoteInputs(f, fields).map((k) => [k, String(values[k] ?? '').trim()])) };
+        if (got.ok) {
+          remember(cache, sig, got.rows);
+          remote.by[f.key] = { cache, rows: got.rows, ...shownOf(src, got.rows), for: Object.fromEntries(remoteInputs(f, fields).map((k) => [k, String(values[k] ?? '').trim()])) };
+        }
       }
     }
     const row = rows?.find((r) => r.value === v);

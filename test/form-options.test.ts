@@ -1,5 +1,5 @@
 // 입력 폼의 API 선택지 — 선택 항목의 보기를 등록 API 도구(예시 API 도구 포함)로 불러온다.
-// 조회(form_options) · 상태(wait · ok · empty · error) · 보관 재사용 · 30번 한도 · 줄 꺼내기, 제출 재검증(표시명은 서버가), 닫힌 까닭(closedBy), 저장 규칙 · 문제 탭, 시험 호출.
+// 조회(form_options) · 상태(wait · ok · empty · error) · 보관 재사용(최근 입력 5개) · 30번 한도 · 줄 꺼내기, 제출 재검증(표시명은 서버가), 닫힌 까닭(closedBy), 저장 규칙 · 문제 탭, 시험 호출.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
@@ -149,6 +149,65 @@ test('31번째 조회는 부르지 않고 오류(retry: false)', async () => {
   assert.equal((await formMsg()).remote!.calls, 30);
   await load('region');
   assert.equal(formOf().remote!.region.state, 'ok', '보관한 같은 입력은 한도와 상관없이 쓴다');
+});
+
+test('최근 입력 5개 보관 — 서울 ↔ 경기를 40번 오가도 부른 횟수는 3번, 한도에 걸리지 않는다. 오류는 보관하지 않아 다시 부른다', async () => {
+  const { formOf, formMsg, load } = await optionsTalk([REGION, BRANCH]);
+  await load('region');
+  for (let i = 0; i < 40; i++) {
+    const region = i % 2 ? 'GYEONGGI' : 'SEOUL';
+    await load('branch', { region });
+    assert.equal(formOf().remote!.branch.state, 'ok', `${i + 1}번째 ${region}`);
+    assert.deepEqual(formOf().remote!.branch.for, { region });
+  }
+  assert.deepEqual(formOf().remote!.branch.choices, [{ value: 'PG', label: '판교점' }]);
+  assert.equal((await formMsg()).remote!.calls, 3);
+  await load('branch', { region: 'ERROR' });
+  await load('branch', { region: 'ERROR' });
+  assert.equal((await formMsg()).remote!.calls, 5, '오류 결과는 보관하지 않아 [다시 시도]가 실제로 다시 부른다');
+  assert.equal((await formMsg()).remote!.by.branch.cache.length, 2);
+});
+
+test('최근 입력 5개 보관 — 6번째 다른 입력이면 가장 오래된 것을 버려 다시 부르고, 보관은 항목마다 5개를 넘지 않는다', async () => {
+  const echo: ApiTool = { id: 'echo', name: 'echo', desc: '', method: 'GET', url: `${base}/echo?q={값}`, inputs: [{ label: '값', req: true }], outputs: [], raw: true };
+  const Q = { key: 'q', label: '검색어', type: 'text', required: false, visible: null };
+  const PICK = { key: 'pick', label: '고르기', type: 'select', required: false, visible: null, source: { tool: 'echo', inputs: { 값: 'q' }, list: 'items', value: 'id' } };
+  const { formOf, formMsg, load } = await optionsTalk([Q, PICK], [echo]);
+  const calls = async () => (await formMsg()).remote!.calls;
+  for (const q of ['a', 'b', 'c', 'd', 'e']) await load('pick', { q });
+  assert.equal(await calls(), 5);
+  await load('pick', { q: 'a' });
+  assert.equal(await calls(), 5, '5개 안의 입력은 다시 부르지 않는다(a 가 가장 최근으로)');
+  await load('pick', { q: 'f' });
+  assert.equal(await calls(), 6);
+  await load('pick', { q: 'a' });
+  assert.equal(await calls(), 6, 'a 는 다시 쓴 뒤라 남아 있다');
+  await load('pick', { q: 'b' });
+  assert.equal(await calls(), 7, '가장 오래된 b 를 버렸으므로 다시 부른다');
+  assert.deepEqual(formOf().remote!.pick.choices, [{ value: 'b', label: 'b' }]);
+  for (let i = 0; i < 20; i++) await load('pick', { q: `x${i}` });
+  const entry = (await formMsg()).remote!.by.pick;
+  assert.equal(entry.cache.length, 5, '상태 크기 상한 — 항목마다 5개');
+  assert.deepEqual(entry.cache.map((c) => c.rows[0].value), ['x15', 'x16', 'x17', 'x18', 'x19']);
+  assert.deepEqual(Object.keys(formOf().remote!.pick).sort(), ['choices', 'for', 'state'], '화면에 보내는 모양은 지금 입력의 결과 하나');
+});
+
+test('한도 뒤에도 보관한 입력이면 그 목록을 쓰고, 제출 재검증도 그 보관분으로 통과한다', async () => {
+  const { t, formOf, state, formMsg, load } = await optionsTalk([REGION, BRANCH]);
+  await load('region');
+  await load('branch', { region: 'SEOUL' });
+  await load('branch', { region: 'GYEONGGI' });
+  for (let i = 0; i < 27; i++) await load('branch', { region: 'ERROR' });
+  assert.equal((await formMsg()).remote!.calls, 30);
+  await load('branch', { region: 'JEJU' });
+  assert.equal(formOf().remote!.branch.retry, false, '보관에 없는 입력은 한도 오류');
+  await load('branch', { region: 'SEOUL' });
+  assert.deepEqual(formOf().remote!.branch, { state: 'ok', choices: [{ value: 'GN', label: '강남점' }, { value: 'SS', label: '성수점' }], for: { region: 'SEOUL' } });
+  await t.send({ type: 'form', values: { region: 'GYEONGGI', branch: 'PG' } });
+  const s = await state();
+  assert.equal(s.vars.branch_label, '판교점');
+  assert.equal(s.vars.region_label, '경기', '지역 표시명도 보관한 지역 목록에서');
+  assert.equal((await formMsg()).closed, 'done');
 });
 
 test('줄 꺼내기 — 배열이 아니면 오류, 저장값 빈 줄 · 겹친 줄 버림, 100자 · 태그 제거, 101줄은 100개로', async () => {
