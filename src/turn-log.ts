@@ -3,6 +3,7 @@
 //     고객이 한 말 · 폼 값은 넣지 않는다 — 어디로 갔는지(route) · 걸린 시간 · 결과만 남긴다.
 //   - 지표: 최근 턴을 메모리에 들고 턴 수 · 지연 p50/p95 · 오류율을 센다(GET /internal/metrics). 서비스를 다시 띄우면 0 부터.
 // 실행 기록(trace)에서 「어디로 갔나」를 읽는 규칙은 대화 평가(scripts/eval-chat-lib.ts)와 같은 것을 쓴다.
+import { STAGES, type Stage } from './timing.ts';
 
 export interface TraceLine { kind: string; text: string }
 export interface ShownMessage { type: string; text?: string; sources?: string[]; via?: string }
@@ -81,6 +82,8 @@ export interface TurnLog {
   llmFailures?: number;
   /** 턴이 끝난 뒤 대화가 기다리는 것 — form · choice · list · confirm, 끝났으면 ended, 아무것도 아니면 free */
   waiting?: string;
+  /** 단계별 자기 시간(ms, timing.ts) — 그 턴에 있었던 단계만. model_load 는 다른 단계 안에 겹쳐 든 모델 싣기 시간 */
+  stages?: Partial<Record<Stage, number>>;
   status: TurnStatus;
   code: number;
   ms: number;
@@ -99,6 +102,8 @@ export interface MetricsSnapshot {
   llmFailures: number;
   /** route 별 — 턴 수 · 지연 p50/p95 · 5xx 수와 비율(%). 대화 평가의 「other」는 web ~ flow · other 로 나뉘어 있다 */
   byRoute: Record<TurnRoute, RouteStats>;
+  /** 단계별(timing.ts) — 창 안에서 그 단계가 있었던 턴 수와 그 단계 시간의 p50 · p95. route 와 따로 센다 */
+  byStage: Record<Stage, StageStats>;
   /** 위 값을 세는 창의 크기(최근 몇 턴) */
   window: number;
   /** 창과 상관없이 서비스를 띄운 뒤 센 누적 값 — 다시 띄우면 0. 분위수는 모든 턴을 들고 있어야 해서 없고, 가장 긴 지연만 있다 */
@@ -118,12 +123,13 @@ export interface TotalStats {
   byRoute: Record<TurnRoute, { turns: number; errors: number; errorRate: number }>;
 }
 
+export interface StageStats { turns: number; p50: number; p95: number }
 export interface RouteStats { turns: number; p50: number; p95: number; errors: number; errorRate: number }
 const rate = (n: number, of: number) => (of ? Math.round((n / of) * 1000) / 10 : 0);
 
 /** 최근 턴 지표 — 메모리에 최근 window 개만 든다(오래된 것부터 버림) */
 export class TurnMetrics {
-  private readonly rows: { at: number; route: TurnRoute; status: TurnStatus; ms: number; llmFailures: number }[] = [];
+  private readonly rows: { at: number; route: TurnRoute; status: TurnStatus; ms: number; llmFailures: number; stages?: Partial<Record<Stage, number>> }[] = [];
   private readonly window: number;
   private readonly now: () => number;
   /** 창 밖으로 버린 턴까지 센 누적 — 숫자 몇 개라 턴이 늘어도 메모리가 늘지 않는다 */
@@ -133,9 +139,9 @@ export class TurnMetrics {
   };
   constructor(window = 2000, now = () => Date.now()) { this.window = window; this.now = now; }
 
-  record(t: Pick<TurnLog, 'route' | 'status' | 'ms' | 'llmFailures'>): void {
+  record(t: Pick<TurnLog, 'route' | 'status' | 'ms' | 'llmFailures' | 'stages'>): void {
     const at = this.now(), llmFailures = t.llmFailures ?? 0, tot = this.total;
-    this.rows.push({ at, route: t.route, status: t.status, ms: t.ms, llmFailures });
+    this.rows.push({ at, route: t.route, status: t.status, ms: t.ms, llmFailures, ...(t.stages ? { stages: t.stages } : {}) });
     tot.since ??= at;
     tot.turns++;
     if (t.status === 'ok') tot.ok++; else if (t.status === 'rejected') tot.rejected++; else tot.errors++;
@@ -166,6 +172,10 @@ export class TurnMetrics {
       latencyMs: { p50: quantile(ms, 0.5), p95: quantile(ms, 0.95), max: ms.length ? Math.max(...ms) : 0 },
       llmFailures: rows.reduce((n, r) => n + r.llmFailures, 0),
       byRoute,
+      byStage: Object.fromEntries(STAGES.map((stage) => {
+        const xs = rows.flatMap((r) => (r.stages?.[stage] ? [r.stages[stage]] : []));
+        return [stage, { turns: xs.length, p50: quantile(xs, 0.5), p95: quantile(xs, 0.95) }];
+      })) as MetricsSnapshot['byStage'],
       window: this.window,
       total: this.totalSnapshot(),
     };

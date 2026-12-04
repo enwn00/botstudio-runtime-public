@@ -23,6 +23,7 @@ import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
 import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './search.ts';
 import { contentWords, maskForModel, predicateWords, wordSource, type WordSource } from './text.ts';
+import { timed } from '../timing.ts';
 import { absentQuestionWords, bestForCopy, COMMON_SYNONYMS, checkAnswer, docWordsFor, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
 
 export interface KnowledgeServiceOptions {
@@ -198,7 +199,7 @@ export class KnowledgeService {
           if (refused) return { query: utterance, notes: [`이어지는 질문: 언어 모델 ${refused === 'daily' ? '하루' : '대화당'} 상한에 닿아 다시 쓰지 않음`] };
           const timeoutMs = clock.assist();
           if (timeoutMs === null) return { query: utterance, notes: ['이어지는 질문: 한 턴의 모델 대기 예산이 남지 않아 다시 쓰지 않음'] };
-          const r = await rewriter.rewrite({ utterance: maskForModel(utterance), history: history.map((t) => ({ who: t.who, text: maskForModel(t.text) })), timeoutMs });
+          const r = await timed('rewrite', () => rewriter.rewrite({ utterance: maskForModel(utterance), history: history.map((t) => ({ who: t.who, text: maskForModel(t.text) })), timeoutMs }));
           return { query: r.query, notes: [`이어지는 질문: ${r.reason} (${r.model} · ${r.ms}ms)`] };
         },
       } : {}),
@@ -210,7 +211,7 @@ export class KnowledgeService {
           const timeoutMs = clock.assist();
           if (timeoutMs === null) return { intent: null, notes: ['인텐트 보조: 한 턴의 모델 대기 예산이 남지 않아 건너뜀'] };
           const masked = maskForModel(utterance);
-          const r = await picker.pick({ utterance: masked, intents, timeoutMs });
+          const r = await timed('intent_assist', () => picker.pick({ utterance: masked, intents, timeoutMs }));
           return { intent: r.intent, notes: [`인텐트 보조: ${r.reason} (${r.model} · ${r.ms}ms)`] };
         },
       } : {}),
@@ -222,7 +223,7 @@ export class KnowledgeService {
           if (!entry.rows.length) return none('예시가 없음');
           if (this.budget && !(await this.budget.takeEmbedding())) return none('질문 임베딩 하루 상한에 닿아 건너뜀');
           let v: Float32Array;
-          try { [v] = await this.embedder!.embed([maskForModel(utterance)], 'query'); } catch (error) { return none(`임베딩 실패(${error instanceof Error ? error.message : String(error)})`); }
+          try { [v] = await timed('embed', () => this.embedder!.embed([maskForModel(utterance)], 'query')); } catch (error) { return none(`임베딩 실패(${error instanceof Error ? error.message : String(error)})`); }
           let best = entry.rows[0], score = -1;
           for (const row of entry.rows) { let s = 0; for (let d = 0; d < v.length; d++) s += v[d] * row.v[d]; if (s > score) { score = s; best = row; } }
           const rounded = Math.round(score * 1000) / 1000, confident = rounded >= this.intentMinScore;
@@ -238,7 +239,7 @@ export class KnowledgeService {
         const key = JSON.stringify([query, minScore ?? null, scope]);
         let found = memo.get(key);
         if (!found) {
-          found = this.find(k, query, { minScore: minScore ?? this.minScore, sources: scope, generate, session, clock, groups });
+          found = timed('search', () => this.find(k, query, { minScore: minScore ?? this.minScore, sources: scope, generate, session, clock, groups }));
           memo.set(key, found);
         }
         const result = await found;
@@ -297,7 +298,7 @@ export class KnowledgeService {
       notes.push('질문 임베딩 하루 상한에 닿아 낱말로만 찾음');
     } else {
       try {
-        [queryVector] = await this.embedder.embed([searchText], 'query');
+        [queryVector] = await timed('embed', () => this.embedder!.embed([searchText], 'query'));
       } catch (error) {
         notes.push(`질문 임베딩 실패 — 낱말로만 찾음(${error instanceof Error ? error.message : String(error)})`);
       }
@@ -360,7 +361,7 @@ export class KnowledgeService {
     const timeoutMs = clock.answer();
     const result: AnswerResult = timeoutMs === null
       ? { kind: 'failed', reason: '한 턴의 모델 대기 예산을 다 씀', model: this.answerer.name, ms: 0 }
-      : await this.answerer.answer({ question: masked, hits, timeoutMs });
+      : await timed('answer', () => this.answerer.answer({ question: masked, hits, timeoutMs }));
     const spent = `${result.model} · ${result.ms}ms${result.kind === 'answered' && result.usage ? ` · 토큰 ${result.usage.input}+${result.usage.output}` : ''}`;
     if (result.kind === 'failed' && this.fallback) {
       // 모델이 꺼져 있거나 늦으면 조각 옮기기로 — 모델이 걸러 주지 않으므로 키 없는 모드와 같은 엄한 기준을 넘는 조각만 옮긴다
@@ -384,7 +385,7 @@ export class KnowledgeService {
       const predicates = predicateWords(masked);
       // 낱말 겹침 · 유사도가 약해도 인용한 조각이 질문의 명사를 절반 이상 덮으면 근거로 본다(군말이 많은 질문: 「입었던 옷인데 불량이면 수선 받을 수 있나요」)
       const groundedQuestion = cited.some((h) => lexicallyGrounded(h) || (queryVector !== null && h.cosine >= strong)) || nounCoverage(masked, cited, { predicates, groups }) >= 0.5;
-      const verdict = checkAnswer({ answer: result.text, cited, groundedQuestion, missingQuestionWords: missingWords(masked, cited, { predicates, groups }), questionWords: contentWords(masked), question: masked, others: hits.filter((_h, i) => !result.cited.includes(i)), predicates, groups });
+      const verdict = await timed('ground', () => checkAnswer({ answer: result.text, cited, groundedQuestion, missingQuestionWords: missingWords(masked, cited, { predicates, groups }), questionWords: contentWords(masked), question: masked, others: hits.filter((_h, i) => !result.cited.includes(i)), predicates, groups }));
       if (!verdict.ok) return none(`답하지 않음 — ${verdict.reason} (${spent})`);
       notes.push(`근거 뒤 검사 통과 — 답 낱말의 ${Math.round(verdict.support * 100)}% 가 인용한 조각에 있음`);
     }

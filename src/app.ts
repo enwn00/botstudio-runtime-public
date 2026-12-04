@@ -23,6 +23,7 @@ import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
 import { snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
 import { Conflict, type Store } from './store/store.ts';
 import { readTurn, statusOf, turnRoute, TurnMetrics, type TurnLog } from './turn-log.ts';
+import { StageTimer, withTimer } from './timing.ts';
 
 export interface AppOptions {
   store: Store;
@@ -478,6 +479,15 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       });
     };
 
+    // 엔진이 도는 동안의 단계별 시간(timing.ts) — 로그 한 줄의 stages 로. 실패한 턴도 잰 만큼 남긴다
+    const timedTurn = async <T>(request: object, fn: () => Promise<T>): Promise<T> => {
+      const timer = new StageTimer();
+      try { return await withTimer(timer, fn); } finally {
+        const stages = timer.result();
+        if (Object.keys(stages).length) Object.assign(turns.get(request) ?? {}, { stages });
+      }
+    };
+
     if (rateLimit) {
       const limiter = new RateLimiter(rateLimit);
       v1.addHook('onRequest', async (request, reply) => {
@@ -507,7 +517,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const snapshot = await store.currentRelease(request.params.botId);
       if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
       const bot = botOf(snapshot);
-      const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: await start(bot, snapshot.intro.use, knowledgeOf(snapshot)) };
+      const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: await timedTurn(request, () => start(bot, snapshot.intro.use, knowledgeOf(snapshot))) };
       await store.createSession(record);
       const shown = view(bot, record.state);
       noteTurn(request, snapshot.botId, record.state, 0, 0, shown, null, { session: record.id, release: record.release });
@@ -531,7 +541,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const answered = record.state.wait?.type ?? null;
       takeRanNodes(record.state); // 앞 턴이 실패(409)로 끝나 남은 것이 있으면 버린다
       try {
-        await apply(bot, record.state, input, knowledgeOf(snapshot, record.state));
+        await timedTurn(request, () => apply(bot, record.state, input, knowledgeOf(snapshot, record.state)));
         await store.saveSession(record);
       } catch (error) {
         if (error instanceof NotApplicable || error instanceof Conflict) return fail(reply, 409, error.message);
