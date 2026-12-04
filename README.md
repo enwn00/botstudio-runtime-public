@@ -1,5 +1,7 @@
 # botstudio-runtime
 
+[![CI](https://github.com/enwn00/botstudio-runtime-public/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/enwn00/botstudio-runtime-public/actions/workflows/test.yml)
+
 봇 스튜디오의 대화 실행 서비스입니다. 공개된 봇으로 고객과 대화합니다 — 고객 말을 알아듣고, 시나리오를 실행하고, 지금 기다리는 것을 돌려줍니다.
 
 - Node.js 26 · TypeScript(빌드 없이 그대로 실행) · Fastify 5 · MySQL
