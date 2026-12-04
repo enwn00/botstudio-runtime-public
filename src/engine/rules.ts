@@ -325,12 +325,14 @@ export async function classify(text: string, bot: Bot, { assist = false, docQuer
     }
   }
   // 이어지는 질문이면 다시 쓴 검색어로 찾는다(인텐트는 고객이 한 말 그대로 견준다)
-  const { reply: doc, notes: found, limited } = await kn.find(docQuery ?? t);
+  const { reply: doc, notes: found, limited, covered } = await kn.find(docQuery ?? t);
   const notes = [...embedNotes, ...found];
   if (doc) return { kind: 'doc', doc, conf, label: '문서 · ' + doc.label, ents, notes };
   if (top && band === 'ask') return { ...asIntent('ask'), notes, limited };
   const k = curKnowledge();
-  if (assist && k.pickIntent) {
+  // 문서가 다루는 질문(답만 막힌 것)은 보조에 넘기지 않는다 — 1-2 평가에서 보조가 고른 4번이 모두 지식 질문을 엉뚱한 되묻기로 보냈고, 턴마다 약 5.5초가 들었다
+  if (covered) notes.push('문서가 다루는 질문이라 인텐트 보조를 부르지 않음');
+  if (assist && k.pickIntent && !covered) {
     // 갈 곳(켜진 시나리오 · 간편 답변)이 있는 인텐트만 고를 수 있다
     const reachable = bot.intents.filter((it) => it.answer || bot.flows.some((f) => f.kind === '일반' && f.active && startIntent(f) === it.name));
     const picked = await k.pickIntent(t, reachable.map((it) => ({ name: it.name, desc: it.desc, examples: it.examples.filter((e) => e.trained).map((e) => e.text) })));

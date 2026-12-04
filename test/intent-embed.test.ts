@@ -86,3 +86,19 @@ test('분류 — 낱말로 확신하지 못한 말은 임베딩이 기준 이상
 function scoreBand(bot: ReturnType<typeof toBot>): string | undefined {
   return bot.intents.flatMap((it) => it.examples.map((e) => e.text))[0];
 }
+
+test('분류 — 문서가 다루는 질문(답만 막힌 것)은 인텐트 보조를 부르지 않는다(엉뚱한 되묻기 · 턴마다 약 5.5초)', async () => {
+  const bot = toBot(fixture());
+  let asked = 0;
+  const knowledge = (covered: boolean): Knowledge => ({
+    find: async () => ({ reply: null, notes: ['근거 뒤 검사 — 시험'], ...(covered ? { covered } : {}) }),
+    pickIntent: async (_t, intents) => { asked++; return { intent: intents[0].name, notes: ['보조: 시험'] }; },
+  });
+  const blocked = await withBot(bot, () => classify('가가가 나나나 다다다', bot, { assist: true }), knowledge(true));
+  assert.equal(blocked.kind, 'none');
+  assert.equal(asked, 0);
+  assert.ok(blocked.notes?.includes('문서가 다루는 질문이라 인텐트 보조를 부르지 않음'));
+  const open = await withBot(bot, () => classify('가가가 나나나 다다다', bot, { assist: true }), knowledge(false));
+  assert.equal(asked, 1, '문서가 다루지 않는 말은 예전처럼 보조를 부른다');
+  assert.equal(open.kind, 'intent');
+});
