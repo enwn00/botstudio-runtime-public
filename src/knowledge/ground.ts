@@ -6,7 +6,7 @@
 //   3. 답의 내용 낱말 가운데 인용한 조각에 있는 몫이 기준 이상인가.
 // 어느 제공자에나 걸 수 있다. Claude 는 자체 인용이 있어 기본으로 끄고, Ollama 는 기본으로 켠다(LLM_GROUND_CHECK).
 import type { Hit } from './search.ts';
-import { contentWords, isQuantity, wordIn, wordSource, type WordSource } from './text.ts';
+import { contentWords, isQuantity, predicateWords, wordIn, wordSource, type WordSource } from './text.ts';
 
 /** 답의 내용 낱말 가운데 인용한 조각에 있어야 하는 몫. 사례 셋(지어낸 답 0.31 · 0.64, 멀쩡한 답 0.8 이상)으로 고른 값 — 실제 모델 답으로 다시 잰다 */
 export const MIN_ANSWER_SUPPORT = 0.5;
@@ -25,8 +25,11 @@ export function absentQuestionWords(question: string, hits: Hit[], { predicates 
 }
 
 /** 질문의 명사 꼴 낱말 — 용언 어미로 끝나는 말(쌓여요 · 쓰려면 · 받을 · 입었던)과 기능어(따로 · 만에)는 문서가 무엇을 다루는지와 관계없다. 수량도 뺀다 */
+// 가린 개인정보 표시([휴대폰 번호])는 고객이 한 말이 아니다 — 「번호」가 문서에 없다고 막지 않게 먼저 지운다(3-2).
+// 한 글자 명사에 「은 · 는」이 붙은 두 글자 말(방은 · 돈은 · 차는)도 뺀다 — 한 글자로는 문서가 다루는지 가릴 수 없다(contentWords 가 한 글자를 빼는 것과 같은 까닭)
 export function questionNouns(question: string, predicates: string[] = []): string[] {
-  const nouns = [...String(question).toLowerCase().matchAll(/[가-힣a-z0-9]+/g)].map((m) => m[0]).filter((raw) => !PREDICATE_END.test(raw) && !rieulEnding(raw) && !FUNCTION_WORDS.has(raw)).flatMap((raw) => contentWords(raw));
+  const said = String(question).toLowerCase().replace(/\[[^\]\n]{1,12}\]/g, ' ');
+  const nouns = [...said.matchAll(/[가-힣a-z0-9]+/g)].map((m) => m[0]).filter((raw) => !PREDICATE_END.test(raw) && !rieulEnding(raw) && !FUNCTION_WORDS.has(raw) && !/^[가-힣][은는]$/.test(raw)).flatMap((raw) => contentWords(raw));
   return [...new Set(nouns)].filter((w) => !isQuantity(w) && !predicates.includes(w));
 }
 
@@ -34,10 +37,50 @@ export function questionNouns(question: string, predicates: string[] = []): stri
  * 명사 하나가 글에 있는가 — 그대로 있거나, 같은 무리(봇 엔터티의 대표값 · 동의어: 물빨래 ↔ 물세탁 · 반팔 ↔ t-shirt)의 다른 말이 있거나,
  * 합성어의 뒷부분(세 글자 이상: 롱스커트 ↔ 스커트)이 있으면. 두 글자 뒷부분은 너무 흔해(유효기간 ↔ 배송 기간) 보지 않는다
  */
-function nounIn(w: string, source: WordSource, groups: string[][]): boolean {
+export function nounIn(w: string, source: WordSource, groups: string[][]): boolean {
   if (wordIn(w, source)) return true;
-  if (groups.filter((g) => g.some((m) => m.replace(/\s+/g, '').toLowerCase() === w || contentWords(m).includes(w))).flat().some((m) => contentWords(m).some((c) => wordIn(c, source)))) return true;
-  return w.length >= 4 && Array.from({ length: w.length - 3 }, (_, i) => w.slice(i + 1)).some((t) => wordIn(t, source));
+  if (groupOf(w, groups).some((m) => memberIn(m, source))) return true;
+  if (w.length >= 4 && Array.from({ length: w.length - 3 }, (_, i) => w.slice(i + 1)).some((t) => wordIn(t, source))) return true;
+  return typoIn(w, source.text);
+}
+
+/** 무리의 말 하나가 글에 있는가 — 한 글자 말(앱)은 낱말 조각으로 잡히지 않아, 낱말 머리에 그대로 있는지 본다(「앱의 QR 코드」) */
+const memberIn = (m: string, source: WordSource): boolean =>
+  contentWords(m).some((c) => wordIn(c, source)) || (/^[가-힣]$/.test(m) && new RegExp(`(?<![가-힣a-z0-9])${m}`).test(source.text));
+
+/** w 와 같은 무리(봇 엔터티의 대표값 · 동의어, 흔한 바꿔 말하기)의 말들 — w 자신도 들어 있다. 없으면 빈 배열 */
+export const groupOf = (w: string, groups: string[][]): string[] =>
+  groups.filter((g) => g.some((m) => m.replace(/\s+/g, '').toLowerCase() === w || contentWords(m).includes(w))).flat();
+
+/**
+ * 한 글자만 틀린 오타 — 네 글자 이상 한글 낱말이 첫 글자는 같고 한 글자만 다른 말로 글에 있으면 있다고 본다(비빌번호 ↔ 비밀번호, 3-2).
+ * 세 글자 이하는 한 글자 차이로 뜻이 바뀌는 말이 많아(소회의실 ↔ 대회의실은 네 글자지만 첫 글자가 달라 맞지 않는다) 보지 않는다
+ */
+function typoIn(w: string, text: string): boolean {
+  if (w.length < 4 || !/^[가-힣]+$/.test(w)) return false;
+  for (const run of text.match(/[가-힣]+/g) ?? []) {
+    for (let i = 0; i + w.length <= run.length; i++) {
+      if (run[i] !== w[0]) continue;
+      let diff = 0;
+      for (let j = 1; j < w.length && diff < 2; j++) if (run[i + j] !== w[j]) diff++;
+      if (diff === 1) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 문서 말로 바꿔 찾기 — 질문의 명사가 문서 어디에도 없지만 같은 무리의 다른 말이 문서에 있으면 그 말을 돌려준다(3-2).
+ * 「인터넷은 어떻게 연결해요?」 → [와이파이, 네트워크] — 고객의 말만으로는 낱말 점수가 0 이고 뜻도 기준 밑이라, 문서의 와이파이 조각을 찾지 못했다.
+ * 찾는 말(낱말 · 임베딩)에만 덧붙인다. 「문서가 다루지 않는 것」 판정 · 근거 뒤 검사는 고객이 한 말 그대로 본다
+ */
+export function docWordsFor(question: string, vocab: WordSource, groups: string[][]): string[] {
+  const out: string[] = [];
+  for (const w of questionNouns(question, predicateWords(question))) {
+    if (wordIn(w, vocab)) continue;
+    for (const m of groupOf(w, groups)) if (!out.includes(m) && memberIn(m, vocab)) out.push(m);
+  }
+  return out;
 }
 
 /** 인용한 조각이 질문의 명사를 덮는 몫(명사가 없으면 1) — 낱말 겹침 · 유사도로는 근거가 약해 보여도(군말이 많은 질문) 명사를 대부분 덮으면 근거로 본다 */
@@ -78,7 +121,10 @@ export const COMMON_SYNONYMS: string[][] = [
   ['요금', '가격', '금액', '비용'],
   ['인쇄', '프린트', '출력'],
   ['주말', '토요일', '일요일'],
-  ['휴대폰', '핸드폰', '스마트폰', '휴대전화'],
+  ['휴대폰', '핸드폰', '스마트폰', '휴대전화', '모바일', '앱'],
+  // 3-2 — 2026-12-04 평가에서 바꿔 말한 지식 질문을 막던 표기 차이
+  ['당일', '그날', '24시간 이내'],
+  ['장비', '비품', '기기', '설비'],
 ];
 
 const sourceOf = (hits: Hit[]) => wordSource(hits.map((h) => `${h.chunk.heading}\n${h.chunk.text}`).join('\n'));
@@ -99,10 +145,11 @@ const hasToken = (token: string, text: string) =>
  * 답을 내보내도 되는가. groundedQuestion 은 1번(인용 조각이 질문의 근거인가)을 지식 서비스가 판정해 넘긴 것이고,
  * missingQuestionWords 는 그때 인용 조각에 없던 질문의 낱말(실행 기록용)
  */
-export function checkAnswer({ answer, cited, groundedQuestion, missingQuestionWords, others = [], predicates = [] }: { answer: string; cited: Hit[]; groundedQuestion: boolean; missingQuestionWords: string[]; others?: Hit[]; predicates?: string[] }): GroundVerdict {
+export function checkAnswer({ answer, cited, groundedQuestion, missingQuestionWords, others = [], predicates = [], groups = [] }: { answer: string; cited: Hit[]; groundedQuestion: boolean; missingQuestionWords: string[]; others?: Hit[]; predicates?: string[]; groups?: string[][] }): GroundVerdict {
   const source = sourceOf(cited);
   const words = contentWords(answer);
-  const support = words.length ? words.filter((w) => wordIn(w, source)).length / words.length : 0;
+  // 답이 고객의 말(프린트)로 조각의 말(인쇄)을 옮겨 적은 것은 지어낸 것이 아니다 — 같은 무리의 말이 조각에 있으면 있다고 본다(3-2)
+  const support = words.length ? words.filter((w) => wordIn(w, source) || groupOf(w, groups).some((m) => memberIn(m, source))).length / words.length : 0;
   const round = (n: number) => Math.round(n * 100);
   if (!groundedQuestion) {
     const what = missingQuestionWords.length ? `질문의 ${missingQuestionWords.slice(0, 3).map((w) => `「${w}」`).join(' · ')}${missingQuestionWords.length > 3 ? ' 등' : ''}이 근거 조각에 없음` : '인용한 조각이 질문의 근거로 약함';

@@ -22,8 +22,8 @@ import type { Store } from '../store/store.ts';
 import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
 import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './search.ts';
-import { maskForModel, predicateWords } from './text.ts';
-import { absentQuestionWords, bestForCopy, COMMON_SYNONYMS, checkAnswer, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
+import { maskForModel, predicateWords, wordSource, type WordSource } from './text.ts';
+import { absentQuestionWords, bestForCopy, COMMON_SYNONYMS, checkAnswer, docWordsFor, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
 
 export interface KnowledgeServiceOptions {
   store: Store;
@@ -286,6 +286,10 @@ export class KnowledgeService {
     } catch (error) {
       return none(`색인을 만들지 못함: ${error instanceof Error ? error.message : String(error)}`);
     }
+    // 고객의 말이 문서에 없고 같은 뜻의 문서 말이 있으면 그 말을 덧붙여 찾는다(인터넷 → 와이파이). 판정은 고객이 한 말(masked) 그대로
+    const docWords = docWordsFor(masked, this.vocabOf(index, k), groups);
+    const searchText = docWords.length ? `${masked} (${docWords.join(' ')})` : masked;
+    if (docWords.length) notes.push(`문서 말을 덧붙여 찾음: ${docWords.join(' · ')}`);
     let queryVector: Float32Array | null = null;
     if (!this.embedder) {
       // 임베딩을 쓰지 않는 구성 — 낱말로만 찾는다(상한도 세지 않는다)
@@ -293,13 +297,13 @@ export class KnowledgeService {
       notes.push('질문 임베딩 하루 상한에 닿아 낱말로만 찾음');
     } else {
       try {
-        [queryVector] = await this.embedder.embed([masked], 'query');
+        [queryVector] = await this.embedder.embed([searchText], 'query');
       } catch (error) {
         notes.push(`질문 임베딩 실패 — 낱말로만 찾음(${error instanceof Error ? error.message : String(error)})`);
       }
     }
 
-    const hits = index.search(masked, queryVector, { sources, limit: 5 });
+    const hits = index.search(searchText, queryVector, { sources, limit: 5 });
     if (!hits.length) return none('맞는 조각 없음');
     const percent = (n: number) => `${Math.round(n * 100)}%`;
     notes.push('찾은 조각: ' + hits.slice(0, 3).map((h) => (queryVector
@@ -380,7 +384,7 @@ export class KnowledgeService {
       const predicates = predicateWords(masked);
       // 낱말 겹침 · 유사도가 약해도 인용한 조각이 질문의 명사를 절반 이상 덮으면 근거로 본다(군말이 많은 질문: 「입었던 옷인데 불량이면 수선 받을 수 있나요」)
       const groundedQuestion = cited.some((h) => lexicallyGrounded(h) || (queryVector !== null && h.cosine >= strong)) || nounCoverage(masked, cited, { predicates, groups }) >= 0.5;
-      const verdict = checkAnswer({ answer: result.text, cited, groundedQuestion, missingQuestionWords: missingWords(masked, cited, { predicates, groups }), others: hits.filter((_h, i) => !result.cited.includes(i)), predicates });
+      const verdict = checkAnswer({ answer: result.text, cited, groundedQuestion, missingQuestionWords: missingWords(masked, cited, { predicates, groups }), others: hits.filter((_h, i) => !result.cited.includes(i)), predicates, groups });
       if (!verdict.ok) return none(`답하지 않음 — ${verdict.reason} (${spent})`);
       notes.push(`근거 뒤 검사 통과 — 답 낱말의 ${Math.round(verdict.support * 100)}% 가 인용한 조각에 있음`);
     }
@@ -391,6 +395,14 @@ export class KnowledgeService {
   private replyOf(answer: string, cited: Hit[], score: number): DocReply {
     const sources = [...new Set(cited.map((h) => h.chunk.heading))];
     return { answer, label: cited[0].title, source: sources[0], sources, score: round(score) };
+  }
+
+  /** 지식 문서 전체의 낱말(문서 말로 바꿔 찾기에 씀) — 색인마다 한 번 만든다 */
+  private readonly vocabs = new WeakMap<KnowledgeIndex, WordSource>();
+  private vocabOf(index: KnowledgeIndex, k: SnapshotKnowledge): WordSource {
+    let v = this.vocabs.get(index);
+    if (!v) { v = wordSource(k.chunks.map((c) => `${c.heading}\n${c.text}`).join('\n')); this.vocabs.set(index, v); }
+    return v;
   }
 
   /** 지식의 색인 — 조각 hash 묶음이 같으면 같은 색인을 쓴다(릴리스 번호가 달라도) */

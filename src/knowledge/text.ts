@@ -111,7 +111,9 @@ const MEASURES = new Set(['명', '인', '분', '시간', '시', '초', '일', '�
  * 수량인가 — 숫자뿐이거나 숫자에 세는 말이 붙은 것(3명 · 2시간 · 50). 「1일권」 · 「8인실」 같은 이름은 아니다.
  * 수량은 질문의 주제가 아니다. 「3명이 2시간 쓸 건데 얼마예요」의 「2시간」은 주차 안내의 「2시간까지 무료」와 같은 말이지만, 그 조각이 답은 아니다.
  */
-export const isQuantity = (word: string): boolean => /^\d+$/.test(word) || MEASURES.has(NUMBER_WITH_UNIT.exec(word)?.[2] ?? '');
+/** 고유어 수(하나 · 다섯 · 열여섯 · 스물두) — 「열여섯 명 들어가는 방」의 「열여섯」도 수량이다(3-2). 한 글자(한 · 두 · 세 · 열)는 contentWords 가 이미 뺀다 */
+const NATIVE_NUMBER = /^(?:열|스물|서른|마흔|쉰)?(?:하나|한|둘|두|셋|세|넷|네|다섯|여섯|일곱|여덟|아홉)?$/;
+export const isQuantity = (word: string): boolean => /^\d+$/.test(word) || MEASURES.has(NUMBER_WITH_UNIT.exec(word)?.[2] ?? '') || (word.length >= 2 && NATIVE_NUMBER.test(word));
 
 /**
  * 내용 낱말 하나가 조각에 있는가 — 낱말의 머리(첫 낱말 조각)가 있고, 낱말 조각의 절반 이상이 있으면 있다고 본다.
