@@ -2,6 +2,13 @@
 
 [![CI](https://github.com/enwn00/botstudio-runtime-public/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/enwn00/botstudio-runtime-public/actions/workflows/test.yml)
 
+> **전체에서 맡는 일**
+> - 봇 스튜디오(시나리오 + 문서 답 챗봇을 만드는 도구)에서 **대화 실행 서비스**를 맡습니다 — 고객의 말을 받아 시나리오를 실행하거나 문서에서 근거를 찾아 답합니다.
+> - 설계 서비스(`botstudio-api`)가 보낸 **릴리스**(공개한 것만 묶은 스냅샷)만 보고 대화합니다.
+> - 근거가 없으면 답하지 않고, 시나리오 도중 딴 질문에 답한 뒤 하던 일로 돌아옵니다.
+>
+> 전체 구조 · 띄우는 법 · 잰 값은 [botstudio-docker README](https://github.com/enwn00/botstudio-docker-public#readme)에 있습니다.
+
 봇 스튜디오의 대화 실행 서비스입니다. 공개된 봇으로 고객과 대화합니다 — 고객 말을 알아듣고, 시나리오를 실행하고, 지금 기다리는 것을 돌려줍니다.
 
 - Node.js 26 · TypeScript(빌드 없이 그대로 실행) · Fastify 5 · MySQL
