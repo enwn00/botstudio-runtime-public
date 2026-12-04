@@ -166,6 +166,8 @@ export function apply(bot: Bot, s: Session, input: Input, knowledge: Knowledge):
 }
 
 async function applyInput(s: Session, input: Input): Promise<void> {
+  // 「하던 것을 그만두고 넘어갈까요?」를 물은 채 하던 폼 · 목록을 그대로 썼다 — 하던 것을 이어 가기로 본다
+  if (s.wait?.type === 'confirm' && s.wait.from && input.type !== 'text' && input.type !== 'choice') s.wait = s.wait.from;
   const w = s.wait;
   const waitingForm = (): { m: Msg; mi: number; fields: FormField[] } => {
     if (!w || w.type !== 'form') throw new NotApplicable('지금은 입력 폼을 기다리고 있지 않습니다.');
