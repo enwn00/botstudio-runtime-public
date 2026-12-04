@@ -140,7 +140,9 @@ export interface OllamaOptions {
 /**
  * Ollama 로 이 컴퓨터에서 돌리는 임베딩(https://docs.ollama.com/api/embed). 문서 · 고객 말이 바깥으로 나가지 않는다.
  * 기본 모델 bge-m3 은 다국어(한국어 포함) 모델이고 조각 · 질문을 같은 방식으로 바꾼다(kind 를 보지 않는다).
- * 기본 기준 0.50 은 예시 문서 3개 · 질문 45개 평가에서 고른 값이다(`EVAL_EMBEDDER=ollama npm run eval:retrieval`, 2026-11-27).
+ * 기본 기준 0.48 — 처음에는 예시 문서 3개 · 질문 45개 평가에서 0.50 을 골랐고(`EVAL_EMBEDDER=ollama npm run eval:retrieval`, 2026-11-27),
+ * 1-3 평가(공유오피스 봇 50문항, 2026-12-04)에서 맞는 근거가 0.48~0.50 에 걸린 질문 둘(사물함 · 정전)을 보고 낮췄다.
+ * 답하지 말아야 할 12문항은 그 뒤의 검사(문서에 없는 낱말 · 모델 · 근거 뒤 검사)가 모두 막았다.
  */
 export class OllamaEmbedder implements Embedder {
   readonly fake = false;
@@ -153,7 +155,7 @@ export class OllamaEmbedder implements Embedder {
 
   static readonly BATCH = 32;
 
-  constructor({ model = 'bge-m3', baseUrl = 'http://127.0.0.1:11434', timeoutMs = 30_000, fetch: fetchFn = fetch }: OllamaOptions = {}, minScore = 0.50) {
+  constructor({ model = 'bge-m3', baseUrl = 'http://127.0.0.1:11434', timeoutMs = 30_000, fetch: fetchFn = fetch }: OllamaOptions = {}, minScore = 0.48) {
     this.model = model;
     this.baseUrl = baseUrl.replace(/\/$/, '');
     this.timeoutMs = timeoutMs;
