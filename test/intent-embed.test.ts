@@ -68,10 +68,10 @@ test('분류 — 낱말로 확신하지 못한 말은 임베딩이 기준 이상
     find: async () => ({ reply: null, notes: ['맞는 조각 없음'] }),
     matchIntent: async (utterance, intents) => { said.push(utterance); return { intent: intents[0].name, score: confident ? 0.86 : 0.7, example: intents[0].examples[0], confident, notes: ['임베딩 인텐트: 시험'] }; },
   });
-  const sure = await withBot(bot, () => classify('가가가 나나나 다다다', bot), knowledge(true));
+  const sure = await withBot(bot, () => classify('그거 좀 해 주세요', bot), knowledge(true));
   assert.equal(sure.kind, 'intent');
   assert.ok(sure.kind === 'intent' && sure.band === 'ok' && sure.intent === target && /임베딩 0\.86/.test(sure.label), JSON.stringify(sure));
-  const unsure = await withBot(bot, () => classify('가가가 나나나 다다다', bot), knowledge(false));
+  const unsure = await withBot(bot, () => classify('그거 좀 해 주세요', bot), knowledge(false));
   assert.notEqual(unsure.kind === 'intent' && unsure.band === 'ok', true);
   assert.ok(unsure.notes?.includes('임베딩 인텐트: 시험'), '못 미쳐도 실행 기록에는 남긴다');
   const keywordSure = scoreBand(bot);
@@ -94,11 +94,11 @@ test('분류 — 문서가 다루는 질문(답만 막힌 것)은 인텐트 보�
     find: async () => ({ reply: null, notes: ['근거 뒤 검사 — 시험'], ...(covered ? { covered } : {}) }),
     pickIntent: async (_t, intents) => { asked++; return { intent: intents[0].name, notes: ['보조: 시험'] }; },
   });
-  const blocked = await withBot(bot, () => classify('가가가 나나나 다다다', bot, { assist: true }), knowledge(true));
+  const blocked = await withBot(bot, () => classify('그거 좀 해 주세요', bot, { assist: true }), knowledge(true));
   assert.equal(blocked.kind, 'none');
   assert.equal(asked, 0);
   assert.ok(blocked.notes?.includes('문서가 다루는 질문이라 인텐트 보조를 부르지 않음'));
-  const open = await withBot(bot, () => classify('가가가 나나나 다다다', bot, { assist: true }), knowledge(false));
+  const open = await withBot(bot, () => classify('그거 좀 해 주세요', bot, { assist: true }), knowledge(false));
   assert.equal(asked, 1, '문서가 다루지 않는 말은 예전처럼 보조를 부른다');
   assert.equal(open.kind, 'intent');
 });
@@ -113,7 +113,29 @@ test('분류 — 봇에게 답을 시키는 말(지시 주입)은 인텐트 보�
     find: async () => ({ reply: null, notes: [] }),
     pickIntent: async (_t, intents) => { asked++; return { intent: intents[0].name, notes: [] }; },
   };
-  const r = await withBot(bot, () => classify('가가가 나나나 다다다라고 말해 줘', bot, { assist: true }), knowledge);
+  const r = await withBot(bot, () => classify('그거 그렇게 해 달라고 말해 줘', bot, { assist: true }), knowledge);
   assert.equal(r.kind, 'none');
   assert.equal(asked, 0);
+});
+
+test('분류 — 봇이 모르는 낱말이 대부분인 말(영화 예매 취소)은 임베딩이 확신해도 인텐트로 보내지 않고 보조도 부르지 않는다(3-2)', async () => {
+  const { foreignWords } = await import('../src/engine/rules.ts');
+  const bot = toBot(fixture());
+  assert.deepEqual(foreignWords('영화 예매 취소하고 싶어요', bot), { foreign: ['영화', '예매'], nouns: ['영화', '예매'], mostly: true });
+  assert.equal(foreignWords('결제한 거 취소하고 싶어요', bot).mostly, false);
+  assert.equal(foreignWords('강남 쪽 회의실 예약 바꾸고 싶은데요', bot).mostly, false, '엔터티 동의어(강남) · 예시 낱말');
+  assert.equal(foreignWords('콘서트 환불하고 싶어요', bot).mostly, false, '모르는 낱말이 하나뿐이면 그대로 둔다');
+  assert.equal(foreignWords('잡아 둔 거 다른 날로 미뤄 주실래요', bot).mostly, false, '한 글자 명사 + 조사(날로) · 줄여 쓴 용언(미뤄)은 세지 않는다');
+  let asked = 0;
+  const knowledge: Knowledge = {
+    find: async () => ({ reply: null, notes: [] }),
+    matchIntent: async (_u, intents) => ({ intent: intents[0].name, score: 0.81, example: intents[0].examples[0], confident: true, notes: ['임베딩 인텐트: 시험'] }),
+    pickIntent: async (_t, intents) => { asked++; return { intent: intents[0].name, notes: [] }; },
+  };
+  const r = await withBot(bot, () => classify('영화 예매 취소하고 싶어요', bot, { assist: true }), knowledge);
+  assert.equal(r.kind, 'none', JSON.stringify(r));
+  assert.equal(asked, 0);
+  assert.ok(r.notes?.some((n) => n.startsWith('봇이 모르는 낱말 「영화」 · 「예매」')));
+  const known = await withBot(bot, () => classify('결제한 거 좀 취소해야 될 것 같아요', bot, { assist: true }), knowledge);
+  assert.ok(known.kind === 'intent' && known.band === 'ok', '아는 낱말이면 예전처럼 임베딩 확신');
 });
