@@ -10,7 +10,8 @@ set -eu
 cd "$(dirname "$0")/.."
 DOCKER_DIR=${DOCKER_DIR:-../botstudio-docker} BOT=${EVAL_BOT:-b1}
 NAME=bs-eval-runtime SECRET=eval_internal_secret_00000000
-SNAP=$(mktemp); trap 'rm -f "$SNAP"; docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
+# TURN_LOG=<파일> 이면 끝날 때 시험용 runtime 의 턴 로그(JSON 한 줄씩 — 단계별 시간 stages · 모델 싣기 loads)를 그 파일에 남긴다
+SNAP=$(mktemp); trap 'rm -f "$SNAP"; [ -n "${TURN_LOG:-}" ] && docker logs "$NAME" 2>/dev/null | grep "\"msg\":\"turn\"" > "$TURN_LOG"; docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
 
 (cd "$DOCKER_DIR" && docker compose exec -T runtime-db sh -c \
   "mysql --default-character-set=utf8mb4 -uruntime -p\"\$MYSQL_PASSWORD\" botstudio_runtime -N -B --raw -e \"SELECT snapshot FROM bot_releases WHERE bot_id='$BOT' ORDER BY release_no DESC LIMIT 1\"" 2>/dev/null) > "$SNAP"

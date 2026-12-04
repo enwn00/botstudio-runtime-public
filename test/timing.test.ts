@@ -48,6 +48,7 @@ test('Ollama 응답의 load_duration(나노초)을 모델 싣기(model_load)로 
     await timed('answer', () => answerer.answer({ question: '취소 수수료 있어요?', hits }));
   });
   assert.equal(timer.result().model_load, 5800, '두 번의 싣기를 더함');
+  assert.deepEqual(timer.loads(), { embed: 1200, answer: 4600 }, '어느 단계 안에서 실었나');
 });
 
 test('지표 byStage — 창 안에서 그 단계가 있었던 턴만 세어 p50 · p95, route 와 따로', () => {
