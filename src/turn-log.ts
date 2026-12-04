@@ -84,6 +84,8 @@ export interface TurnLog {
   waiting?: string;
   /** 단계별 자기 시간(ms, timing.ts) — 그 턴에 있었던 단계만. model_load 는 다른 단계 안에 겹쳐 든 모델 싣기 시간 */
   stages?: Partial<Record<Stage, number>>;
+  /** 모델 싣기(model_load)가 어느 단계 안에서였나(ms) — 그 단계 시간에서 싣기를 뺀 값을 보려고 */
+  loads?: Partial<Record<Stage, number>>;
   status: TurnStatus;
   code: number;
   ms: number;
