@@ -594,10 +594,12 @@ export async function userText(s: Session, raw: string) {
     say(s, 'sys', '상담사 연결 흐름이 없어요.', { tone: 'warn' }); return;
   }
   if (c.kind === 'intent' && c.flow) {
-    if (w && w.flow === c.flow.id) { say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return; }
+    // 모듈 안에서 기다리는 중이면 고객이 시작한 맨 바깥 시나리오를 「하던 것」으로 본다(모듈 이름은 고객이 모른다)
+    const outer = w ? flowById(s.stack[0]?.flow ?? w.flow) : undefined;
+    if (w && (w.flow === c.flow.id || outer?.id === c.flow.id)) { say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return; }
     // 시나리오 도중 다른 시나리오의 말 — 하던 것(입력한 값 · 모듈 안의 자리)을 말없이 버리지 않고, 넘어갈지 먼저 묻는다
     if (w && midScenario) {
-      const cur = flowById(w.flow)!;
+      const cur = outer ?? flowById(w.flow)!;
       say(s, 'bot', `하시던 「${cur.name}」${eunneun(cur.name)} 그만두고 「${c.flow.name}」${euro(c.flow.name)} 넘어갈까요?`, { via: `되물음 · 다른 시나리오 #${c.intent}`, replies: SWITCH_REPLIES });
       s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1, from: w, go: c.flow.id };
       return;
