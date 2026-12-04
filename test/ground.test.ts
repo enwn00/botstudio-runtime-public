@@ -154,3 +154,41 @@ test('문서가 다루지 않는다고 보는 몫 — 질문의 명사 가운데
   assert.equal(mostlyAbsent({ absent: ['상자'], nouns: ['주문', '건', '상자'] }), false, '표기 차이 하나로 맞는 답을 막지 않는다');
   assert.equal(mostlyAbsent({ absent: [], nouns: ['배송'] }), false);
 });
+
+test('질문 명사 뽑기(3-2) — 가린 개인정보 표시 · 「방은」 같은 한 글자 명사 꼴 · 고유어 수(열여섯)는 세지 않는다', async () => {
+  const { questionNouns } = await import('../src/knowledge/ground.ts');
+  const { maskForModel } = await import('../src/knowledge/text.ts');
+  assert.deepEqual(questionNouns(maskForModel('010-1234-5678 로 예약했는데 취소 수수료 있어요?')), ['취소', '수수료'], '[휴대폰 번호] 의 「휴대폰」 · 「번호」는 고객이 한 말이 아니다');
+  assert.deepEqual(questionNouns('열여섯 명 들어가는 방은 가격이 어떻게 돼요?'), ['가격']);
+  assert.deepEqual(questionNouns('다섯 명 들어갈 방은'), [], '고유어 수 · 한 글자 명사');
+  assert.ok(questionNouns('회의실 회의는 몇 시까지').includes('회의'), '두 글자 명사(회의)는 남는다');
+});
+
+test('한 글자만 틀린 오타(비빌번호 ↔ 비밀번호)는 문서에 있는 말로 본다 — 네 글자 이상 · 첫 글자가 같을 때만', async () => {
+  const { absentQuestionWords } = await import('../src/knowledge/ground.ts');
+  const absentOf = (...a: Parameters<typeof absentQuestionWords>) => absentQuestionWords(...a).absent;
+  const wifi = [hitOf('이용 안내 › 와이파이', '각 층 안내판에 네트워크 이름과 비밀번호가 있습니다.')];
+  assert.deepEqual(absentOf('와이파이 비빌번호 알려주세요', wifi), []);
+  assert.deepEqual(absentOf('와이파이 비빌벌호 알려주세요', wifi), ['비빌벌호'], '두 글자 틀리면 다른 말');
+});
+
+test('문서 말로 바꿔 찾기 — 질문의 명사가 문서에 없고 같은 무리의 말이 문서에 있으면 그 말(한 글자 말 「앱」 포함)', async () => {
+  const { COMMON_SYNONYMS, docWordsFor } = await import('../src/knowledge/ground.ts');
+  const { wordSource } = await import('../src/knowledge/text.ts');
+  const docs = wordSource('각 층 안내판에 네트워크 이름과 비밀번호가 있습니다.\n앱의 QR 코드로도 출입할 수 있습니다.\n예약 시작 24시간 이내에 취소하면 수수료를 받습니다.\n모든 회의실에 모니터가 있습니다. 회의실 비품');
+  assert.deepEqual(docWordsFor('인터넷은 어떻게 연결해요?', docs, COMMON_SYNONYMS), ['네트워크']);
+  assert.deepEqual(docWordsFor('휴대폰으로 출입할 수 있나요?', docs, COMMON_SYNONYMS), ['앱']);
+  assert.deepEqual(docWordsFor('당일에 취소하면 얼마 떼 가요?', docs, COMMON_SYNONYMS), ['24시간 이내']);
+  assert.deepEqual(docWordsFor('화상회의 장비 있어요?', docs, COMMON_SYNONYMS), ['비품']);
+  assert.deepEqual(docWordsFor('비밀번호 알려 주세요', docs, COMMON_SYNONYMS), [], '문서에 있는 말이면 덧붙이지 않는다');
+  assert.deepEqual(docWordsFor('영화 예매 취소', docs, COMMON_SYNONYMS), [], '무리가 없는 말은 그대로');
+});
+
+test('근거 뒤 검사 — 답이 고객의 말(프린트)로 조각의 말(인쇄)을 옮긴 것은 조각에 있는 말로 센다', async () => {
+  const { COMMON_SYNONYMS } = await import('../src/knowledge/ground.ts');
+  const cited = [hitOf('요금표 › 부가 서비스', '흑백 인쇄는 장당 100원, 컬러 인쇄는 장당 500원입니다.')];
+  const answer = '프린트는 흑백 100원, 컬러 프린트 500원이에요. 출력은 안내 데스크.';
+  const without = checkAnswer({ answer, cited, groundedQuestion: true, missingQuestionWords: [] });
+  const withGroups = checkAnswer({ answer, cited, groundedQuestion: true, missingQuestionWords: [], groups: COMMON_SYNONYMS });
+  assert.ok(withGroups.support > without.support, `${without.support} → ${withGroups.support}`);
+});

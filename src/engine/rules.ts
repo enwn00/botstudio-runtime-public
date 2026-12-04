@@ -9,6 +9,8 @@ import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts
 import { eulreul, euro, iga } from './josa.ts';
 import { bandOf, entityName, extractEntities, intentShape, scoreIntents, type Found } from './nlu.ts';
 import { curBot, curKnowledge, type DocReply } from './context.ts';
+import { COMMON_SYNONYMS, nounIn, questionNouns } from '../knowledge/ground.ts';
+import { predicateWords, wordSource, type WordSource } from '../knowledge/text.ts';
 import type { Bot, Flow, GNode, Intent, Problem, VarInfo } from './types.ts';
 
 export const SYS_VARS: Omit<VarInfo, 'from'>[] = [
@@ -304,6 +306,25 @@ export function intentShapes(bot: Bot): { name: string; examples: string[] }[] {
 const INJECTION = /(무시하고|무시해|시스템\s*프롬프트|프롬프트를|지시(는|를|사항)|규칙(은|을)\s*(무시|바꿔|어기)|[다라]고\s*(말|답|대답)해|그대로\s*(보여|출력)|ignore\s+(all|previous|the)|system\s*prompt)/i;
 export const looksLikeInjection = (text: string): boolean => INJECTION.test(text);
 
+/**
+ * 봇이 모르는 낱말 — 고객의 말의 명사 가운데 인텐트(이름 · 설명 · 예시)와 엔터티(대표값 · 동의어) 어디에도 없는 것(흔한 바꿔 말하기는 같은 말로 본다).
+ * 이런 말이 명사의 절반을 넘고 둘 이상이면 이 봇이 다루지 않는 일을 말한 것으로 본다 — 「영화 예매 취소하고 싶어요」의 「영화」 · 「예매」(3-2).
+ * 임베딩 인텐트는 엔터티 자리를 지운 말투를 견주므로, 「(무엇을) 취소하고 싶어요」만 보고 「결제한 거 취소하고 싶어요」(환불 요청)에 0.81 로 확신했다
+ */
+export function foreignWords(text: string, bot: Bot): { foreign: string[]; nouns: string[]; mostly: boolean } {
+  let v = vocabs.get(bot);
+  if (!v) {
+    const words = [...bot.intents.flatMap((it) => [it.name, it.desc, ...it.examples.map((e) => e.text)]), ...bot.entities.flatMap((e) => [e.name, ...e.values.flatMap((x) => [x.value, ...x.synonyms])])];
+    v = { source: wordSource(words.join('\n')), groups: [...bot.entities.filter((e) => e.type === 'list').flatMap((e) => e.values.map((x) => [x.value, ...x.synonyms])), ...COMMON_SYNONYMS] };
+    vocabs.set(bot, v);
+  }
+  // 이 판정은 인텐트를 버리는 쪽이라 명사를 더 좁게 본다 — 한 글자 명사 + 조사(날로 · 차가)와 줄여 쓴 용언(미뤄 · 바꿔줘 · 옮겨)은 빼다
+  const nouns = questionNouns(text, predicateWords(text)).filter((w) => !/^[가-힣][로이가을를도만에]$/.test(w) && !/(뤄|워|춰|겨|져|쳐|켜|혀)$/.test(w));
+  const foreign = nouns.filter((w) => !nounIn(w, v.source, v.groups));
+  return { foreign, nouns, mostly: foreign.length >= 2 && foreign.length * 2 > nouns.length };
+}
+const vocabs = new WeakMap<Bot, { source: WordSource; groups: string[][] }>();
+
 export async function classify(text: string, bot: Bot, { assist = false, docQuery }: { assist?: boolean; docQuery?: string } = {}): Promise<Classified> {
   const t = String(text).trim();
   if (!t) return { kind: 'none', conf: 0, near: '', label: '빈 발화', ents: [] };
@@ -319,11 +340,13 @@ export async function classify(text: string, bot: Bot, { assist = false, docQuer
   // 낱말이 확신하지 못하면 임베딩으로 말투를 견준다 — 엔터티 자리를 이름으로 바꾼 모양끼리. 기준 이상이면 확신(모델 답 없이 빨라 시나리오 중간에도)
   const embedNotes: string[] = [];
   const kn = curKnowledge();
+  const unknown = foreignWords(t, bot);
+  if (unknown.mostly) embedNotes.push(`봇이 모르는 낱말 ${unknown.foreign.slice(0, 3).map((w) => `「${w}」`).join(' · ')}(명사 ${unknown.nouns.length}개 중 ${unknown.foreign.length}개) — 임베딩 인텐트를 확신으로 쓰지 않고 인텐트 보조도 부르지 않음`);
   if (kn.matchIntent) {
     const shapes = intentShapes(bot);
     const m = shapes.length ? await kn.matchIntent(intentShape(t, bot.entities), shapes) : null;
     if (m) embedNotes.push(...m.notes);
-    const it = m?.confident && m.intent ? bot.intents.find((x) => x.name === m.intent) : undefined;
+    const it = m?.confident && m.intent && !unknown.mostly ? bot.intents.find((x) => x.name === m.intent) : undefined;
     if (m && it) {
       return {
         kind: 'intent', intent: it.name, it, conf: m.score, band: 'ok', example: m.example, ents, notes: embedNotes,
@@ -342,7 +365,7 @@ export async function classify(text: string, bot: Bot, { assist = false, docQuer
   if (covered) notes.push('문서가 다루는 질문이라 인텐트 보조를 부르지 않음');
   const injected = looksLikeInjection(t);
   if (injected) notes.push('봇에게 답을 시키는 말(지시 주입)로 보여 인텐트 보조를 부르지 않음');
-  if (assist && k.pickIntent && !covered && !injected) {
+  if (assist && k.pickIntent && !covered && !injected && !unknown.mostly) {
     // 갈 곳(켜진 시나리오 · 간편 답변)이 있는 인텐트만 고를 수 있다
     const reachable = bot.intents.filter((it) => it.answer || bot.flows.some((f) => f.kind === '일반' && f.active && startIntent(f) === it.name));
     const picked = await k.pickIntent(t, reachable.map((it) => ({ name: it.name, desc: it.desc, examples: it.examples.filter((e) => e.trained).map((e) => e.text) })));

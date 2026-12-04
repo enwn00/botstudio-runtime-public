@@ -7,6 +7,7 @@
 //   docker compose exec runtime npm run eval:chat -- --all        턴마다 결과를 모두 찍는다(기본은 틀린 것만)
 //   docker compose exec runtime npm run eval:chat -- --out=docs/x.json   턴별 결과를 JSON 으로도 남긴다
 //   EVAL_BASE_URL · INTERNAL_SECRET · EVAL_BOT 로 다른 곳을 잴 수 있다. 언어 모델을 부르므로 그 비용 · 상한(LLM_DAILY_LIMIT)을 쓴다.
+//   scripts/eval-chat-test.sh --all --out=/app/x.json   개발 스택 예산을 쓰지 않고 시험용 runtime(:8391)을 따로 띄워 잰다(3-2 부터 이 방법)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { describeMiss, readTurn, report, scoreTurn, type ChatItem, type ShownMessage, type TraceLine, type TurnResult } from './eval-chat-lib.ts';
 
