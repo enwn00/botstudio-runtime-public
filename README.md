@@ -84,7 +84,8 @@ src/knowledge/       지식 검색 — 낱말 조각 · 개인정보 가리기(t
 src/llm/             답 만들기 — 근거로 답하기(claude · ollama · 조각 옮기기), 인텐트 보조(intent), 이어지는 질문 다시 쓰기(rewrite), 지시문(prompts). ollama.ts 는 셋을 Ollama(/api/chat, 생각 끔 · JSON 스키마)로
 src/fetch/           바깥 주소 가져오기 — 안전한 가져오기(safe-fetch: 허용 호스트 · 사설 주소 · 리다이렉트 · 시간 · 크기 · 내용 종류), 이미지 대신 받기(media: 서명 · /v1/media)
 src/preview.ts       미리보기 대화(관리자 테스트 탭)를 메모리에 잠깐 들고 있기
-scripts/             평가 — 검색(eval-retrieval, 모델 안 부름) · 답(eval-answer, 진짜 모델 · --yes 필요)
+scripts/             평가 — 검색(eval-retrieval, 모델 안 부름) · 답(eval-answer, 진짜 모델 · --yes 필요) · 부하 시험 실행(loadtest.sh)
+loadtest/            k6 부하 시험 스크립트 — 시나리오 턴(scenario.js) · 지식 질문(knowledge.js)
 test/                대화 대조 · HTTP 계약 · 저장소 · 설계 서비스가 만든 스냅샷으로 하는 계약 · 추론 · 환경 값 · 호출 제한 · 세션 정리
 docker/              개발용 이미지 · entrypoint
 .github/workflows/   CI — 타입 검사 · 린트 · 테스트(MySQL 함께)
@@ -170,6 +171,12 @@ docker compose exec -e EVAL_EMBEDDER=ollama -e OLLAMA_URL=http://host.docker.int
 docker compose exec -e EVAL_EMBEDDER=none runtime npm run eval:retrieval   # 임베딩 없이 낱말(BM25)로만 — 비교 기준
 docker compose exec runtime npm run eval:answer -- --yes # 답 평가(진짜 모델을 질문 수만큼 부른다 — 돈이 든다)
 ```
+
+```bash
+scripts/loadtest.sh scenario   # k6 부하 시험 — scenario · search · search-bge · llm. 시험용 실행 서비스(:8390, 메모리 저장소)를 따로 띄워 재고 지운다
+```
+
+부하 시험의 조건 · 결과 · 읽는 법은 botstudio-docker 의 `docs/부하_시험_2026-12-04.md`.
 
 `npm test` 에는 키 없는 모드의 **품질 회귀 테스트**(`test/keyless-quality.test.ts`)가 들어 있습니다. 평가 세트(기본 45개)에서 맞는 근거로 답한 비율이 68% 아래로 떨어지거나, 틀린 답이 2개를 넘거나, 답하지 말아야 할 질문에 답하면 실패합니다 — 검색 · 근거 규칙을 고치다 품질을 떨어뜨리면 CI 가 잡습니다.
 
