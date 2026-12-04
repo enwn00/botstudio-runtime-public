@@ -47,7 +47,23 @@ const VERBAL_TAIL = /(?<=^[가-힣a-z0-9]{2,})(하|해|되|돼|합|됩|할|될|�
 /** 어미 — 긴 것부터 */
 const ENDINGS = ['이에요', '인가요', '입니다', '습니다', '나요', '나여', '어요', '아요', '예요', '에요', '는데', '은데', '지만', '니까', '으면', '려면', '려고', '어도', '아도', '어서', '아서', '까요', '네요', '군요', '는지', '을까', '래요', '게요', '던데', '다고', '라고', '죠', '요', '면', '고', '서', '지', '게', '다', '까'];
 /** 조사 — 긴 것부터 */
-const PARTICLES = ['에서는', '에서도', '으로는', '으로도', '으로만', '로부터', '로도', '로는', '로만', '까지는', '부터는', '이라는', '이라도', '에서', '으로', '에게', '한테', '까지', '부터', '이랑', '에는', '에도', '이나', '라도', '처럼', '보다', '마다', '이요', '은', '는', '이', '가', '을', '를', '에', '도', '만', '로', '의', '와', '과', '랑'];
+const PARTICLES = ['에서는', '에서도', '으로는', '으로도', '으로만', '로부터', '로도', '로는', '로만', '까지는', '부터는', '이라는', '이라도', '에서', '으로', '에게', '한테', '까지', '부터', '이랑', '에는', '에도', '이나', '라도', '처럼', '보다', '마다', '이요',
+  // 입말에서 줄여 쓴 조사(3-5) — 토요일엔(에는) · 지점에선(에서는) · 카드론(로는) · 직원한텐(한테는)
+  '에선', '으론', '에겐', '한텐', '엔', '론',
+  '은', '는', '이', '가', '을', '를', '에', '도', '만', '로', '의', '와', '과', '랑'];
+/** 어미보다 먼저 떼는 두 글자 이상 조사 — 「시간까지」의 「지」를 어미로 떼어 「시간까」가 되던 것(3-5) */
+const LONG_PARTICLES = ['에서는', '에서도', '으로는', '으로도', '으로만', '로부터', '까지는', '부터는', '에서', '으로', '에게', '한테', '까지', '부터', '에는', '에도', '마다', '처럼', '에선', '으론', '에겐', '한텐'];
+/**
+ * 「ㄴ」 받침으로 줄인 「인가요 · 인데(요)」 — 「무룐가요」(무료인가요) · 「공짠데」(공짜인데). 받침 ㄴ 을 빼서 앞말을 돌려준다(3-5).
+ * 「지 · 가」로 끝나는 줄인 꼴은 보지 않는다 — 「라운지」 · 「언젠가」처럼 받침 ㄴ 뒤에 지 · 가가 오는 명사가 흔하다. 한 글자만 남는 말도 보지 않는다
+ */
+function unContract(word: string): string | null {
+  const m = /^([가-힣]+)(가요|데요|데)$/.exec(word);
+  if (!m || m[1].length < 2) return null;
+  const last = m[1].charCodeAt(m[1].length - 1) - 0xac00;
+  if (last < 0 || last >= 11172 || last % 28 !== 4) return null;
+  return m[1].slice(0, -1) + String.fromCharCode(0xac00 + last - 4);
+}
 
 const isStop = (word: string) => STOP_WORDS.has(word) || STOP_PATTERNS.some((re) => re.test(word));
 
@@ -69,10 +85,12 @@ export function contentWords(text: string): string[] {
   const out: string[] = [];
   const cleaned = String(text).toLowerCase().replace(/\[[^\]\n]{1,12}\]/g, ' ');
   for (const m of cleaned.matchAll(/[가-힣a-z0-9]+/g)) {
-    const raw = m[0];
+    // 띄어 쓰지 않은 묻는 말 「몇」(몇시간 · 몇명 · 몇층)은 떼고 본다(3-5)
+    const raw = /^몇[가-힣]/.test(m[0]) ? m[0].slice(1) : m[0];
     if (isStop(raw)) continue;
     const verbal = raw.replace(VERBAL_TAIL, '');
-    const stem = strip(verbal !== raw ? verbal : strip(raw, ENDINGS, 3), PARTICLES, 2);
+    const particle = verbal === raw ? strip(raw, LONG_PARTICLES, 2) : raw;
+    const stem = particle !== raw ? particle : strip(verbal !== raw ? verbal : (unContract(raw) ?? strip(raw, ENDINGS, 3)), PARTICLES, 2);
     if (isStop(stem)) continue;
     if (/^[가-힣]$/.test(stem)) continue;
     if (!out.includes(stem)) out.push(stem);
@@ -89,7 +107,7 @@ export function predicateWords(text: string): string[] {
   const out: string[] = [];
   for (const m of String(text).toLowerCase().matchAll(/[가-힣a-z0-9]+/g)) {
     const raw = m[0];
-    if (isStop(raw) || raw.replace(VERBAL_TAIL, '') !== raw) continue;
+    if (isStop(raw) || raw.replace(VERBAL_TAIL, '') !== raw || strip(raw, LONG_PARTICLES, 2) !== raw) continue;
     const stem = strip(raw, ENDINGS, 3);
     if (stem !== raw && strip(stem, PARTICLES, 2) === stem && !out.includes(stem)) out.push(stem);
   }

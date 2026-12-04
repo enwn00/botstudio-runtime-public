@@ -141,11 +141,39 @@ export function specTokens(answer: string): string[] {
 const hasToken = (token: string, text: string) =>
   new RegExp(/^\d/.test(token) ? `(?<![\\d.])${token.replace('.', '\\.')}(?![\\d.])` : `(?<![a-z0-9])${token}(?![a-z0-9])`).test(text);
 
+/** 고유어 수 — 「두 시간」 · 「세 명」처럼 고객이 수를 글로 적을 때(하나 ~ 열아홉) */
+const NATIVE_DIGITS: Record<string, number> = { 한: 1, 하나: 1, 두: 2, 둘: 2, 세: 3, 셋: 3, 석: 3, 네: 4, 넷: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9 };
+function nativeNumber(word: string): number | null {
+  const m = /^(열)?(한|하나|두|둘|세|셋|석|네|넷|다섯|여섯|일곱|여덟|아홉)?$/.exec(word);
+  if (!m || (!m[1] && !m[2])) return null;
+  return (m[1] ? 10 : 0) + (m[2] ? NATIVE_DIGITS[m[2]] : 0);
+}
+/** 글에 나온 수 — 숫자(쉼표는 뗀 글)와 낱말로 적은 고유어 수 */
+const numbersIn = (text: string): number[] => [
+  ...[...text.matchAll(/(?<![\d.])\d+(?:\.\d+)?(?![\d.])/g)].map((m) => Number(m[0])),
+  ...[...text.matchAll(/[가-힣]+/g)].map((m) => nativeNumber(m[0])).filter((n): n is number => n !== null),
+];
+/**
+ * 조각의 값과 질문의 수로 셈한 값 — 「대회의실 두 시간 빌리면 얼마예요」에 「120,000원」(60,000 × 2)은 지어낸 값이 아니다(3-5).
+ * 조각의 값 × 질문의 수, 조각의 값 ± 질문의 수, 조각의 값의 퍼센트 몫과 그만큼 뺀 값(「10% 할인」 → 35,000 의 31,500)만 본다.
+ * 두 수 모두 조각이나 질문에 글로 있어야 하므로, 아무 데도 없는 수를 만든 답은 그대로 막힌다
+ */
+export function derivedNumbers(chunkText: string, question: string): Set<string> {
+  const base = numbersIn(chunkText), asked = numbersIn(flat(question));
+  const out = new Set<string>();
+  const put = (n: number) => { if (Number.isFinite(n) && n > 0) out.add(String(Math.round(n * 100) / 100)); };
+  for (const a of base) {
+    for (const q of asked) { put(a * q); put(a + q); put(a - q); }
+    for (const p of base) if (p > 0 && p < 100 && p !== a) { put((a * p) / 100); put((a * (100 - p)) / 100); }
+  }
+  return out;
+}
+
 /**
  * 답을 내보내도 되는가. groundedQuestion 은 1번(인용 조각이 질문의 근거인가)을 지식 서비스가 판정해 넘긴 것이고,
  * missingQuestionWords 는 그때 인용 조각에 없던 질문의 낱말(실행 기록용)
  */
-export function checkAnswer({ answer, cited, groundedQuestion, missingQuestionWords, others = [], predicates = [], groups = [] }: { answer: string; cited: Hit[]; groundedQuestion: boolean; missingQuestionWords: string[]; others?: Hit[]; predicates?: string[]; groups?: string[][] }): GroundVerdict {
+export function checkAnswer({ answer, cited, groundedQuestion, missingQuestionWords, questionWords, question = '', others = [], predicates = [], groups = [] }: { answer: string; cited: Hit[]; groundedQuestion: boolean; missingQuestionWords: string[]; questionWords?: string[]; question?: string; others?: Hit[]; predicates?: string[]; groups?: string[][] }): GroundVerdict {
   const source = sourceOf(cited);
   const words = contentWords(answer);
   // 답이 고객의 말(프린트)로 조각의 말(인쇄)을 옮겨 적은 것은 지어낸 것이 아니다 — 같은 무리의 말이 조각에 있으면 있다고 본다(3-2)
@@ -155,12 +183,23 @@ export function checkAnswer({ answer, cited, groundedQuestion, missingQuestionWo
     const what = missingQuestionWords.length ? `질문의 ${missingQuestionWords.slice(0, 3).map((w) => `「${w}」`).join(' · ')}${missingQuestionWords.length > 3 ? ' 등' : ''}이 근거 조각에 없음` : '인용한 조각이 질문의 근거로 약함';
     return { ok: false, reason: `근거 뒤 검사 — ${what}`, support };
   }
-  // 질문의 낱말(수량 · 용언 말고)이 찾은 다른 조각에는 있고 인용한 조각에는 없다 — 문서가 그것을 다루는데 다른 조각으로 답했다
-  const elsewhere = others.length ? sourceOf(others) : null;
-  const offTopic = elsewhere ? missingQuestionWords.filter((w) => !isQuantity(w) && !predicates.includes(w) && wordIn(w, elsewhere)) : [];
+  // 질문의 낱말(수량 · 용언 말고)이 찾은 다른 조각에는 있고 인용한 조각에는 없다 — 문서가 그것을 다루는데 다른 조각으로 답했다.
+  // 다른 조각은 하나씩 본다 — 여러 조각을 합쳐 보면 낱말 조각이 이 조각 저 조각에서 모여 없는 말이 있다고 나온다(「영업시간」 ↔ 「영업일」 + 「운영 시간」, 3-5).
+  // 그리고 그 조각이 질문의 낱말을 인용한 조각만큼은 덮어야 「그쪽이 질문의 답」이다. 질문의 다른 명사를 인용한 조각이 더 많이 덮으면
+  // 빠진 말은 고객이 문서와 다르게 쓴 말일 뿐이다(「판교 지점은 차 몇 시간까지 공짜예요」의 「지점」 — 주차 조각이 판교 · 공짜 · 시간을 덮음)
+  // 덮는 몫은 질문의 내용 낱말 전부(용언 꼴 「공짜예요」 포함, 수량 빼고)로 센다 — 명사만 세면 「판교 · 지점」 1 대 1 로 비긴다
+  const asked = (questionWords ?? missingQuestionWords).filter((w) => !isQuantity(w));
+  const covers = (src: WordSource) => asked.filter((w) => nounIn(w, src, groups)).length;
+  const citedCover = covers(source);
+  const offTopic = [...new Set(others.flatMap((h) => {
+    const src = sourceOf([h]);
+    const there = missingQuestionWords.filter((w) => !isQuantity(w) && !predicates.includes(w) && wordIn(w, src));
+    return there.length && covers(src) >= citedCover ? there : [];
+  }))];
   if (offTopic.length) return { ok: false, reason: `근거 뒤 검사 — 질문의 ${offTopic.slice(0, 3).map((w) => `「${w}」`).join(' · ')}이 인용한 조각에 없음(찾은 다른 조각에 있음 — 다른 것을 답함)`, support };
   const text = flat(cited.map((h) => `${h.chunk.heading}\n${h.chunk.text}`).join('\n'));
-  const invented = specTokens(answer).filter((t) => !hasToken(t, text));
+  const derived = derivedNumbers(text, question);
+  const invented = specTokens(answer).filter((t) => !hasToken(t, text) && !derived.has(t));
   if (invented.length) return { ok: false, reason: `근거 뒤 검사 — 답의 ${invented.slice(0, 3).map((t) => `「${t}」`).join(' · ')}이 인용한 조각에 없음(지어낸 값으로 봄)`, support };
   if (support < MIN_ANSWER_SUPPORT) return { ok: false, reason: `근거 뒤 검사 — 답의 내용 낱말 중 인용한 조각에 있는 것이 ${round(support)}%(기준 ${round(MIN_ANSWER_SUPPORT)}%)`, support };
   return { ok: true, support };
