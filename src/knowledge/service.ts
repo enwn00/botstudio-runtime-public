@@ -23,7 +23,7 @@ import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
 import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './search.ts';
 import { maskForModel, predicateWords } from './text.ts';
-import { absentQuestionWords, bestForCopy, checkAnswer, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
+import { absentQuestionWords, bestForCopy, COMMON_SYNONYMS, checkAnswer, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
 
 export interface KnowledgeServiceOptions {
   store: Store;
@@ -273,7 +273,8 @@ export class KnowledgeService {
 
   private async find(k: SnapshotKnowledge, query: string, { minScore, sources, generate, session, clock, groups = [] }: { minScore: number; sources: string[] | null; generate: boolean; session?: SessionUsage; clock: TurnClock; groups?: string[][] }): Promise<DocLookup> {
     const notes: string[] = [];
-    const none = (why: string): DocLookup => ({ reply: null, notes: [...notes, why] });
+    let covered = false;
+    const none = (why: string): DocLookup => ({ reply: null, notes: [...notes, why], ...(covered ? { covered } : {}) });
     if (!k.chunks.length) return none('지식 문서가 없음');
 
     const masked = maskForModel(query);
@@ -342,6 +343,8 @@ export class KnowledgeService {
       if (mostlyAbsent(words)) return none(`답하지 않음 — 질문의 ${words.absent.slice(0, 3).map((w) => `「${w}」`).join(' · ')}이 찾은 문서 어디에도 없음(질문의 명사 ${words.nouns.length}개 중 ${words.absent.length}개 — 문서가 다루지 않는 것)`);
       if (words.absent.length) notes.push(`문서에 없는 질문 낱말 ${words.absent.map((w) => `「${w}」`).join(' · ')}(명사 ${words.nouns.length}개 중 ${words.absent.length}개 — 절반에 못 미쳐 답을 만듦)`);
     }
+    // 여기까지 왔으면 문서가 다루는 질문이다 — 뒤에서 답을 막아도 인텐트 보조로 넘기지 않는다
+    covered = true;
 
     if (!generate) return { reply: this.replyOf(hits[0].chunk.text, [hits[0]], best), notes };
 
@@ -428,5 +431,5 @@ export class KnowledgeService {
 
 /** 같은 뜻으로 보는 말 무리 — 봇 목록 엔터티의 값마다 대표값 + 동의어(「세탁」 · 「빨래」 · 「물세탁」). 근거 뒤 검사가 고객과 문서의 다른 말을 맞출 때 쓴다 */
 function synonymGroups(snapshot: Snapshot): string[][] {
-  return (snapshot.entities ?? []).filter((e) => e.type === 'list').flatMap((e) => e.values.map((v) => [v.value, ...v.synonyms].filter(Boolean)));
+  return [...(snapshot.entities ?? []).filter((e) => e.type === 'list').flatMap((e) => e.values.map((v) => [v.value, ...v.synonyms].filter(Boolean))), ...COMMON_SYNONYMS];
 }

@@ -27,7 +27,7 @@ test('언어 모델이 「없음」이면 지금처럼 「못 알아들었을 �
   await t.say('오늘 점심 뭐 먹지?');
 
   assert.equal(picker.calls.length, 1);
-  assert.equal(t.botTexts().at(-1), '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.');
+  assert.equal(t.botTexts().at(-1), '죄송해요, 그 부분은 제가 정확히 안내해 드리기 어려워요. 다르게 물어봐 주시거나 「상담사」라고 하시면 연결해 드릴게요.');
 });
 
 test('목록 밖의 이름이나 갈 곳이 없는 인텐트는 고를 수 없다', async () => {
