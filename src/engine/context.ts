@@ -19,7 +19,11 @@ export interface DocReply { answer: string; label: string; source: string; sourc
  * 찾은 결과와, 실행 기록에 남길 줄(어느 조각이 몇 점이었는지, 왜 답하지 않았는지).
  * limited 는 언어 모델 비용 상한(하루 · 대화)에 닿아 답을 만들지 않았다는 뜻이다 — 엔진이 고객에게 그 안내를 한다.
  */
-export interface DocLookup { reply: DocReply | null; notes: string[]; limited?: 'daily' | 'session' }
+/**
+ * covered: 답은 못 냈지만 문서가 그 질문을 다룬다(유사도 · 문서에 없는 낱말 게이트를 넘음 — 모델이나 근거 뒤 검사가 막았다).
+ * 그런 말을 인텐트 보조에 넘기면 엉뚱한 되묻기(환불 요청 · 이용 요금 문의)로 보냈다 — 보조를 부르지 않는 표시
+ */
+export interface DocLookup { reply: DocReply | null; notes: string[]; limited?: 'daily' | 'session'; covered?: boolean }
 
 /**
  * 문서를 찾는 곳. 근거가 약하면 답하지 않는다(reply 가 null).
