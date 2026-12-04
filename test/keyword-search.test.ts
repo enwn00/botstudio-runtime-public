@@ -236,3 +236,12 @@ test('환경 값: EMBEDDING_PROVIDER=ollama 면 이 컴퓨터의 Ollama 주소�
   const custom = readConfig({ INTERNAL_SECRET: SECRET, EMBEDDING_PROVIDER: 'ollama', EMBEDDING_MODEL: 'nomic-embed-text', OLLAMA_URL: 'http://host.docker.internal:11434' });
   assert.deepEqual({ model: custom.embedding.model, url: custom.embedding.ollamaUrl }, { model: 'nomic-embed-text', url: 'http://host.docker.internal:11434' });
 });
+
+test('내용 낱말(3-5) — 줄여 쓴 조사(엔 · 에선 · 론) · 「까지」 · ㄴ 으로 줄인 「인가요」 · 붙여 쓴 「몇」을 떼고, 라운지 같은 명사는 그대로 둔다', async () => {
+  const { contentWords, predicateWords } = await import('../src/knowledge/text.ts');
+  assert.deepEqual(contentWords('토요일엔 지점에선 카드론'), ['토요일', '지점', '카드']);
+  assert.deepEqual(contentWords('주차 몇시간 무룐가요'), ['주차', '시간', '무료']);
+  assert.deepEqual(contentWords('판교 지점은 차 몇 시간까지 공짜예요?'), ['판교', '지점', '시간', '공짜']);
+  assert.deepEqual(predicateWords('몇 시간까지 돼요'), [], '「시간까지」는 조사 꼴이지 용언이 아니다');
+  assert.deepEqual(contentWords('라운지 일일권 얼마예요'), ['라운지', '일일권']);
+});

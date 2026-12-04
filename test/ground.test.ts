@@ -192,3 +192,39 @@ test('근거 뒤 검사 — 답이 고객의 말(프린트)로 조각의 말(인
   const withGroups = checkAnswer({ answer, cited, groundedQuestion: true, missingQuestionWords: [], groups: COMMON_SYNONYMS });
   assert.ok(withGroups.support > without.support, `${without.support} → ${withGroups.support}`);
 });
+
+// 3-5 — 처음 보는 질문(3-4 세트)에서 맞는 인용을 막던 근거 뒤 검사. 조각 글은 공유오피스 처음 데이터 그대로
+const HOURS = hitOf('이용 안내 › 운영 시간', '모든 지점은 평일 오전 8시부터 오후 10시까지, 토요일은 오전 10시부터 오후 6시까지 운영합니다. 일요일과 공휴일은 쉽니다. 정기 회원은 회원 카드로 24시간 출입할 수 있습니다.');
+const PARKING = hitOf('이용 안내 › 주차', '건물 지하 주차장을 쓸 수 있고, 회의실을 예약한 고객은 2시간까지 무료입니다. 2시간이 넘으면 30분마다 1,000원이 붙습니다. 판교점은 건물 사정으로 1시간까지만 무료입니다. 안내 데스크에서 차량 번호를 등록하면 무료 시간이 적용됩니다.');
+const REFUND_DAYS = hitOf('환불 규정 › 제3조 환불 방법과 기간', '결제한 수단으로 돌려드립니다. 카드는 취소 후 3~5영업일, 계좌이체는 2영업일 안에 들어갑니다. 포인트로 결제한 부분은 포인트로 바로 돌려드립니다.');
+const ROOMS = hitOf('요금표 › 회의실 요금', '소회의실(4인)은 1시간에 20,000원, 중회의실(8인)은 35,000원, 대회의실(16인)은 60,000원입니다. 30분 단위로 예약할 수 있고, 최소 1시간부터 예약합니다.');
+const verdictFor = async (question: string, answer: string, cited: Hit, others: Hit[]) => {
+  const { missingWords, COMMON_SYNONYMS } = await import('../src/knowledge/ground.ts');
+  const { contentWords, predicateWords } = await import('../src/knowledge/text.ts');
+  const predicates = predicateWords(question), groups = COMMON_SYNONYMS;
+  return checkAnswer({ answer, cited: [cited], groundedQuestion: true, missingQuestionWords: missingWords(question, [cited], { predicates, groups }), questionWords: contentWords(question), question, others, predicates, groups });
+};
+
+test('「다른 것을 답함」은 다른 조각을 하나씩 본다 — 여러 조각의 낱말 조각을 모아 「영업시간」이 있다고 보지 않는다(3-5)', async () => {
+  const v = await verdictFor('토요일 영업시간 알려 주세요', '토요일은 오전 10시부터 오후 6시까지 운영합니다.', HOURS, [REFUND_DAYS, PARKING]);
+  assert.ok(v.ok, v.ok ? '' : v.reason);
+});
+
+test('「다른 것을 답함」은 그 조각이 질문의 명사를 인용한 조각만큼 덮을 때만 — 「판교 지점 … 공짜」는 주차 조각이 더 많이 덮는다(3-5)', async () => {
+  const v = await verdictFor('판교 지점은 차 몇 시간까지 공짜예요?', '판교점은 건물 사정으로 1시간까지만 무료입니다.', PARKING, [HOURS]);
+  assert.ok(v.ok, v.ok ? '' : v.reason);
+  // 질문의 말을 다른 조각이 더 잘 덮으면 여전히 막는다(가디건 세탁 ↔ 소재와 같은 갈래)
+  const off = await verdictFor('토요일 운영 시간 알려 주세요', '지하 주차장은 2시간까지 무료입니다.', PARKING, [HOURS]);
+  assert.equal(off.ok, false);
+  assert.match(off.ok ? '' : off.reason, /다른 것을 답함/);
+});
+
+test('조각의 값과 질문의 수로 셈한 값은 지어낸 값이 아니다 — 대회의실 두 시간 120,000원(3-5)', async () => {
+  const ok = await verdictFor('대회의실 두 시간 빌리면 비용이 얼마예요', '대회의실은 1시간에 60,000원이라 두 시간이면 120,000원입니다.', ROOMS, []);
+  assert.ok(ok.ok, ok.ok ? '' : ok.reason);
+  const bad = await verdictFor('대회의실 두 시간 빌리면 비용이 얼마예요', '대회의실 두 시간은 130,000원입니다.', ROOMS, []);
+  assert.equal(bad.ok, false);
+  assert.match(bad.ok ? '' : bad.reason, /「130000」/);
+  const { derivedNumbers } = await import('../src/knowledge/ground.ts');
+  assert.ok(derivedNumbers('정기 회원은 회의실 요금을 10% 할인받고 중회의실은 35000원', '').has('31500'), '퍼센트 할인 값');
+});

@@ -22,7 +22,7 @@ import type { Store } from '../store/store.ts';
 import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
 import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './search.ts';
-import { maskForModel, predicateWords, wordSource, type WordSource } from './text.ts';
+import { contentWords, maskForModel, predicateWords, wordSource, type WordSource } from './text.ts';
 import { absentQuestionWords, bestForCopy, COMMON_SYNONYMS, checkAnswer, docWordsFor, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
 
 export interface KnowledgeServiceOptions {
@@ -384,7 +384,7 @@ export class KnowledgeService {
       const predicates = predicateWords(masked);
       // 낱말 겹침 · 유사도가 약해도 인용한 조각이 질문의 명사를 절반 이상 덮으면 근거로 본다(군말이 많은 질문: 「입었던 옷인데 불량이면 수선 받을 수 있나요」)
       const groundedQuestion = cited.some((h) => lexicallyGrounded(h) || (queryVector !== null && h.cosine >= strong)) || nounCoverage(masked, cited, { predicates, groups }) >= 0.5;
-      const verdict = checkAnswer({ answer: result.text, cited, groundedQuestion, missingQuestionWords: missingWords(masked, cited, { predicates, groups }), others: hits.filter((_h, i) => !result.cited.includes(i)), predicates, groups });
+      const verdict = checkAnswer({ answer: result.text, cited, groundedQuestion, missingQuestionWords: missingWords(masked, cited, { predicates, groups }), questionWords: contentWords(masked), question: masked, others: hits.filter((_h, i) => !result.cited.includes(i)), predicates, groups });
       if (!verdict.ok) return none(`답하지 않음 — ${verdict.reason} (${spent})`);
       notes.push(`근거 뒤 검사 통과 — 답 낱말의 ${Math.round(verdict.support * 100)}% 가 인용한 조각에 있음`);
     }
