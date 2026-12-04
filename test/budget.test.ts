@@ -110,7 +110,7 @@ test('인텐트 보조도 언어 모델 호출로 센다 — 상한에 닿으면
   await second.say('가가가가');
 
   assert.equal(intentPicker.calls.length, 1);
-  assert.equal(lastBotText(second), '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.');
+  assert.equal(lastBotText(second), '죄송해요, 그 부분은 제가 정확히 안내해 드리기 어려워요. 다르게 물어봐 주시거나 「상담사」라고 하시면 연결해 드릴게요.');
 });
 
 test('고객 말 임베딩이 하루 상한에 닿으면 막지 않고 낱말 검색으로만 찾는다', async () => {
