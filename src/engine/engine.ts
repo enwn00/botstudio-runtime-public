@@ -500,6 +500,20 @@ async function switchFlow(s: Session, bot: Bot, w: { intent: string; text: strin
  * 언어 모델 비용 상한에 닿았을 때 고객에게 하는 말. 시나리오 · 간편 답변 · 상담사 연결은 그대로 쓸 수 있다고 알린다.
  * (상한은 실행 서비스의 knowledge/budget.ts — 하루 총 · 대화당)
  */
+/**
+ * 근거가 없어 답하지 않을 때의 말 — 앞머리는 어디서나 같고(지식 질문 · 섞인 질문 · 엉뚱한 말 모두), 뒤에 그 자리에서 할 수 있는 것을 붙인다.
+ * 「잘 이해하지 못했어요」는 쓰지 않는다 — 알아들었지만 문서에 없는 것까지 고객 탓처럼 들린다.
+ */
+export const NO_GROUND = '죄송해요, 그 부분은 제가 정확히 안내해 드리기 어려워요.';
+export const NO_GROUND_REPLY = {
+  /** 시나리오 밖(폴백 흐름이 없는 봇) */
+  top: `${NO_GROUND} 다르게 물어봐 주시거나 「상담사」라고 하시면 연결해 드릴게요.`,
+  /** 시나리오가 폼 · 목록 등을 기다리는 중 */
+  mid: `${NO_GROUND} 하시던 것을 이어 가시거나 「상담사」라고 하시면 연결해 드릴게요.`,
+  /** 버튼을 기다리는 중 */
+  choice: `${NO_GROUND} 아래에서 골라 주시거나 「상담사」라고 하시면 연결해 드릴게요.`,
+} as const;
+
 export const LIMIT_NOTICE: Record<'daily' | 'session', string> = {
   daily: '죄송해요, 지금 문의가 많아서 바로 답변드리기 어려워요. 메뉴는 그대로 쓰실 수 있고, 「상담사」라고 하시면 연결해 드릴게요.',
   session: '죄송해요, 이 대화에서는 더 답변드리기 어려워요. [처음으로]를 눌러 새로 시작하시거나 「상담사」라고 해 주세요.',
@@ -610,18 +624,16 @@ export async function userText(s: Session, raw: string) {
   }
   if (w) {
     if (c.kind === 'doc') say(s, 'bot', c.doc.answer, { src: `${c.doc.source} · 근거 점수 ${c.doc.score}`, srcs: c.doc.sources, via: '문서 검색 · 하던 단계는 그대로' });
-    else if (w.type === 'choice') {
-      if (edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그 외')) { s.wait = null; await follow(s, w.flow, w.node, '그 외'); return; }
-      say(s, 'bot', '아래 버튼 중에서 골라 주세요.', { via: '나누기' });
-    } else if (c.limited) say(s, 'bot', LIMIT_NOTICE[c.limited], { via: '언어 모델 상한 · 하던 단계는 그대로' });
-    else say(s, 'bot', '죄송해요, 그 부분은 제가 정확히 안내해 드리기 어려워요. 하시던 것을 이어 가시거나 「상담사」라고 입력하시면 연결해 드릴게요.', { via: '근거 없음 · 답하지 않음' });
+    else if (w.type === 'choice' && edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그 외')) { s.wait = null; await follow(s, w.flow, w.node, '그 외'); return; }
+    else if (c.limited) say(s, 'bot', LIMIT_NOTICE[c.limited], { via: '언어 모델 상한 · 하던 단계는 그대로' });
+    else say(s, 'bot', w.type === 'choice' ? NO_GROUND_REPLY.choice : NO_GROUND_REPLY.mid, { via: '근거 없음 · 답하지 않음' });
     resumePending(s); return;
   }
   // 문서로 답할 수 있었는데 비용 상한에 닿았다 — 「못 알아들었어요」 대신 그 사정을 알린다
   if (c.kind === 'none' && c.limited) { say(s, 'bot', LIMIT_NOTICE[c.limited], { via: '언어 모델 상한' }); return; }
   const fb = flowOfKind(bot, '폴백');
   if (fb) { s.stack = []; await run(s, fb.id, startOfFlow(s, fb)); return; }
-  say(s, 'bot', '죄송해요, 제가 잘 이해하지 못했어요. 조금 다르게 말씀해 주시겠어요?');
+  say(s, 'bot', NO_GROUND_REPLY.top, { via: '근거 없음 · 답하지 않음' });
 }
 
 /* ── 입력 폼 · 목록 ── */

@@ -68,7 +68,7 @@ for (const [name, result] of declines) {
 
     await t.say('취소 수수료 있어요?');
 
-    assert.equal(t.botTexts().at(-1), '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.');
+    assert.equal(t.botTexts().at(-1), '죄송해요, 그 부분은 제가 정확히 안내해 드리기 어려워요. 다르게 물어봐 주시거나 「상담사」라고 하시면 연결해 드릴게요.');
   });
 }
 
