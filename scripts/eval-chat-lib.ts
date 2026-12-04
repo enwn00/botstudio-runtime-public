@@ -3,15 +3,20 @@
 //   세트의 기대와 견줘 맞음 · 틀림을 매긴 뒤 묶음별로 센다.
 
 export interface ChatTurnSpec {
+  /** 보낼 말. input 이 있으면 기록용 이름(「목록 첫 항목 고름」 등) */
   say: string;
+  /** 말 대신 보낼 입력 — 목록 고르기 · 폼 내기(자리까지 가는 턴). 이 턴은 채점하지 않으면 기대를 비워 둔다 */
+  input?: { type: 'pick'; index: number } | { type: 'form'; values: Record<string, string> } | { type: 'choice'; label: string };
   /** 이 인텐트로 가야 함. 상담사 연결은 「상담사 연결」 */
   intent?: string;
   /** 이 근거 중 하나를 붙여 문서로 답해야 함 */
   sources?: string[];
   /** 문서로도 인텐트로도 답하지 않아야 함 */
   none?: boolean;
-  /** 이 턴 뒤에 하던 시나리오가 다시 입력을 기다려야 함 */
+  /** 이 턴 뒤에 하던 시나리오가 다시 입력을 기다려야 함(보기 · 폼 · 목록) */
   resume?: boolean;
+  /** 시나리오 도중 다른 시나리오의 말 — 하던 것을 버리지 않고 넘어갈지 물어야 함 */
+  switchAsk?: boolean;
 }
 export type ChatGroup = 'scenario' | 'knowledge' | 'mixed' | 'none';
 export interface ChatItem { group: ChatGroup; tag: string; turns: ChatTurnSpec[] }
@@ -50,9 +55,15 @@ export interface TurnScore {
   abstained?: boolean;
   /** resume 기대: 턴 뒤에 하던 시나리오가 입력을 기다림 */
   resumed?: boolean;
+  /** switchAsk 기대: 넘어갈지 물음 */
+  switchAsked?: boolean;
 }
 
-export function scoreTurn(spec: ChatTurnSpec, read: TurnRead, after: { waiting: boolean; ended: boolean }): TurnScore {
+/** 턴 뒤의 상태 — 기다리는 것의 종류(choice · form · list · confirm 또는 null)와 대화가 끝났는지 */
+export interface AfterTurn { waitType: string | null; ended: boolean }
+const STEP_WAITS = ['choice', 'form', 'list'];
+
+export function scoreTurn(spec: ChatTurnSpec, read: TurnRead, after: AfterTurn): TurnScore {
   const out: TurnScore = {};
   if (spec.intent) {
     const same = read.intent === spec.intent;
@@ -64,7 +75,8 @@ export function scoreTurn(spec: ChatTurnSpec, read: TurnRead, after: { waiting: 
     out.wrongCite = read.sources.length > 0 && !out.cited;
   }
   if (spec.none) out.abstained = read.sources.length === 0 && (read.route === 'none' || read.route === 'other');
-  if (spec.resume) out.resumed = after.waiting && !after.ended;
+  if (spec.resume) out.resumed = STEP_WAITS.includes(after.waitType ?? '') && !after.ended;
+  if (spec.switchAsk) out.switchAsked = after.waitType === 'confirm' && !after.ended;
   return out;
 }
 
@@ -82,20 +94,21 @@ export function report(rows: TurnResult[]): string {
   const hits = (xs: TurnResult[], key: keyof TurnScore) => xs.filter((r) => r.score[key] === true).length;
   const cell = (xs: TurnResult[], key: keyof TurnScore) => { const d = count(xs, key).length; return d ? `${pct(hits(xs, key), d)} (${hits(xs, key)}/${d})` : '-'; };
   const lines = [
-    '| 묶음 | 턴 수 | 의도 맞춤률 | (되묻기로 맞춤) | 근거 인용률 | (다른 근거) | 답하지 않기 정확도 | 시나리오 복귀 | 응답 p50 | 응답 p95 |',
-    '|---|---|---|---|---|---|---|---|---|---|',
+    '| 묶음 | 턴 수 | 의도 맞춤률 | (되묻기로 맞춤) | 근거 인용률 | (다른 근거) | 답하지 않기 정확도 | 시나리오 복귀 | 넘어갈지 물음 | 응답 p50 | 응답 p95 |',
+    '|---|---|---|---|---|---|---|---|---|---|---|',
   ];
   for (const g of [...groups, null]) {
-    const xs = g ? rows.filter((r) => r.group === g) : rows;
+    // 자리까지 가는 턴(폼 내기 · 목록 고르기)은 세지 않는다
+    const xs = (g ? rows.filter((r) => r.group === g) : rows).filter((r) => !r.spec.input);
     if (!xs.length) continue;
     const ms = xs.map((r) => r.ms);
-    lines.push(`| ${g ? name[g] : '**전체**'} | ${xs.length} | ${cell(xs, 'intentHit')} | ${cell(xs, 'intentAsk')} | ${cell(xs, 'cited')} | ${cell(xs, 'wrongCite')} | ${cell(xs, 'abstained')} | ${cell(xs, 'resumed')} | ${secs(quantile(ms, 0.5))} | ${secs(quantile(ms, 0.95))} |`);
+    lines.push(`| ${g ? name[g] : '**전체**'} | ${xs.length} | ${cell(xs, 'intentHit')} | ${cell(xs, 'intentAsk')} | ${cell(xs, 'cited')} | ${cell(xs, 'wrongCite')} | ${cell(xs, 'abstained')} | ${cell(xs, 'resumed')} | ${cell(xs, 'switchAsked')} | ${secs(quantile(ms, 0.5))} | ${secs(quantile(ms, 0.95))} |`);
   }
   // 응답 시간은 어디로 갔는지(언어 모델을 부르는 길인지)에 따라 크게 다르다
   lines.push('', '| 나누기 결과 | 턴 수 | 응답 p50 | 응답 p95 | 최대 |', '|---|---|---|---|---|');
   const routeName: Record<Route, string> = { intent: '인텐트로 바로 감', ask: '인텐트 되묻기', handoff: '상담사 연결', doc: '문서로 답함', none: '근거 없음', other: '나누기 안 거침' };
   for (const route of Object.keys(routeName) as Route[]) {
-    const ms = rows.filter((r) => r.read.route === route).map((r) => r.ms);
+    const ms = rows.filter((r) => r.read.route === route && !r.spec.input).map((r) => r.ms);
     if (ms.length) lines.push(`| ${routeName[route]} | ${ms.length} | ${secs(quantile(ms, 0.5))} | ${secs(quantile(ms, 0.95))} | ${secs(Math.max(...ms))} |`);
   }
   const failures = rows.reduce((n, r) => n + r.read.llmFailures, 0);
@@ -105,9 +118,9 @@ export function report(rows: TurnResult[]): string {
 
 /** 틀린 턴 한 줄 — 무엇을 기대했고 무엇이 나왔나 */
 export function describeMiss(r: TurnResult): string | null {
-  const s = r.score, bad = s.intentHit === false && !s.intentAsk || s.cited === false || s.abstained === false || s.resumed === false;
+  const s = r.score, bad = s.intentHit === false && !s.intentAsk || s.cited === false || s.abstained === false || s.resumed === false || s.switchAsked === false;
   if (!bad) return null;
-  const want = [r.spec.intent && `인텐트 ${r.spec.intent}`, r.spec.sources && `근거 ${r.spec.sources.join(', ')}`, r.spec.none && '답하지 않음', r.spec.resume && '복귀'].filter(Boolean).join(' · ');
-  const got = [`${r.read.route}${r.read.intent ? `(${r.read.intent})` : ''}`, r.read.sources.length ? `근거 ${r.read.sources.join(', ')}` : '근거 없음', s.resumed === false ? '복귀 안 함' : ''].filter(Boolean).join(' · ');
+  const want = [r.spec.intent && `인텐트 ${r.spec.intent}`, r.spec.sources && `근거 ${r.spec.sources.join(', ')}`, r.spec.none && '답하지 않음', r.spec.resume && '복귀', r.spec.switchAsk && '넘어갈지 물음'].filter(Boolean).join(' · ');
+  const got = [`${r.read.route}${r.read.intent ? `(${r.read.intent})` : ''}`, r.read.sources.length ? `근거 ${r.read.sources.join(', ')}` : '근거 없음', s.resumed === false ? '복귀 안 함' : '', s.switchAsked === false ? '묻지 않음' : ''].filter(Boolean).join(' · ');
   return `X [${r.group}/${r.tag}] 「${r.spec.say}」 기대: ${want} → 결과: ${got} (${(r.ms / 1000).toFixed(1)}초)`;
 }
