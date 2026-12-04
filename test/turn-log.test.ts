@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SECRET, serve, talk } from './helpers.ts';
 import { MemoryStore } from '../src/store/memory.ts';
-import { quantile, statusOf, TurnMetrics } from '../src/turn-log.ts';
+import { quantile, statusOf, TurnMetrics, TURN_ROUTES } from '../src/turn-log.ts';
 
 test('지표 — 턴 수 · 지연 p50/p95 · 오류율 · 나누기 결과별, 최근 window 개만 든다', () => {
   let now = Date.parse('2026-12-04T00:00:00Z');
@@ -20,7 +20,9 @@ test('지표 — 턴 수 · 지연 p50/p95 · 오류율 · 나누기 결과별, 
   assert.equal(s.errorRate, 25);
   assert.equal(s.llmFailures, 1);
   assert.deepEqual(s.latencyMs, { p50: 300, p95: 900, max: 900 });
-  assert.deepEqual(s.byRoute.doc, { turns: 1, p50: 900, p95: 900 });
+  assert.deepEqual(s.byRoute.doc, { turns: 1, p50: 900, p95: 900, errors: 0, errorRate: 0 });
+  assert.deepEqual(s.byRoute.other, { turns: 1, p50: 50, p95: 50, errors: 1, errorRate: 100 }, 'route 별 오류율');
+  assert.deepEqual(Object.keys(s.byRoute), TURN_ROUTES, '턴이 없는 route 도 0 으로 늘 있다');
   m.record({ route: 'intent', status: 'rejected', ms: 5 });
   s = m.snapshot();
   assert.equal(s.turns, 4, '오래된 것부터 버린다');
