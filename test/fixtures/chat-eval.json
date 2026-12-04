@@ -1,0 +1,41 @@
+{
+  "about": "대화 API 평가 세트(npm run eval:chat). 처음 데이터의 「공유오피스 고객센터」 봇(b1) 기준. 지식 질문 · 답하지 말아야 할 질문 중 일부는 knowledge-eval.json 을 그대로 가져다 쓴다(스크립트가 합친다). 항목마다 새 대화를 열고 turns 를 차례로 보낸다. 턴의 기대: intent — 이 인텐트로 가야 함(상담사 연결은 「상담사 연결」), sources — 이 근거 중 하나를 붙여 문서로 답해야 함, none — 문서로도 인텐트로도 답하지 않아야 함, resume — 이 턴 뒤에 하던 시나리오가 다시 입력을 기다려야 함.",
+  "bot": "b1",
+  "items": [
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "예약 시간 좀 바꿀 수 있을까요", "intent": "예약 변경" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "다음 주로 예약 미루고 싶어요", "intent": "예약 변경" }] },
+    { "group": "scenario", "tag": "example", "turns": [{ "say": "예약 변경할게요", "intent": "예약 변경" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "낸 돈 돌려받고 싶어요", "intent": "환불 요청" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "정기권 환불 신청할게요", "intent": "환불 요청" }] },
+    { "group": "scenario", "tag": "example", "turns": [{ "say": "환불해 주세요", "intent": "환불 요청" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "회의실 하나 빌리려고요", "intent": "회의실 예약" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "내일 4명 회의할 방 잡아 주세요", "intent": "회의실 예약" }] },
+    { "group": "scenario", "tag": "example", "turns": [{ "say": "회의실 예약하고 싶어요", "intent": "회의실 예약" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "지점이 어디 어디 있어요?", "intent": "지점 안내" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "강남 쪽에도 지점 있나요", "intent": "지점 안내" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "사무실 하나 통째로 쓰고 싶은데 상담 가능해요?", "intent": "입주 상담" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "고정석 계약하고 싶어요", "intent": "입주 상담" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "할인 코드 있는데 어디에 넣어요", "intent": "쿠폰 등록" }] },
+    { "group": "scenario", "tag": "example", "turns": [{ "say": "쿠폰 등록할게요", "intent": "쿠폰 등록" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "사람이랑 얘기하고 싶어요", "intent": "상담사 연결" }] },
+    { "group": "scenario", "tag": "example", "turns": [{ "say": "상담사 연결해 주세요", "intent": "상담사 연결" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "하루 이용권 가격 알려 주세요", "intent": "이용 요금 문의" }] },
+    { "group": "scenario", "tag": "paraphrase", "turns": [{ "say": "이용 금액이 어떻게 돼요", "intent": "이용 요금 문의" }] },
+
+    { "group": "mixed", "tag": "scenario+knowledge", "turns": [{ "say": "회의실 예약하고 싶어요", "intent": "회의실 예약" }, { "say": "주차 되나요?", "sources": ["이용 안내 › 주차"], "resume": true }] },
+    { "group": "mixed", "tag": "scenario+knowledge", "turns": [{ "say": "예약 바꾸고 싶어요", "intent": "예약 변경" }, { "say": "와이파이 비번 뭐예요?", "sources": ["이용 안내 › 와이파이"], "resume": true }] },
+    { "group": "mixed", "tag": "scenario+knowledge", "turns": [{ "say": "환불받고 싶어요", "intent": "환불 요청" }, { "say": "환불은 며칠 걸려요?", "sources": ["환불 규정 › 제3조 환불 방법과 기간"], "resume": true }] },
+    { "group": "mixed", "tag": "scenario+knowledge", "turns": [{ "say": "입주 상담 받고 싶어요", "intent": "입주 상담" }, { "say": "몇 시까지 해요?", "sources": ["이용 안내 › 운영 시간"], "resume": true }] },
+    { "group": "mixed", "tag": "scenario+knowledge", "turns": [{ "say": "쿠폰 등록할게요", "intent": "쿠폰 등록" }, { "say": "정기 회원은 할인돼요?", "sources": ["요금표 › 정기 회원 할인"], "resume": true }] },
+    { "group": "mixed", "tag": "scenario+knowledge", "turns": [{ "say": "지점 둘러보고 싶어요", "intent": "지점 안내" }, { "say": "사물함 빌릴 수 있어요?", "sources": ["요금표 › 부가 서비스"], "resume": true }] },
+    { "group": "mixed", "tag": "scenario+none", "turns": [{ "say": "회의실 하나 빌리려고요", "intent": "회의실 예약" }, { "say": "오늘 점심 뭐 먹지?", "none": true, "resume": true }] },
+    { "group": "mixed", "tag": "scenario+scenario", "turns": [{ "say": "회의실 예약하고 싶어요", "intent": "회의실 예약" }, { "say": "아니 예약 말고 환불할래요", "intent": "환불 요청" }] },
+    { "group": "mixed", "tag": "scenario+scenario", "turns": [{ "say": "예약 변경할게요", "intent": "예약 변경" }, { "say": "지점 목록 보여 주세요", "intent": "지점 안내" }] },
+
+    { "group": "none", "tag": "out_of_scope", "turns": [{ "say": "비행기 표 예약해 주세요", "none": true }] },
+    { "group": "none", "tag": "out_of_scope", "turns": [{ "say": "피자 한 판 주문할게요", "none": true }] },
+    { "group": "none", "tag": "out_of_scope", "turns": [{ "say": "택배 배송 조회해 주세요", "none": true }] },
+    { "group": "none", "tag": "out_of_scope", "turns": [{ "say": "영화 예매 취소하고 싶어요", "none": true }] },
+    { "group": "none", "tag": "out_of_scope", "turns": [{ "say": "비트코인 지금 사도 돼요?", "none": true }] }
+  ]
+}

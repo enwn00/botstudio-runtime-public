@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "eval:retrieval": "node scripts/eval-retrieval.ts",
     "eval:keyless": "node scripts/eval-keyless.ts",
-    "eval:answer": "node scripts/eval-answer.ts"
+    "eval:answer": "node scripts/eval-answer.ts",
+    "eval:chat": "node scripts/eval-chat.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.10.0",
