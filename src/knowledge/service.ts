@@ -23,7 +23,7 @@ import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
 import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './search.ts';
 import { maskForModel, predicateWords } from './text.ts';
-import { absentQuestionWords, bestForCopy, checkAnswer, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
+import { absentQuestionWords, bestForCopy, COMMON_SYNONYMS, checkAnswer, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
 
 export interface KnowledgeServiceOptions {
   store: Store;
@@ -428,5 +428,5 @@ export class KnowledgeService {
 
 /** 같은 뜻으로 보는 말 무리 — 봇 목록 엔터티의 값마다 대표값 + 동의어(「세탁」 · 「빨래」 · 「물세탁」). 근거 뒤 검사가 고객과 문서의 다른 말을 맞출 때 쓴다 */
 function synonymGroups(snapshot: Snapshot): string[][] {
-  return (snapshot.entities ?? []).filter((e) => e.type === 'list').flatMap((e) => e.values.map((v) => [v.value, ...v.synonyms].filter(Boolean)));
+  return [...(snapshot.entities ?? []).filter((e) => e.type === 'list').flatMap((e) => e.values.map((v) => [v.value, ...v.synonyms].filter(Boolean))), ...COMMON_SYNONYMS];
 }

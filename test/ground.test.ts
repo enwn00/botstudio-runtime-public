@@ -129,6 +129,24 @@ test('문서가 다루지 않는 것을 물으면 모델 전에 답하지 않는
   assert.deepEqual(absentOf('재입고 알림 받을 수 있어?', [hit('재입고 알림', '재입고 알림을 신청하면 문자로 알려 드립니다.')]), [], '관형형 용언(받을)은 세지 않는다');
 });
 
+test('질문 명사 뽑기 — 시간 · 부사 기능어(전에 · 그만), 용언 줄기(가져가도 · 쓰는)는 세지 않고 「주차는」 같은 조사 꼴은 남긴다', async () => {
+  const { questionNouns } = await import('../src/knowledge/ground.ts');
+  assert.deepEqual(questionNouns('하루 전에 못 가게 되면 돈 돌려받나요?'), ['하루']);
+  assert.deepEqual(questionNouns('정기권 그만 쓰고 싶은데 어떻게 해요?'), ['정기권']);
+  assert.deepEqual(questionNouns('차 가져가도 되나요?'), []);
+  assert.deepEqual(questionNouns('정기권 있으면 공짜로 쓰는 시간이 있나요?'), ['정기권', '공짜', '시간']);
+  assert.ok(questionNouns('주차는 몇 시간 무료예요?').includes('주차'));
+});
+
+test('흔한 바꿔 말하기(비번 ↔ 비밀번호 · 공짜 ↔ 무료)는 문서에 있는 말로 본다', async () => {
+  const { COMMON_SYNONYMS, absentQuestionWords } = await import('../src/knowledge/ground.ts');
+  const absentOf = (...a: Parameters<typeof absentQuestionWords>) => absentQuestionWords(...a).absent;
+  const wifi = [hitOf('이용 안내 › 와이파이', '각 층 안내판에 네트워크 이름과 비밀번호가 있습니다.')];
+  assert.deepEqual(absentOf('와이파이 비번 뭐예요?', wifi), ['비번'], '봇 동의어만으로는 모른다');
+  assert.deepEqual(absentOf('와이파이 비번 뭐예요?', wifi, { groups: COMMON_SYNONYMS }), []);
+  assert.deepEqual(absentOf('군부대로도 배송돼요?', [hitOf('FAQ · 배송 › 해외배송', '해외배송은 DHL Express 로 보냅니다.')], { groups: COMMON_SYNONYMS }), ['군부대'], '업종 낱말은 더하지 않는다');
+});
+
 test('문서가 다루지 않는다고 보는 몫 — 질문의 명사 가운데 절반 이상이 문서에 없을 때만', async () => {
   const { mostlyAbsent } = await import('../src/knowledge/ground.ts');
   assert.equal(mostlyAbsent({ absent: ['유효기간'], nouns: ['적립금', '유효기간'] }), true);
