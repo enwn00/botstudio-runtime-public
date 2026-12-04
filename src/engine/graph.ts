@@ -151,7 +151,7 @@ export function buildFallback(): Graph {
   const b = GB();
   const s = b.n('start', '이해 못 한 발화', { event: '인텐트로 분류되지 않은 발화' }, 40, 60);
   const d = b.n('doc', '문서에서 찾기', { sources: [] }, 300, 40);
-  const m = b.n('message', '모름 안내', { text: '잘 이해하지 못했어요. 「상담사」라고 하시면 연결해 드려요.' }, 580, 160);
+  const m = b.n('message', '모름 안내', { text: '죄송해요, 그 부분은 제가 정확히 안내해 드리기 어려워요. 다르게 물어봐 주시거나 「상담사」라고 하시면 연결해 드릴게요.' }, 580, 160);
   const e = b.n('end', '끝', { text: '' }, 860, 180);
   b.e(s, '다음', d); b.e(d, '근거 없음', m); b.e(m, '다음', e);
   return b.g;
