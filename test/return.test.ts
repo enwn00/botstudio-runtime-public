@@ -43,7 +43,7 @@ test('모듈 안의 폼에서도 묻고, 아니라고 하면 모듈 안 그 자�
   await t.say('회의실 예약하고 싶어요');
   const inModule = formOf(t.view())!.index;
   await t.say('예약 변경할게요');
-  assert.ok(ASK.test(t.botTexts().at(-1)!), t.raw());
+  assert.deepEqual(ASK.exec(t.botTexts().at(-1)!)?.slice(1, 3), ['회의실 예약', '예약 변경'], '모듈(본인 확인) 이름이 아니라 고객이 시작한 바깥 시나리오 이름으로 묻는다');
   const back = await t.say('아니요');
   assert.equal(back.wait?.type, 'form');
   assert.notEqual(back.wait?.index, inModule, '폼을 맨 아래로 옮겼다');
@@ -79,6 +79,17 @@ test('제출 검증에 걸린 뒤에도 같다 — 다른 시나리오면 묻고
   const odd = await t.say('가가가가');
   assert.equal(odd.wait?.type, 'form');
   assert.ok(t.botTexts().at(-1) === '이어서 입력해 주세요.', t.raw());
+});
+
+test('모듈 안에서 바깥 시나리오의 말을 다시 하면 묻지 않고 하던 자리를 이어 간다', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('회의실 예약하고 싶어요');
+  const inModule = t.view().wait;
+  const again = await t.say('회의실 예약하고 싶어요');
+  assert.notEqual(again.wait?.type, 'confirm', t.raw());
+  assert.equal(again.wait?.type, inModule?.type);
+  assert.ok(t.botTexts().some((x) => x.includes('지금 「회의실 예약」')), t.raw());
 });
 
 test('상담사 연결 · 같은 시나리오의 말은 묻지 않는다', async () => {
