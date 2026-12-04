@@ -24,13 +24,15 @@ test('봇 메시지의 근거를 모으고 언어 모델 실패를 센다', () =
 });
 
 test('기대와 견줘 맞음 · 틀림을 매긴다', () => {
-  const waiting = { waiting: true, ended: false };
+  const waiting = { waitType: 'form', ended: false };
   assert.deepEqual(scoreTurn({ say: 'a', intent: '예약 변경' }, { route: 'intent', intent: '예약 변경', sources: [], llmFailures: 0 }, waiting), { intentHit: true, intentAsk: false });
   assert.deepEqual(scoreTurn({ say: 'a', intent: '예약 변경' }, { route: 'ask', intent: '예약 변경', sources: [], llmFailures: 0 }, waiting), { intentHit: false, intentAsk: true });
-  assert.deepEqual(scoreTurn({ say: 'a', sources: ['A'], resume: true }, { route: 'doc', intent: null, sources: ['B'], llmFailures: 0 }, { waiting: false, ended: true }), { cited: false, wrongCite: true, resumed: false });
+  assert.deepEqual(scoreTurn({ say: 'a', sources: ['A'], resume: true }, { route: 'doc', intent: null, sources: ['B'], llmFailures: 0 }, { waitType: null, ended: true }), { cited: false, wrongCite: true, resumed: false });
   // 인텐트로 가면 문서로 답하지 않았어도 「답하지 않음」이 아니다
   assert.deepEqual(scoreTurn({ say: 'a', none: true }, { route: 'intent', intent: '회의실 예약', sources: [], llmFailures: 0 }, waiting), { abstained: false });
   assert.deepEqual(scoreTurn({ say: 'a', none: true }, { route: 'none', intent: null, sources: [], llmFailures: 0 }, waiting), { abstained: true });
+  // 넘어갈지 묻는 중(confirm)은 하던 단계로 돌아온 것이 아니다
+  assert.deepEqual(scoreTurn({ say: 'a', intent: '환불 요청', switchAsk: true, resume: true }, { route: 'intent', intent: '환불 요청', sources: [], llmFailures: 0 }, { waitType: 'confirm', ended: false }), { intentHit: true, intentAsk: false, resumed: false, switchAsked: true });
 });
 
 test('결과 표는 묶음과 전체 줄을 내고, 틀린 턴만 한 줄로 설명한다', () => {
@@ -39,6 +41,8 @@ test('결과 표는 묶음과 전체 줄을 내고, 틀린 턴만 한 줄로 설
   const table = report(rows);
   assert.match(table, /\| 시나리오 질문 \| 2 \| 50% \(1\/2\) \|/);
   assert.match(table, /\| \*\*전체\*\* \| 2 \|/);
+  // 자리까지 가는 턴(입력)은 세지 않는다
+  assert.match(report([...rows, { ...rows[0], spec: { say: '목록 고름', input: { type: 'pick', index: 0 } } }]), /\| \*\*전체\*\* \| 2 \|/);
   assert.equal(describeMiss(rows[0]), null);
   assert.match(describeMiss(rows[1])!, /기대: 인텐트 예약 변경 → 결과: none/);
 });

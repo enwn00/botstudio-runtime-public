@@ -85,8 +85,11 @@ export interface Session {
   id: 'test' | 'phone';
   msgs: Msg[];
   vars: Record<string, unknown>;
-  /** 고객의 답을 기다리는 곳. confirm 은 「○○을 도와드릴까요?」 하고 되물은 상태다. */
-  wait: { type: 'choice' | 'form' | 'list'; flow: string; node: string; m: number } | { type: 'confirm'; intent: string; text: string; m: number } | null;
+  /**
+   * 고객의 답을 기다리는 곳. confirm 은 「○○을 도와드릴까요?」 하고 되물은 상태다.
+   * confirm 에 from 이 있으면 시나리오 도중 다른 시나리오의 말을 해서 「하던 것을 그만두고 넘어갈까요?」 하고 물은 것이고, from 은 그 하던 단계다.
+   */
+  wait: StepWait | { type: 'confirm'; intent: string; text: string; m: number; from?: StepWait; go?: string } | null;
   at: { flow: string; node: string } | null;
   /** 모듈을 부른 자리들 — 모듈이 끝나면 맨 위 자리로 돌아간다 */
   stack: { flow: string; node: string }[];
@@ -138,6 +141,9 @@ export async function sessStart(s: Session, flowId: string | null) {
   if (!st) { say(s, 'sys', '시작 노드가 없어요.', { tone: 'err' }); return; }
   await run(s, f.id, st.id);
 }
+
+/** 시나리오의 한 단계에서 기다리는 것 — 보기 · 입력 폼 · 목록 */
+export type StepWait = { type: 'choice' | 'form' | 'list'; flow: string; node: string; m: number };
 
 /** 한 노드를 실행한 결과 — 출구로 나가거나, 기다리거나, 끝나거나, 다른 흐름으로 넘어가거나(jump), 모듈을 부르거나(call), 모듈에서 돌아간다(ret) */
 /** quiet: 그 출구가 비어 있어도 「출구가 비어 있다」는 안내를 하지 않는다(그 노드가 이미 고객에게 안내 문구를 했다) */
@@ -397,11 +403,12 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
 
 /**
  * 하던 단계로 돌아온다 — 보기는 「이어서 골라 주세요」와 보기 단추를, 입력 폼은 폼을 맨 아래로 다시 붙인다.
- * 목록(상품 카드 등)은 옮기지 않고 안내도 붙이지 않는다: 목록은 그 자리에서 계속 누를 수 있고(기다리는 자리 w.m 그대로),
+ * 목록(상품 카드 등)은 옮기지 않고 「위 목록에서 이어서 골라 주세요」만 붙인다: 목록은 그 자리에서 계속 누를 수 있고(기다리는 자리 w.m 그대로),
  * 다른 질문에 답할 때마다 카드 묶음이 대화 맨 아래로 다시 따라오면 답보다 카드가 눈에 띈다.
  */
 function resumePending(s: Session) {
-  const w = s.wait; if (!w || w.type === 'confirm' || w.type === 'list') return;
+  const w = s.wait; if (!w || w.type === 'confirm') return;
+  if (w.type === 'list') { say(s, 'bot', '위 목록에서 이어서 골라 주세요.', { via: '하던 단계로' }); return; }
   if (w.type === 'choice') { const m = s.msgs[w.m]; say(s, 'bot', '이어서 골라 주세요.', { via: '하던 단계로', replies: m.replies }); w.m = s.msgs.length - 1; return; }
   const m = s.msgs[w.m];
   s.msgs.splice(w.m, 1);
@@ -434,6 +441,8 @@ const startOfFlow = (s: Session, f: Flow) => startOf(gOf(s, f))!.id;
 const flowOfKind = (bot: Bot, kind: Flow['kind']) => bot.flows.find((f) => f.kind === kind && f.active);
 /** 되물을 때 보여 주는 보기 */
 export const CONFIRM_REPLIES = ['네, 맞아요', '아니에요'];
+/** 시나리오 도중 다른 시나리오로 넘어갈지 물을 때의 보기 — 앞이 넘어가기, 뒤가 하던 것 계속 */
+export const SWITCH_REPLIES = ['네, 넘어갈게요', '아니요, 하던 것 할게요'];
 
 /** 인텐트의 슬롯을 발화에서 뽑은 엔터티 값으로 채운다. 개인정보는 가려서 넣는다. */
 function fillSlots(s: Session, it: Intent, ents: Found[]) {
@@ -473,6 +482,18 @@ async function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: st
   const fb = flowOfKind(bot, '폴백');
   if (fb) { await run(s, fb.id, startOfFlow(s, fb)); return; }
   say(s, 'bot', '다시 한번 말씀해 주세요.');
+}
+
+/** 넘어가기로 답함 — 하던 단계(s.wait 에 되돌려 둔 것)를 접고, 물을 때 들었던 말로 새 시나리오를 시작한다 */
+async function switchFlow(s: Session, bot: Bot, w: { intent: string; text: string; go?: string }) {
+  const it = bot.intents.find((i) => i.name === w.intent);
+  const fl = w.go ? flowById(w.go) : undefined;
+  tr(s, '되물음', `넘어가기로 답함 → #${w.intent}`);
+  abandon(s);
+  s.vars.sys_utterance = w.text;
+  if (!it || !fl) { say(s, 'bot', '다시 한번 말씀해 주세요.'); return; }
+  fillSlots(s, it, extractEntities(w.text, bot.entities));
+  await run(s, fl.id, startOfFlow(s, fl));
 }
 
 /**
@@ -518,7 +539,15 @@ export async function userText(s: Session, raw: string) {
   delete s.vars.sys_doc_query; // 지난 입력에서 다시 쓴 검색어는 버린다
   const bot = curBot();
   let w = s.wait;
-  if (w && w.type === 'confirm') {
+  if (w && w.type === 'confirm' && w.from) {
+    // 「하던 것을 그만두고 넘어갈까요?」에 대한 답 — 넘어가면 하던 단계를 접고, 아니면 하던 단계로 돌아온다
+    const from = w.from, answer = text === SWITCH_REPLIES[0] ? 'yes' : text === SWITCH_REPLIES[1] ? 'no' : confirmAnswer(text);
+    s.wait = from;
+    if (answer === 'yes') { await switchFlow(s, bot, w); return; }
+    if (answer === 'no') { tr(s, '되물음', '하던 것을 이어 감'); resumePending(s); return; }
+    tr(s, '되물음', '답 대신 다른 말을 함 → 하던 단계에서 다시 봄');
+    w = from;
+  } else if (w && w.type === 'confirm') {
     const answer = confirmAnswer(text);
     if (answer) { await answerConfirm(s, bot, w, answer === 'yes'); return; }
     tr(s, '되물음', '답 대신 다른 말을 함 → 새 문의로 처리');
@@ -565,7 +594,16 @@ export async function userText(s: Session, raw: string) {
     say(s, 'sys', '상담사 연결 흐름이 없어요.', { tone: 'warn' }); return;
   }
   if (c.kind === 'intent' && c.flow) {
-    if (w && w.flow === c.flow.id) { say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return; }
+    // 모듈 안에서 기다리는 중이면 고객이 시작한 맨 바깥 시나리오를 「하던 것」으로 본다(모듈 이름은 고객이 모른다)
+    const outer = w ? flowById(s.stack[0]?.flow ?? w.flow) : undefined;
+    if (w && (w.flow === c.flow.id || outer?.id === c.flow.id)) { say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return; }
+    // 시나리오 도중 다른 시나리오의 말 — 하던 것(입력한 값 · 모듈 안의 자리)을 말없이 버리지 않고, 넘어갈지 먼저 묻는다
+    if (w && midScenario) {
+      const cur = outer ?? flowById(w.flow)!;
+      say(s, 'bot', `하시던 「${cur.name}」${eunneun(cur.name)} 그만두고 「${c.flow.name}」${euro(c.flow.name)} 넘어갈까요?`, { via: `되물음 · 다른 시나리오 #${c.intent}`, replies: SWITCH_REPLIES });
+      s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1, from: w, go: c.flow.id };
+      return;
+    }
     if (w) abandon(s);
     s.stack = [];
     await run(s, c.flow.id, startOfFlow(s, c.flow)); return;
