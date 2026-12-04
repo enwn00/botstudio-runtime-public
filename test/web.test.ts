@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fixture, SECRET, serve, talk } from './helpers.ts';
 import { cleanRegion, MAX_NESTING, nestingDepth, parseSelector, readPage, richTextOf, WEB_TEXT_LIMIT, youtubeIdOf } from '../src/render/web.ts';
-import { readRenderMessage, setRenderLimit } from '../src/render/web-run.ts';
+import { clearRenderCache, readRenderMessage, renderStats, runRenderPage, setRenderLimit } from '../src/render/web-run.ts';
 import { selectorError, webCfgErrors, webUrlError } from '../src/engine/web.ts';
 import { defaultCfg, portsOf } from '../src/engine/catalog.ts';
 import { compactRich, newSession, SESSION_RICH_BUDGET, type Session } from '../src/engine/engine.ts';
@@ -399,7 +399,37 @@ test('깊이 상한 안이어도 걷기는 되부르지 않는다 — 1,500겹 �
   assert.ok(text.includes('끝 글자'), text.slice(0, 80));
 });
 
+test('같은 웹 콘텐츠 노드를 여러 대화가 지나도 정리 스레드는 한 번만 띄운다 — 2-4 장애(턴마다 스레드를 새로 띄워 20명이면 초 단위)가 돌아오면 깨진다', async () => {
+  const html = `<h2>지점 안내</h2><p>강남점은 역삼역 3번 출구에서 3분 (${Date.now()})</p><img src="https://example.test/a.png" alt="입구">`;
+  const { app } = await serve(webSnap({ ...defaultCfg('web'), from: 'html', html, title: '지점 안내' }));
+  const before = renderStats().workersStarted;
+  const bodies: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    const w = webOf((await talk(app)).view())!;
+    assert.equal(w.ok, true);
+    bodies.push(JSON.stringify(w.body));
+  }
+  assert.equal(renderStats().workersStarted - before, 1, '다섯 대화에 정리 스레드 한 번');
+  assert.equal(new Set(bodies).size, 1, '기억해 둔 결과로 그린 본문도 처음과 같다');
+});
+
+test('기억해 둔 정리 결과 — 입력이 하나라도 다르면 새로 정리하고, 돌려받은 결과를 고쳐도 기억은 그대로', async () => {
+  clearRenderCache();
+  const input = { html: '<main><p>하나</p><p>둘</p></main>', selector: '', images: true, title: '' };
+  const before = renderStats().workersStarted;
+  const first = await runRenderPage(input);
+  first.body.length = 0; // 부르는 쪽이 대화 상태에 담아 줄이거나 고쳐도
+  const again = await runRenderPage(input);
+  assert.ok(again.body.length > 0, '기억은 고쳐지지 않는다');
+  assert.equal(renderStats().workersStarted - before, 1);
+  await runRenderPage({ ...input, selector: 'p' });
+  await runRenderPage({ ...input, images: false });
+  assert.equal(renderStats().workersStarted - before, 3, '선택자 · 설정이 다르면 따로 정리');
+  assert.equal(renderStats().cached, 3);
+});
+
 test('정리가 시간 제한을 넘으면 정리 스레드를 끝내고 「가져오지 못함」 — 그동안 다른 요청은 바로 답한다', async () => {
+  clearRenderCache(); // 앞에서 같은 문서를 정리해 기억해 두었으면 시간 제한까지 가지 않는다
   setRenderLimit(40);
   try {
     const { app, store } = await serveAt(webSnap({ ...defaultCfg('web'), url: `${base()}/many` }));
