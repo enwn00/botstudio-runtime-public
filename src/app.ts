@@ -22,12 +22,16 @@ import { PreviewSessions, type PreviewOptions } from './preview.ts';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
 import { snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
 import { Conflict, type Store } from './store/store.ts';
+import { readTurn, statusOf, TurnMetrics, type TurnLog } from './turn-log.ts';
 
 export interface AppOptions {
   store: Store;
   /** 설계 서비스와 나눠 가진 비밀. 내부 API 는 이 값이 X-Internal-Secret 헤더에 있어야 받는다 */
   internalSecret: string;
-  logger?: boolean;
+  /** true 면 pino 로 JSON 로그(서버). 시험은 { stream } 을 넘겨 줄을 받아 본다 */
+  logger?: boolean | { level?: string; stream: { write(line: string): void } };
+  /** 대화 턴 지표(GET /internal/metrics). 없으면 새로 만든다 */
+  metrics?: TurnMetrics;
   /** 대화 API(/v1/*) 호출 제한. 없으면 제한하지 않는다 */
   rateLimit?: RateLimitOptions;
   /** 앞에 둔 프록시의 수. 1 이상이면 X-Forwarded-For 에서 고객 주소를 읽는다 */
@@ -154,7 +158,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics() }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -252,6 +256,9 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     });
 
     // 실행 서비스가 가진 봇과 지금 릴리스 — 설계 서비스가 지운 봇이 남아 있는지 견줄 때 본다
+    // 최근 대화 턴의 지표(턴 수 · 지연 p50/p95 · 오류율, 나누기 결과별) — 메모리에 든 최근 턴만(turn-log.ts)
+    internal.get('/metrics', async () => metrics.snapshot());
+
     internal.get('/bots', async () => ({ bots: (await store.currentReleases()).map((s) => ({ id: s.botId, release: s.release })) }));
 
     internal.delete<{ Params: { botId: string } }>('/bots/:botId', async (request) => {
@@ -445,6 +452,30 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
 
   /* ── 대화 API: 챗봇 페이지가 부른다. 로그인 없이 열려 있으므로 고객 주소마다 호출 수를 제한한다 ── */
   app.register(async (v1) => {
+    // 대화 한 턴(시작 · 입력)마다 JSON 한 줄 로그와 지표 — 핸들러가 채운 내용(어디로 갔나)에 상태 코드 · 걸린 시간을 더한다.
+    // 호출 제한(429)에 걸린 턴도 세도록 제한보다 먼저 건다. 오류(5xx) · 거절(4xx)로 핸들러가 내용을 못 채운 턴도 남긴다. 고객이 한 말은 넣지 않는다
+    const turns = new WeakMap<object, Partial<TurnLog>>();
+    const TURN_ROUTES: Record<string, TurnLog['step']> = { '/v1/bots/:botId/sessions': 'start', '/v1/sessions/:sessionId/input': 'input' };
+    v1.addHook('onRequest', async (request) => {
+      const step = request.method === 'POST' ? TURN_ROUTES[request.routeOptions.url ?? ''] : undefined;
+      if (step) turns.set(request, { step });
+    });
+    v1.addHook('onResponse', async (request, reply) => {
+      const seen = turns.get(request);
+      if (!seen) return;
+      const turn = { route: 'other', ...seen, status: statusOf(reply.statusCode), code: reply.statusCode, ms: Math.round(reply.elapsedTime) } as TurnLog;
+      metrics.record(turn);
+      request.log.info({ turn }, 'turn');
+    });
+    const noteTurn = (request: object, bot: string, state: Session, traceFrom: number, msgsFrom: number, shown: { messages: { type: string; sources?: string[] }[] }, extra: Partial<TurnLog> = {}) => {
+      // 「처음으로」는 기록을 비우고 다시 시작한다 — 그때는 처음부터 읽는다
+      const read = readTurn(state.trace.slice(state.trace.length >= traceFrom ? traceFrom : 0), shown.messages.slice(shown.messages.length >= msgsFrom ? msgsFrom : 0));
+      Object.assign(turns.get(request) ?? {}, {
+        bot, route: read.route, intent: read.intent, sources: read.sources.length, llmFailures: read.llmFailures,
+        waiting: state.wait?.type ?? (state.ended ? 'ended' : 'free'), ...extra,
+      });
+    };
+
     if (rateLimit) {
       const limiter = new RateLimiter(rateLimit);
       v1.addHook('onRequest', async (request, reply) => {
@@ -477,6 +508,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: await start(bot, snapshot.intro.use, knowledgeOf(snapshot)) };
       await store.createSession(record);
       const shown = view(bot, record.state);
+      noteTurn(request, snapshot.botId, record.state, 0, 0, shown, { session: record.id, release: record.release });
       // 알림은 기다리지 않는다(notify.ts) — 고객 주소는 같은 사람의 다시 시작을 가려내는 데만 쓴다
       notifier.sessionStarted({ botId: snapshot.botId, botName: snapshot.name, sessionId: record.id, visitor: request.ip });
       if (shown.handoff) notifier.handedOff({ botId: snapshot.botId, botName: snapshot.name, sessionId: record.id });
@@ -492,6 +524,8 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       if (!snapshot) return fail(reply, 409, '이 대화가 쓰던 버전을 더 이상 찾을 수 없어요. 새로 시작해 주세요.');
       const bot = botOf(snapshot);
       const wasHandedOff = handedOff(record.state);
+      Object.assign(turns.get(request) ?? {}, { input: input.type, bot: record.botId, session: record.id, release: record.release });
+      const traceFrom = record.state.trace.length, msgsFrom = view(bot, record.state).messages.length;
       try {
         await apply(bot, record.state, input, knowledgeOf(snapshot, record.state));
         await store.saveSession(record);
@@ -500,6 +534,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
         throw error;
       }
       const shown = view(bot, record.state);
+      noteTurn(request, record.botId, record.state, traceFrom, msgsFrom, shown);
       if (shown.handoff && !wasHandedOff) notifier.handedOff({ botId: record.botId, botName: snapshot.name, sessionId: record.id });
       return shown;
     });
