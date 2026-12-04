@@ -7,6 +7,7 @@
 //   docker compose exec runtime npm run eval:chat -- --all        턴마다 결과를 모두 찍는다(기본은 틀린 것만)
 //   docker compose exec runtime npm run eval:chat -- --out=docs/x.json   턴별 결과를 JSON 으로도 남긴다
 //   EVAL_BASE_URL · INTERNAL_SECRET · EVAL_BOT 로 다른 곳을 잴 수 있다. 언어 모델을 부르므로 그 비용 · 상한(LLM_DAILY_LIMIT)을 쓴다.
+//   scripts/eval-chat-test.sh --set=chat-eval-unseen.json --all   3-4 보지 않은 질문 세트로 잰다(기본은 3-2 까지 본 세트)
 //   scripts/eval-chat-test.sh --all --out=/app/x.json   개발 스택 예산을 쓰지 않고 시험용 runtime(:8391)을 따로 띄워 잰다(3-2 부터 이 방법)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { describeMiss, readTurn, report, scoreTurn, type ChatItem, type ShownMessage, type TraceLine, type TurnResult } from './eval-chat-lib.ts';
@@ -21,7 +22,10 @@ const verbose = process.argv.includes('--all');
 const outPath = process.argv.find((a) => a.startsWith('--out='))?.slice(6);
 if (!secret) throw new Error('INTERNAL_SECRET 이 필요합니다(대화 기록의 실행 기록을 읽는 데 씀).');
 
-const items: ChatItem[] = [
+// --set=<파일> 이면 그 세트 하나만 잰다(지식 질문도 group knowledge 로 그 안에 있음). 3-4 보지 않은 세트: --set=chat-eval-unseen.json
+const setName = process.argv.find((a) => a.startsWith('--set='))?.slice(6);
+const order: ChatItem['group'][] = ['scenario', 'knowledge', 'mixed', 'none'];
+const items: ChatItem[] = setName ? order.flatMap((g) => (fixture(setName) as { items: ChatItem[] }).items.filter((i) => i.group === g)) : [
   ...chatSet.items.filter((i) => i.group === 'scenario'),
   ...knowledgeSet.items.filter((i) => i.expect).map((i): ChatItem => ({ group: 'knowledge', tag: i.tag, turns: [{ say: i.q, sources: i.expect! }] })),
   ...chatSet.items.filter((i) => i.group === 'mixed'),
@@ -55,7 +59,7 @@ async function conversation(item: ChatItem): Promise<TurnResult[]> {
 
 const health = await call<{ knowledge: Record<string, unknown> }>('/health');
 const k = health.knowledge;
-console.log(`봇 ${bot} · 답 ${k.answer} · 임베딩 ${k.embedding} · 인텐트 보조 ${k.intentAssist} · 항목 ${items.length}개`);
+console.log(`세트 ${setName ?? 'chat-eval.json + knowledge-eval.json'} · 봇 ${bot} · 답 ${k.answer} · 임베딩 ${k.embedding} · 인텐트 보조 ${k.intentAssist} · 항목 ${items.length}개`);
 
 // 모델을 메모리에 올리고 인텐트 예시 벡터를 만들게 하는 첫 호출 — 재지 않는다
 const warm = performance.now();
