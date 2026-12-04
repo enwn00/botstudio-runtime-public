@@ -33,7 +33,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) throw new Error(`${init.method || 'GET'} ${path} → ${res.status} ${await res.text()}`);
   return res.json() as Promise<T>;
 }
-interface Shown { messages: ShownMessage[]; wait: unknown; ended: boolean }
+interface Shown { messages: ShownMessage[]; wait: { type: string } | null; ended: boolean }
 interface Recorded { messages: ShownMessage[]; trace: TraceLine[] }
 
 async function conversation(item: ChatItem): Promise<TurnResult[]> {
@@ -42,12 +42,12 @@ async function conversation(item: ChatItem): Promise<TurnResult[]> {
   const out: TurnResult[] = [];
   for (const spec of item.turns) {
     const started = performance.now();
-    const shown = await call<Shown>(`/v1/sessions/${sessionId}/input`, { method: 'POST', body: JSON.stringify({ type: 'text', text: spec.say }) });
+    const shown = await call<Shown>(`/v1/sessions/${sessionId}/input`, { method: 'POST', body: JSON.stringify(spec.input ?? { type: 'text', text: spec.say }) });
     const ms = Math.round(performance.now() - started);
     const rec = await call<Recorded>(`/internal/sessions/${sessionId}`);
     const read = readTurn(rec.trace.slice(seenTrace), rec.messages.slice(seenMessages));
     seenMessages = rec.messages.length; seenTrace = rec.trace.length;
-    out.push({ group: item.group, tag: item.tag, spec, read, ms, score: scoreTurn(spec, read, { waiting: !!shown.wait, ended: shown.ended }) });
+    out.push({ group: item.group, tag: item.tag, spec, read, ms, score: scoreTurn(spec, read, { waitType: shown.wait?.type ?? null, ended: shown.ended }) });
   }
   return out;
 }
@@ -66,6 +66,7 @@ for (const item of items) {
   const done = await conversation(item);
   rows.push(...done);
   for (const r of done) {
+    if (r.spec.input) continue;
     const miss = describeMiss(r);
     if (miss) console.log(miss);
     else if (verbose) console.log(`O [${r.group}/${r.tag}] 「${r.spec.say}」 → ${r.read.route}${r.read.intent ? `(${r.read.intent})` : ''}${r.read.sources.length ? ` · ${r.read.sources.join(', ')}` : ''} (${(r.ms / 1000).toFixed(1)}초)`);
