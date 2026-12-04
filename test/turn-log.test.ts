@@ -31,6 +31,42 @@ test('지표 — 턴 수 · 지연 p50/p95 · 오류율 · 나누기 결과별, 
   assert.equal(s.byRoute.intent.turns, 1);
   assert.equal(s.rejected, 1);
   assert.equal(s.since, '2026-12-04T00:00:00.001Z');
+  assert.equal(s.total.turns, 5, '누적은 버린 턴까지 센다');
+  assert.equal(s.total.byRoute.intent.turns, 2);
+  assert.equal(s.total.since, '2026-12-04T00:00:00.000Z');
+});
+
+test('지표 — 기본 창 2,000 턴을 넘겨도 창 값은 그대로, 누적 값(total)은 창 밖까지 센다', () => {
+  let now = Date.parse('2026-12-04T00:00:00Z');
+  const m = new TurnMetrics(undefined, () => now++);
+  // 2,500 턴: 앞 500 턴은 오류 · 지연 9,000ms(창 밖으로 밀려남), 뒤 2,000 턴은 정상
+  for (let i = 0; i < 500; i++) m.record({ route: 'doc', status: 'error', ms: 9000, llmFailures: 1 });
+  for (let i = 0; i < 2000; i++) m.record({ route: i % 2 ? 'intent' : 'none', status: i % 4 === 0 ? 'rejected' : 'ok', ms: 10 });
+  const s = m.snapshot();
+  assert.equal(s.window, 2000);
+  assert.equal(s.turns, 2000, '창은 최근 2,000 턴');
+  assert.equal(s.errors, 0);
+  assert.equal(s.byRoute.doc.turns, 0, '창 밖 턴은 창 값에서 빠진다');
+  assert.equal(s.latencyMs.max, 10);
+  assert.equal(s.since, '2026-12-04T00:00:00.500Z');
+  assert.deepEqual(s.total, {
+    since: '2026-12-04T00:00:00.000Z', turns: 2500, ok: 1500, rejected: 500, errors: 500, errorRate: 20,
+    llmFailures: 500, latencyMaxMs: 9000,
+    byRoute: {
+      ...Object.fromEntries(TURN_ROUTES.map((r) => [r, { turns: 0, errors: 0, errorRate: 0 }])),
+      doc: { turns: 500, errors: 500, errorRate: 100 },
+      intent: { turns: 1000, errors: 0, errorRate: 0 },
+      none: { turns: 1000, errors: 0, errorRate: 0 },
+    },
+  });
+});
+
+test('지표 — 턴이 없으면 누적 값도 0', () => {
+  const t = new TurnMetrics().snapshot().total;
+  assert.equal(t.since, null);
+  assert.equal(t.turns, 0);
+  assert.equal(t.errorRate, 0);
+  assert.deepEqual(Object.keys(t.byRoute), TURN_ROUTES);
 });
 
 test('상태 나누기와 분위수', () => {

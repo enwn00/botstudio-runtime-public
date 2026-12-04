@@ -99,6 +99,23 @@ export interface MetricsSnapshot {
   llmFailures: number;
   /** route 별 — 턴 수 · 지연 p50/p95 · 5xx 수와 비율(%). 대화 평가의 「other」는 web ~ flow · other 로 나뉘어 있다 */
   byRoute: Record<TurnRoute, RouteStats>;
+  /** 위 값을 세는 창의 크기(최근 몇 턴) */
+  window: number;
+  /** 창과 상관없이 서비스를 띄운 뒤 센 누적 값 — 다시 띄우면 0. 분위수는 모든 턴을 들고 있어야 해서 없고, 가장 긴 지연만 있다 */
+  total: TotalStats;
+}
+
+export interface TotalStats {
+  /** 첫 턴의 시각 */
+  since: string | null;
+  turns: number;
+  ok: number;
+  rejected: number;
+  errors: number;
+  errorRate: number;
+  llmFailures: number;
+  latencyMaxMs: number;
+  byRoute: Record<TurnRoute, { turns: number; errors: number; errorRate: number }>;
 }
 
 export interface RouteStats { turns: number; p50: number; p95: number; errors: number; errorRate: number }
@@ -109,10 +126,24 @@ export class TurnMetrics {
   private readonly rows: { at: number; route: TurnRoute; status: TurnStatus; ms: number; llmFailures: number }[] = [];
   private readonly window: number;
   private readonly now: () => number;
+  /** 창 밖으로 버린 턴까지 센 누적 — 숫자 몇 개라 턴이 늘어도 메모리가 늘지 않는다 */
+  private readonly total = {
+    since: null as number | null, turns: 0, ok: 0, rejected: 0, errors: 0, llmFailures: 0, latencyMaxMs: 0,
+    byRoute: Object.fromEntries(TURN_ROUTES.map((r) => [r, { turns: 0, errors: 0 }])) as Record<TurnRoute, { turns: number; errors: number }>,
+  };
   constructor(window = 2000, now = () => Date.now()) { this.window = window; this.now = now; }
 
   record(t: Pick<TurnLog, 'route' | 'status' | 'ms' | 'llmFailures'>): void {
-    this.rows.push({ at: this.now(), route: t.route, status: t.status, ms: t.ms, llmFailures: t.llmFailures ?? 0 });
+    const at = this.now(), llmFailures = t.llmFailures ?? 0, tot = this.total;
+    this.rows.push({ at, route: t.route, status: t.status, ms: t.ms, llmFailures });
+    tot.since ??= at;
+    tot.turns++;
+    if (t.status === 'ok') tot.ok++; else if (t.status === 'rejected') tot.rejected++; else tot.errors++;
+    tot.llmFailures += llmFailures;
+    tot.latencyMaxMs = Math.max(tot.latencyMaxMs, t.ms);
+    const r = tot.byRoute[t.route];
+    r.turns++;
+    if (t.status === 'error') r.errors++;
     if (this.rows.length > this.window) this.rows.splice(0, this.rows.length - this.window);
   }
 
@@ -135,6 +166,21 @@ export class TurnMetrics {
       latencyMs: { p50: quantile(ms, 0.5), p95: quantile(ms, 0.95), max: ms.length ? Math.max(...ms) : 0 },
       llmFailures: rows.reduce((n, r) => n + r.llmFailures, 0),
       byRoute,
+      window: this.window,
+      total: this.totalSnapshot(),
+    };
+  }
+
+  private totalSnapshot(): TotalStats {
+    const t = this.total;
+    return {
+      since: t.since === null ? null : new Date(t.since).toISOString(),
+      turns: t.turns, ok: t.ok, rejected: t.rejected, errors: t.errors, errorRate: rate(t.errors, t.turns),
+      llmFailures: t.llmFailures, latencyMaxMs: t.latencyMaxMs,
+      byRoute: Object.fromEntries(TURN_ROUTES.map((route) => {
+        const r = t.byRoute[route];
+        return [route, { turns: r.turns, errors: r.errors, errorRate: rate(r.errors, r.turns) }];
+      })) as TotalStats['byRoute'],
     };
   }
 }
