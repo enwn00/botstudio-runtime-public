@@ -19,7 +19,7 @@ import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
 import { CODE_DELIVERY, CODE_MAX_SENDS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, optionsKey, phoneKey, sampleHttp, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
-import type { Bot, Flow, GNode, Graph, Intent } from './types.ts';
+import type { Bot, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
 
 export interface Msg {
   who: 'me' | 'bot' | 'sys' | 'form' | 'list' | 'web';
@@ -120,6 +120,15 @@ export function newSession(id: Session['id'], version: Session['version'], toolR
 const gOf = (s: Session, f: Flow): Graph => (s.version === 'live' && f.live ? f.live.graph : f.graph);
 const say = (s: Session, who: Msg['who'], text: string, extra?: Partial<Msg>) => { s.msgs.push({ who, text, ...extra }); };
 const tr = (s: Session, kind: string, text: string) => { s.trace.push({ kind, text }); };
+
+// 이번 턴에 돌린 노드 종류 — 턴 지표(turn-log.ts)가 「어느 노드에서 시간을 썼나」를 나누는 데 쓴다.
+// 대화 상태(저장되는 JSON)에는 넣지 않으려고 세션 객체를 열쇠로 따로 든다. 턴이 끝나면 takeRanNodes 로 꺼내며 비운다
+const ranNodes = new WeakMap<Session, Set<NodeType>>();
+export function takeRanNodes(s: Session): NodeType[] {
+  const got = ranNodes.get(s);
+  ranNodes.delete(s);
+  return got ? [...got] : [];
+}
 const fill = (s: Session, t: unknown) => String(t || '').replace(/\{([a-z_][a-z0-9_]*)\}/g, (_m, k: string) => {
   const v = s.vars[k];
   return v == null || v === '' ? '(값 없음)' : Array.isArray(v) ? v.length + '건' : String(v);
@@ -234,6 +243,7 @@ async function follow(s: Session, flowId: string, nodeId: string, port: string) 
 }
 
 async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
+  (ranNodes.get(s) ?? ranNodes.set(s, new Set()).get(s)!).add(n.type);
   const c = n.cfg || {};
   const via = `${flow.name} › ${n.title}`;
   switch (n.type) {

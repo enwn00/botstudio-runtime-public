@@ -11,6 +11,33 @@ export interface ShownMessage { type: string; text?: string; sources?: string[];
 export type Route = 'intent' | 'ask' | 'handoff' | 'doc' | 'none' | 'other';
 export const ROUTES: Route[] = ['intent', 'ask', 'handoff', 'doc', 'none', 'other'];
 
+/**
+ * 지표 · 로그의 route — 나누기를 거친 턴은 나누기 결과(Route, 대화 평가와 같은 값) 그대로,
+ * 거치지 않은 턴(평가의 「other」)은 그 턴에 일한 노드 종류로 더 나눈다. 무거운 일부터 본다:
+ * web(웹 콘텐츠) · list(목록 그리기 · 고르기) · tool(바깥 API) · search(시나리오 안 문서 검색 노드) · form(폼) · choice(보기) · flow(그 밖의 노드만 지남) · start(대화 시작 — 인트로 또는 가벼운 시작 흐름).
+ * 노드도 돌지 않고 고객이 답한 것도 없으면(거절된 턴 등) other.
+ */
+export type NodeRoute = 'web' | 'list' | 'tool' | 'search' | 'form' | 'choice' | 'flow' | 'start';
+export type TurnRoute = Exclude<Route, 'other'> | NodeRoute | 'other';
+const NODE_ROUTES: NodeRoute[] = ['web', 'list', 'tool', 'search', 'form', 'choice', 'flow', 'start'];
+export const TURN_ROUTES: TurnRoute[] = ['intent', 'ask', 'handoff', 'doc', 'none', ...NODE_ROUTES, 'other'];
+const NODE_ROUTE_OF: Record<string, NodeRoute> = { web: 'web', list: 'list', tool: 'tool', doc: 'search', form: 'form', choice: 'choice' };
+
+/**
+ * 한 턴의 route.
+ * @param split 나누기 결과(readTurn)
+ * @param nodes 이번 턴에 돌린 노드 종류(engine 의 takeRanNodes)
+ * @param answered 고객이 이번 턴에 답한 것 — 턴 앞에서 기다리던 것(form · choice · list · confirm), 없으면 null
+ * @param starting 대화 시작 턴인가
+ */
+export function turnRoute(split: Route, nodes: readonly string[], answered: string | null, starting = false): TurnRoute {
+  if (split !== 'other') return split;
+  const kinds = new Set([...nodes, ...(answered ? [answered] : [])].map((k) => NODE_ROUTE_OF[k]).filter(Boolean));
+  const heavy = NODE_ROUTES.find((r) => kinds.has(r));
+  if (heavy) return heavy;
+  return starting ? 'start' : nodes.length ? 'flow' : 'other';
+}
+
 export interface TurnRead { route: Route; intent: string | null; sources: string[]; llmFailures: number }
 
 /** 한 턴 동안 새로 생긴 실행 기록과 봇 메시지를 읽는다 */
@@ -45,7 +72,9 @@ export interface TurnLog {
   bot?: string;
   session?: string;
   release?: number;
-  route: Route;
+  route: TurnRoute;
+  /** 이번 턴에 돌린 노드 종류(겹치지 않게) */
+  nodes?: string[];
   intent?: string | null;
   /** 붙인 근거 수 */
   sources?: number;
@@ -68,12 +97,16 @@ export interface MetricsSnapshot {
   errorRate: number;
   latencyMs: { p50: number; p95: number; max: number };
   llmFailures: number;
-  byRoute: Record<Route, { turns: number; p50: number; p95: number }>;
+  /** route 별 — 턴 수 · 지연 p50/p95 · 5xx 수와 비율(%). 대화 평가의 「other」는 web ~ flow · other 로 나뉘어 있다 */
+  byRoute: Record<TurnRoute, RouteStats>;
 }
+
+export interface RouteStats { turns: number; p50: number; p95: number; errors: number; errorRate: number }
+const rate = (n: number, of: number) => (of ? Math.round((n / of) * 1000) / 10 : 0);
 
 /** 최근 턴 지표 — 메모리에 최근 window 개만 든다(오래된 것부터 버림) */
 export class TurnMetrics {
-  private readonly rows: { at: number; route: Route; status: TurnStatus; ms: number; llmFailures: number }[] = [];
+  private readonly rows: { at: number; route: TurnRoute; status: TurnStatus; ms: number; llmFailures: number }[] = [];
   private readonly window: number;
   private readonly now: () => number;
   constructor(window = 2000, now = () => Date.now()) { this.window = window; this.now = now; }
@@ -87,9 +120,10 @@ export class TurnMetrics {
     const rows = this.rows;
     const ms = rows.map((r) => r.ms);
     const count = (s: TurnStatus) => rows.filter((r) => r.status === s).length;
-    const byRoute = Object.fromEntries(ROUTES.map((route) => {
-      const xs = rows.filter((r) => r.route === route).map((r) => r.ms);
-      return [route, { turns: xs.length, p50: quantile(xs, 0.5), p95: quantile(xs, 0.95) }];
+    const byRoute = Object.fromEntries(TURN_ROUTES.map((route) => {
+      const mine = rows.filter((r) => r.route === route), xs = mine.map((r) => r.ms);
+      const errors = mine.filter((r) => r.status === 'error').length;
+      return [route, { turns: xs.length, p50: quantile(xs, 0.5), p95: quantile(xs, 0.95), errors, errorRate: rate(errors, xs.length) }];
     })) as MetricsSnapshot['byRoute'];
     return {
       since: rows.length ? new Date(rows[0].at).toISOString() : null,
@@ -97,7 +131,7 @@ export class TurnMetrics {
       ok: count('ok'),
       rejected: count('rejected'),
       errors: count('error'),
-      errorRate: rows.length ? Math.round((count('error') / rows.length) * 1000) / 10 : 0,
+      errorRate: rate(count('error'), rows.length),
       latencyMs: { p50: quantile(ms, 0.5), p95: quantile(ms, 0.95), max: ms.length ? Math.max(...ms) : 0 },
       llmFailures: rows.reduce((n, r) => n + r.llmFailures, 0),
       byRoute,
