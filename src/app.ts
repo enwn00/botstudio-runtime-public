@@ -483,8 +483,8 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     const timedTurn = async <T>(request: object, fn: () => Promise<T>): Promise<T> => {
       const timer = new StageTimer();
       try { return await withTimer(timer, fn); } finally {
-        const stages = timer.result();
-        if (Object.keys(stages).length) Object.assign(turns.get(request) ?? {}, { stages });
+        const stages = timer.result(), loads = timer.loads();
+        if (Object.keys(stages).length) Object.assign(turns.get(request) ?? {}, { stages, ...(Object.keys(loads).length ? { loads } : {}) });
       }
     };
 

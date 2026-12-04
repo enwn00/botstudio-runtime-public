@@ -16,24 +16,34 @@ export const STAGES: Stage[] = ['embed', 'search', 'intent_assist', 'rewrite', '
 
 export class StageTimer {
   private readonly ms = new Map<Stage, number>();
+  private readonly loadsIn = new Map<Stage, number>();
   add(stage: Stage, ms: number): void { this.ms.set(stage, (this.ms.get(stage) ?? 0) + Math.max(0, ms)); }
+  /** 모델 싣기 — model_load 합계에 더하고, 어느 단계 안에서였는지도 따로 든다 */
+  addLoad(inStage: Stage | null, ms: number): void {
+    this.add('model_load', ms);
+    if (inStage) this.loadsIn.set(inStage, (this.loadsIn.get(inStage) ?? 0) + ms);
+  }
+  /** 단계별 모델 싣기(ms) — answer 에서 싣기를 뺀 시간을 볼 때 쓴다. 싣기가 있었던 단계만 */
+  loads(): Partial<Record<Stage, number>> {
+    return Object.fromEntries(STAGES.filter((s) => (this.loadsIn.get(s) ?? 0) > 0).map((s) => [s, Math.round(this.loadsIn.get(s)!)]));
+  }
   /** 0 보다 큰 단계만, 밀리초 정수로 */
   result(): Partial<Record<Stage, number>> {
     return Object.fromEntries(STAGES.filter((s) => (this.ms.get(s) ?? 0) > 0).map((s) => [s, Math.round(this.ms.get(s)!)]));
   }
 }
 
-interface Frame { timer: StageTimer; child: number }
+interface Frame { timer: StageTimer; child: number; stage: Stage | null }
 const current = new AsyncLocalStorage<Frame>();
 
 /** 기록기 안에서 fn 을 돌린다 — 대화 API 핸들러가 한 턴을 감싼다 */
-export const withTimer = <T>(timer: StageTimer, fn: () => Promise<T>): Promise<T> => current.run({ timer, child: 0 }, fn);
+export const withTimer = <T>(timer: StageTimer, fn: () => Promise<T>): Promise<T> => current.run({ timer, child: 0, stage: null }, fn);
 
 /** 한 단계를 잰다. 기록기가 없으면 그냥 돈다 */
 export async function timed<T>(stage: Exclude<Stage, 'model_load'>, fn: () => Promise<T> | T): Promise<T> {
   const parent = current.getStore();
   if (!parent) return fn();
-  const frame: Frame = { timer: parent.timer, child: 0 };
+  const frame: Frame = { timer: parent.timer, child: 0, stage };
   const started = performance.now();
   try {
     return await current.run(frame, fn);
@@ -46,7 +56,8 @@ export async function timed<T>(stage: Exclude<Stage, 'model_load'>, fn: () => Pr
 
 /** 모델 응답이 알려 준 싣기 시간(밀리초)을 더한다 — 단계 시간과 겹쳐 센다 */
 export function noteModelLoad(ms: number): void {
-  if (ms > 0) current.getStore()?.timer.add('model_load', ms);
+  const frame = current.getStore();
+  if (ms > 0 && frame) frame.timer.addLoad(frame.stage, ms);
 }
 
 /** Ollama 응답의 load_duration(나노초) → 밀리초 */
