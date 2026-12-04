@@ -8,6 +8,7 @@
 import type { Hit } from '../knowledge/search.ts';
 import { contentWords } from '../knowledge/text.ts';
 import type { AnswerResult, Answerer } from './answerer.ts';
+import { noteModelLoad, ollamaLoadMs } from '../timing.ts';
 import { INTENT_SYSTEM, NONE, type IntentHint, type IntentPick, type IntentPicker } from './intent.ts';
 import { ANSWER_SYSTEM, NO_ANSWER, questionBlock } from './prompts.ts';
 import { REWRITE_SYSTEM, type QueryRewriter, type Rewrite, type Turn } from './rewrite.ts';
@@ -104,8 +105,9 @@ class OllamaChat {
       const detail = await response.text().catch(() => '');
       throw new Error(`언어 모델(Ollama)이 ${response.status} 로 답함${response.status === 404 ? ` — ollama pull ${this.model} 을 했는지 확인` : ''} ${detail.slice(0, 120)}`.trim());
     }
-    let body: { message?: { content?: string }; model?: string; done_reason?: string };
+    let body: { message?: { content?: string }; model?: string; done_reason?: string; load_duration?: number };
     try { body = await response.json() as typeof body; } catch (error) { throw new Error('언어 모델(Ollama)의 응답을 읽지 못함', { cause: error }); }
+    noteModelLoad(ollamaLoadMs(body));
     let data: Record<string, unknown>;
     try { data = JSON.parse(String(body.message?.content ?? '')) as Record<string, unknown>; } catch (error) { throw new Error('언어 모델(Ollama)의 답이 JSON 이 아님', { cause: error }); }
     if (!data || typeof data !== 'object') throw new Error('언어 모델(Ollama)의 답이 JSON 객체가 아님');
