@@ -21,30 +21,9 @@ export interface ChatTurnSpec {
 export type ChatGroup = 'scenario' | 'knowledge' | 'mixed' | 'none';
 export interface ChatItem { group: ChatGroup; tag: string; turns: ChatTurnSpec[] }
 
-export interface TraceLine { kind: string; text: string }
-export interface ShownMessage { type: string; text?: string; sources?: string[]; via?: string }
-
-/** 나누기 결과 — intent(바로 시작) · ask(되묻기) · handoff(상담사) · doc(문서) · none(근거 없음) · other(나누기를 거치지 않음) */
-export type Route = 'intent' | 'ask' | 'handoff' | 'doc' | 'none' | 'other';
-
-export interface TurnRead { route: Route; intent: string | null; sources: string[]; llmFailures: number }
-
-/** 한 턴 동안 새로 생긴 실행 기록과 봇 메시지를 읽는다 */
-export function readTurn(trace: TraceLine[], messages: ShownMessage[]): TurnRead {
-  let route: Route = 'other', intent: string | null = null;
-  const split = trace.find((t) => t.kind === '나누기');
-  if (split) {
-    const label = split.text.split(' → ').slice(1).join(' → ');
-    const m = /^인텐트 · (.+?) \(/.exec(label);
-    if (m) { intent = m[1]; route = label.includes('되묻기') ? 'ask' : 'intent'; }
-    else if (label.startsWith('상담사')) { intent = '상담사 연결'; route = 'handoff'; }
-    else if (label.startsWith('문서')) route = 'doc';
-    else route = 'none';
-  }
-  const sources = [...new Set(messages.filter((m) => m.type === 'bot').flatMap((m) => m.sources ?? []))];
-  const llmFailures = trace.filter((t) => /언어 모델 실패|인텐트 보조 실패/.test(t.text)).length;
-  return { route, intent, sources, llmFailures };
-}
+// 한 턴에서 「어디로 갔나」를 읽는 규칙은 운영 로그(src/turn-log.ts)와 같은 것을 쓴다
+export { readTurn, type Route, type ShownMessage, type TraceLine, type TurnRead } from '../src/turn-log.ts';
+import type { Route, TurnRead } from '../src/turn-log.ts';
 
 export interface TurnScore {
   /** intent 기대: 바로 맞는 인텐트로 감 / 되묻기로 맞는 인텐트를 고름 */
@@ -83,7 +62,8 @@ export function scoreTurn(spec: ChatTurnSpec, read: TurnRead, after: AfterTurn):
 export interface TurnResult { group: ChatGroup; tag: string; spec: ChatTurnSpec; read: TurnRead; score: TurnScore; ms: number }
 
 export const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 1000) / 10}%` : '-');
-export const quantile = (xs: number[], q: number) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : 0; };
+export { quantile } from '../src/turn-log.ts';
+import { quantile } from '../src/turn-log.ts';
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)}초`;
 
 /** 결과 표(마크다운) — 문서에 그대로 옮긴다 */
