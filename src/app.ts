@@ -12,7 +12,7 @@ import { CODE_DELIVERY, CODE_TTL_MS, setHashKey, setToolHosts } from './engine/c
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
-import { probeOptions, type Session } from './engine/engine.ts';
+import { probeOptions, takeRanNodes, type Session } from './engine/engine.ts';
 import { mediaTarget, openMedia, setMediaKey } from './fetch/media.ts';
 import { FetchError, setPrivateHosts } from './fetch/safe-fetch.ts';
 import { setWebHosts } from './fetch/page.ts';
@@ -22,7 +22,7 @@ import { PreviewSessions, type PreviewOptions } from './preview.ts';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
 import { snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
 import { Conflict, type Store } from './store/store.ts';
-import { readTurn, statusOf, TurnMetrics, type TurnLog } from './turn-log.ts';
+import { readTurn, statusOf, turnRoute, TurnMetrics, type TurnLog } from './turn-log.ts';
 
 export interface AppOptions {
   store: Store;
@@ -467,11 +467,13 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       metrics.record(turn);
       request.log.info({ turn }, 'turn');
     });
-    const noteTurn = (request: object, bot: string, state: Session, traceFrom: number, msgsFrom: number, shown: { messages: { type: string; sources?: string[] }[] }, extra: Partial<TurnLog> = {}) => {
+    // answered: 턴 앞에서 기다리던 것(고객이 이번 턴에 답한 것). route 를 노드 종류로 나누는 데 쓴다(turn-log.ts 의 turnRoute)
+    const noteTurn = (request: object, bot: string, state: Session, traceFrom: number, msgsFrom: number, shown: { messages: { type: string; sources?: string[] }[] }, answered: string | null, extra: Partial<TurnLog> = {}) => {
       // 「처음으로」는 기록을 비우고 다시 시작한다 — 그때는 처음부터 읽는다
       const read = readTurn(state.trace.slice(state.trace.length >= traceFrom ? traceFrom : 0), shown.messages.slice(shown.messages.length >= msgsFrom ? msgsFrom : 0));
+      const nodes = takeRanNodes(state);
       Object.assign(turns.get(request) ?? {}, {
-        bot, route: read.route, intent: read.intent, sources: read.sources.length, llmFailures: read.llmFailures,
+        bot, route: turnRoute(read.route, nodes, answered, turns.get(request)?.step === 'start'), nodes, intent: read.intent, sources: read.sources.length, llmFailures: read.llmFailures,
         waiting: state.wait?.type ?? (state.ended ? 'ended' : 'free'), ...extra,
       });
     };
@@ -508,7 +510,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: await start(bot, snapshot.intro.use, knowledgeOf(snapshot)) };
       await store.createSession(record);
       const shown = view(bot, record.state);
-      noteTurn(request, snapshot.botId, record.state, 0, 0, shown, { session: record.id, release: record.release });
+      noteTurn(request, snapshot.botId, record.state, 0, 0, shown, null, { session: record.id, release: record.release });
       // 알림은 기다리지 않는다(notify.ts) — 고객 주소는 같은 사람의 다시 시작을 가려내는 데만 쓴다
       notifier.sessionStarted({ botId: snapshot.botId, botName: snapshot.name, sessionId: record.id, visitor: request.ip });
       if (shown.handoff) notifier.handedOff({ botId: snapshot.botId, botName: snapshot.name, sessionId: record.id });
@@ -526,6 +528,8 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const wasHandedOff = handedOff(record.state);
       Object.assign(turns.get(request) ?? {}, { input: input.type, bot: record.botId, session: record.id, release: record.release });
       const traceFrom = record.state.trace.length, msgsFrom = view(bot, record.state).messages.length;
+      const answered = record.state.wait?.type ?? null;
+      takeRanNodes(record.state); // 앞 턴이 실패(409)로 끝나 남은 것이 있으면 버린다
       try {
         await apply(bot, record.state, input, knowledgeOf(snapshot, record.state));
         await store.saveSession(record);
@@ -534,7 +538,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
         throw error;
       }
       const shown = view(bot, record.state);
-      noteTurn(request, record.botId, record.state, traceFrom, msgsFrom, shown);
+      noteTurn(request, record.botId, record.state, traceFrom, msgsFrom, shown, answered);
       if (shown.handoff && !wasHandedOff) notifier.handedOff({ botId: record.botId, botName: snapshot.name, sessionId: record.id });
       return shown;
     });
