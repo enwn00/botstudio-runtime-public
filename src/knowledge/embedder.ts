@@ -1,4 +1,5 @@
 // 임베딩 — 글을 뜻이 가까울수록 가까운 벡터로 바꾼다. 실제로는 Voyage AI, 키가 없을 때와 테스트에서는 해시 벡터를 쓴다.
+import { noteModelLoad, ollamaLoadMs } from '../timing.ts';
 
 export interface Embedder {
   /** 벡터를 저장 · 재사용할 때의 열쇠. 모델이나 차원이 바뀌면 달라져 새로 임베딩한다 */
@@ -186,7 +187,8 @@ export class OllamaEmbedder implements Embedder {
       const detail = await response.text().catch(() => '');
       throw new EmbeddingError(`로컬 임베딩(Ollama)이 ${response.status} 로 답했습니다${response.status === 404 ? ` — ollama pull ${this.model} 을 했는지 확인해 주세요` : ''}. ${detail.slice(0, 200)}`);
     }
-    const body = await response.json() as { embeddings?: number[][] };
+    const body = await response.json() as { embeddings?: number[][]; load_duration?: number };
+    noteModelLoad(ollamaLoadMs(body));
     const data = body.embeddings ?? [];
     if (data.length !== input.length) throw new EmbeddingError(`임베딩 수가 맞지 않습니다(보낸 것 ${input.length}, 받은 것 ${data.length}).`);
     return data.map((v) => normalize(Float32Array.from(v)));
