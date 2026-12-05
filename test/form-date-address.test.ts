@@ -124,6 +124,10 @@ test('예시 API 「예약 가능 날짜」 — 내일부터 6주, 일요일 · 
     assert.ok(got.dates.every((d) => new Date(d.date.replaceAll('.', '-')).getUTCDay() !== 0 && d.left >= 1 && d.left <= 5));
     const ss = (await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/dates?branch=SS' })).data as { dates: unknown[] };
     assert.equal(ss.dates.length, 30, '토 · 일을 뺌');
+    const byName = (await sampleApi({ method: 'GET', url: `https://sample-api.invalid/dates?branch=${encodeURIComponent('강남점')}` })).data as { dates: unknown[] };
+    assert.deepEqual(byName.dates, got.dates, '지점 이름도 코드처럼 받음');
+    const yd = (await sampleApi({ method: 'GET', url: `https://sample-api.invalid/dates?branch=${encodeURIComponent('여의도점')}` })).data as { dates: unknown[] };
+    assert.equal(yd.dates.length, 30, '여의도점은 토 · 일을 뺌');
     assert.deepEqual((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/dates?branch=NONE' })).data, { result: 'OK', dates: [] });
     assert.equal((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/dates?branch=ERROR' })).status, 500);
     assert.equal((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/dates?branch=ZZ' })).status, 400);
