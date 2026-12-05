@@ -9,7 +9,7 @@ import { visibleOf } from './engine/cond.ts';
 import { formSpec, inputKeys, remoteInputs, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { checkCode, choose, exitForm, formNodeOf, loadOptions, maskBiz, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, submitForm, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
+import { checkCode, choose, exitForm, formNodeOf, loadOptions, maskBiz, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, submitForm, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
 import type { Bot, Flow, GNode } from './engine/types.ts';
@@ -21,6 +21,7 @@ export type Input =
   | { type: 'form'; values: Record<string, string> }
   | { type: 'form_exit' }
   | { type: 'form_options'; field: string; values: Record<string, string> }
+  | { type: 'form_address'; field: string; query: string }
   | { type: 'send_code'; field: string; phone: string }
   | { type: 'check_code'; field: string; code: string }
   | { type: 'pick'; index: number };
@@ -39,6 +40,8 @@ interface FieldSpec {
   visible?: { target: string; op: string; value: string; values?: string[] } | null;
   /** 보기를 API 로 불러오는 항목 — choices · options 를 싣지 않는다. remoteInputs 는 조회에 쓰는 이 폼 항목(화면이 「다 찼나」를 판정), emptyText 는 0건 문구 */
   remote?: true; remoteInputs?: string[]; emptyText?: string;
+  /** 주소 항목에 주소 찾기 도구가 있다 — 화면은 [주소 찾기]를 보이고 form_address 를 보낸다 */
+  search?: true;
 }
 const viewField = (f: FormField, all: FormField[]): FieldSpec => ({
   key: f.key, label: f.label, type: f.type, required: f.required, visible: f.visible,
@@ -46,7 +49,8 @@ const viewField = (f: FormField, all: FormField[]): FieldSpec => ({
     : f.choices.length || PICK.includes(f.type) ? { options: f.choices.map((c) => c.value), choices: f.choices } : {}),
   ...(f.parent ? { parent: f.parent } : {}), ...(f.hint ? { hint: f.hint } : {}),
   ...(f.type === 'text' ? { maxLength: f.maxLength } : {}), ...(f.type === 'number' && f.digits ? { digits: f.digits } : {}),
-  ...(f.type === 'date' && f.range === 'any' ? { range: 'any' as const } : {}), ...(f.columns ? { columns: f.columns } : {}),
+  ...(f.type === 'date' && f.range === 'any' && !f.source ? { range: 'any' as const } : {}), ...(f.columns ? { columns: f.columns } : {}),
+  ...(f.type === 'address' && f.search ? { search: true as const } : {}),
 });
 const PICK: readonly string[] = ['radio', 'select'];
 
@@ -55,13 +59,15 @@ const PICK: readonly string[] = ['radio', 'select'];
  * for 는 이 결과를 만든 이 폼 항목 값(remoteInputs 만) — 화면이 지금 값과 견줘 낡았는지 본다
  */
 interface RemoteView { state: 'wait' | 'ok' | 'empty' | 'error'; choices?: { value: string; label: string }[]; text?: string; for: Record<string, string>; retry?: false }
+/** 주소 찾기 한 항목의 지금 상태 — 검색어는 싣지 않는다 */
+interface AddressView { state: 'wait' | 'ok' | 'empty' | 'error'; rows?: { road: string; zip: string; sub: string }[]; text?: string; retry?: false }
 
 /** via · tone · tries 는 미리보기(관리자 테스트 탭)에만 들어간다 */
 export type ViewMessage =
   | { index: number; type: 'user'; text: string }
   | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; links?: { label: string; url: string }[]; via?: string }
   | { index: number; type: 'notice'; text: string; tone?: 'warn' | 'err' }
-  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string; until?: number; left?: number; wait?: number }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean>; submitLabel?: string; formError?: { kind: 'check' | 'system'; text: string }; checking?: boolean; remote?: Record<string, RemoteView>; closedBy?: FormClosedBy }
+  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string; until?: number; left?: number; wait?: number }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean>; submitLabel?: string; formError?: { kind: 'check' | 'system'; text: string }; checking?: boolean; remote?: Record<string, RemoteView>; address?: Record<string, AddressView>; closedBy?: FormClosedBy }
   /**
    * 목록 — 항목마다 그린 카드(정리된 나무)와 범위를 묶은 CSS(scope 는 목록 상자의 data-lst 값). 원래 항목 값은 내보내지 않는다(틀에 쓴 것만 보인다).
    * fold 는 처음에 보일 개수이자 「더보기」로 더 펼칠 개수(0 이면 접지 않음), names 는 항목마다 읽히는 이름, links 는 pick 이 link 일 때 항목마다 열 주소(없으면 빈 값).
@@ -201,6 +207,13 @@ async function applyInput(s: Session, input: Input): Promise<void> {
       if (!f.source) throw new NotApplicable(`「${input.field}」는 보기를 API 로 불러오는 항목이 아닙니다.`);
       await loadOptions(s, mi, f.key, input.values); return;
     }
+    case 'form_address': {
+      const { mi, fields } = waitingForm();
+      const f = fields.find((x) => x.key === input.field);
+      if (!f) throw new NotApplicable(`「${input.field}」는 이 폼의 항목이 아닙니다.`);
+      if (!f.search) throw new NotApplicable(`「${input.field}」는 주소 찾기를 쓰는 항목이 아닙니다.`);
+      await searchAddress(s, mi, f.key, input.query); return;
+    }
     case 'send_code': {
       const { m, mi, fields } = waitingForm();
       verifyField(fields, input.field);
@@ -299,7 +312,13 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
             state: e.state, ...(e.state === 'ok' ? { choices: e.rows.map(({ value, label }) => ({ value, label })) } : {}), ...(e.text ? { text: e.text } : {}), for: e.for, ...(e.final ? { retry: false as const } : {}),
           }])),
         } : {};
-        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), fields, values: m.done && !debug ? {} : m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}), ...formError, ...(spec.check ? { checking: true } : {}), ...remote, ...(m.done && m.closed ? { closedBy: m.closed } : {}) });
+        // 주소 찾기 — 끝나지 않은 폼에만
+        const address = !m.done && m.remote?.addr && Object.keys(m.remote.addr).length ? {
+          address: Object.fromEntries(Object.entries(m.remote.addr).map(([k, e]): [string, AddressView] => [k, {
+            state: e.state, ...(e.state === 'ok' ? { rows: e.rows } : {}), ...(e.text ? { text: e.text } : {}), ...(e.final ? { retry: false as const } : {}),
+          }])),
+        } : {};
+        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), fields, values: m.done && !debug ? {} : m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}), ...formError, ...(spec.check ? { checking: true } : {}), ...remote, ...address, ...(m.done && m.closed ? { closedBy: m.closed } : {}) });
         return;
       }
     });
