@@ -276,7 +276,7 @@ test('모양이 틀린 입력은 422 와 이유를 돌려준다', async () => {
   const noText = await app.inject({ method: 'POST', url: `/v1/sessions/${t.id}/input`, payload: { type: 'text' } });
 
   assert.equal(unknown.statusCode, 422);
-  assert.deepEqual(unknown.json().errors, ['type 은 text · choice · form · form_step · form_exit · form_options · send_code · check_code · pick 중 하나여야 합니다.']);
+  assert.deepEqual(unknown.json().errors, ['type 은 text · choice · form · form_step · form_exit · form_options · form_address · send_code · check_code · pick 중 하나여야 합니다.']);
   assert.deepEqual(noText.json().errors, ['text 에 보낼 말을 넣어 주세요.']);
 });
 

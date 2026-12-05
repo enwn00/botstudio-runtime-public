@@ -1323,7 +1323,23 @@
                                     "label": "이용일",
                                     "type": "date",
                                     "required": true,
-                                    "visible": null
+                                    "visible": null,
+                                    "parent": "branch",
+                                    "source": {
+                                        "tool": "sample_dates",
+                                        "inputs": {
+                                            "지점": "branch"
+                                        },
+                                        "list": "dates",
+                                        "value": "date",
+                                        "label": "",
+                                        "emptyText": "이 지점은 6주 안에 예약할 수 있는 날이 없어요. 다른 지점을 골라 주세요.",
+                                        "ok": {
+                                            "path": "result",
+                                            "value": "OK"
+                                        },
+                                        "dateFormat": "YYYY.MM.DD"
+                                    }
                                 },
                                 {
                                     "key": "want_time",
@@ -1689,6 +1705,16 @@
                         },
                         "x": 1140,
                         "y": 200
+                    },
+                    {
+                        "id": "nb7",
+                        "type": "message",
+                        "title": "버튼으로 다시",
+                        "cfg": {
+                            "text": "죄송해요, 그 부분은 제가 정확히 안내해 드리기 어려워요. 아래에서 골라 주시거나 「상담사」라고 하시면 연결해 드릴게요."
+                        },
+                        "x": 1140,
+                        "y": 380
                     }
                 ],
                 "edges": [
@@ -1732,7 +1758,13 @@
                         "id": "eb7",
                         "from": "nb4",
                         "port": "그 외",
-                        "to": "nb6"
+                        "to": "nb7"
+                    },
+                    {
+                        "id": "eb8",
+                        "from": "nb7",
+                        "port": "다음",
+                        "to": "nb4"
                     }
                 ]
             }
@@ -1917,7 +1949,15 @@
                                     "type": "address",
                                     "required": false,
                                     "mask": "address",
-                                    "visible": null
+                                    "visible": null,
+                                    "search": {
+                                        "tool": "sample_address",
+                                        "input": "검색어",
+                                        "list": "results",
+                                        "road": "road",
+                                        "zip": "zip",
+                                        "sub": "jibun"
+                                    }
                                 },
                                 {
                                     "key": "agree",
@@ -2375,7 +2415,13 @@
                                         "list": "branches",
                                         "value": "code",
                                         "label": "name",
-                                        "emptyText": "이 지역에는 아직 지점이 없어요. 다른 지역을 골라 주세요."
+                                        "emptyText": "이 지역에는 아직 지점이 없어요. 다른 지역을 골라 주세요.",
+                                        "keep": [
+                                            {
+                                                "path": "tel",
+                                                "key": "coupon_branch_tel"
+                                            }
+                                        ]
                                     }
                                 }
                             ],
@@ -2412,7 +2458,7 @@
                         "type": "message",
                         "title": "등록 안내",
                         "cfg": {
-                            "text": "「{coupon_name}」 쿠폰을 {coupon_branch_label}에 등록했어요. {coupon_until}까지 쓸 수 있어요."
+                            "text": "「{coupon_name}」 쿠폰을 {coupon_branch_label}에 등록했어요. {coupon_until}까지 쓸 수 있어요. 지점 문의는 {coupon_branch_tel}로 해 주세요."
                         },
                         "x": 580,
                         "y": 40

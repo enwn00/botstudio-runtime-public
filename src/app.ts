@@ -5,14 +5,14 @@ import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { apply, classifyTexts, handedOff, NotApplicable, previewNode, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
 import { maskForModel } from './knowledge/text.ts';
 import { sampleHttp, withBot, toolHttp } from './engine/context.ts';
-import { partById } from './engine/catalog.ts';
+import { apiToolOf, mapOutputs, partById, requestTool } from './engine/catalog.ts';
 import { FORM_LIMITS, formSpec } from './engine/form.ts';
 import type { GNode } from './engine/types.ts';
 import { CODE_DELIVERY, CODE_TTL_MS, setHashKey, setToolHosts } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
-import { probeOptions, takeRanNodes, type Session } from './engine/engine.ts';
+import { bodyShown, probeAddress, probeOptions, takeRanNodes, type Session } from './engine/engine.ts';
 import { mediaTarget, openMedia, setMediaKey } from './fetch/media.ts';
 import { FetchError, setPrivateHosts } from './fetch/safe-fetch.ts';
 import { setWebHosts } from './fetch/page.ts';
@@ -72,7 +72,7 @@ const STATS_SESSIONS = 1000;
 const MAX_STATS_DAYS = 90;
 /** 릴리스 · 미리보기 스냅샷의 최대 크기 — 지식 문서 조각이 실린다 */
 const RELEASE_BODY_LIMIT = 20 * 1024 * 1024;
-const INPUT_TYPES = 'text · choice · form · form_step · form_exit · form_options · send_code · check_code · pick';
+const INPUT_TYPES = 'text · choice · form · form_step · form_exit · form_options · form_address · send_code · check_code · pick';
 
 const fail = (reply: FastifyReply, status: number, message: string, errors?: string[]) => reply.code(status).send({ message, ...(errors ? { errors } : {}) });
 
@@ -133,6 +133,15 @@ export function parseInput(body: unknown): Input | string[] {
       if (field === null || !/^[a-z][a-z0-9_]{0,40}$/.test(field)) return ['field 에 항목의 저장 이름(영문 소문자 · 숫자 · 밑줄 41자까지)을 넣어 주세요.'];
       const values = formValuesOf(fields.values ?? {});
       return Array.isArray(values) ? values : { type: 'form_options', field, values };
+    }
+    case 'form_address': {
+      // 주소 찾기 — 주소 항목 저장 이름과 검색어(검색어는 어디에도 남기지 않는다)
+      const field = textOf('field');
+      const query = textOf('query');
+      if (field === null || !/^[a-z][a-z0-9_]{0,40}$/.test(field)) return ['field 에 항목의 저장 이름(영문 소문자 · 숫자 · 밑줄 41자까지)을 넣어 주세요.'];
+      if (query === null) return ['query 에 찾을 주소(도로명 · 건물 이름)를 넣어 주세요.'];
+      if ([...query].length > FORM_LIMITS.addressQuery) return tooLong(`검색어는 ${FORM_LIMITS.addressQuery}자까지 보낼 수 있습니다.`);
+      return { type: 'form_address', field, query };
     }
     case 'form_exit':
       return { type: 'form_exit' };
@@ -375,6 +384,13 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
         const miss = part.inputs.find((i) => i.req && !given[i.label]);
         if (miss) return fail(reply, 422, `필수 입력 「${miss.label}」에 시험 값을 넣어 주세요.`);
         try {
+          // 등록 도구 · 예시 API 도구는 받은 응답도 함께(가린 값, 8KB — 관리자가 경로를 눌러 넣는다)
+          const api = apiToolOf(part.id);
+          if (api) {
+            const res = await requestTool(api.tool, given, api.sample ? sampleHttp : toolHttp);
+            const out = mapOutputs(api.tool, res);
+            return { result: out.result, vars: out.vars, ...bodyShown(res) };
+          }
           const out = await part.call(given, part.sample ? sampleHttp : toolHttp);
           return { result: out.result, vars: out.vars };
         } catch (error) {
@@ -389,12 +405,26 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const errors = snapshotErrors(body.snapshot, { preview: true });
       if (errors.length) return fail(reply, 422, '미리보기 스냅샷의 모양이 맞지 않습니다.', errors);
       const field = typeof body.field === 'object' && body.field !== null && !Array.isArray(body.field) ? body.field as Record<string, unknown> : null;
-      const src = field ? formSpec({ fields: [field] }).fields[0]?.source : null;
+      const spec = field ? formSpec({ fields: [field] }).fields[0] : null, src = spec?.source;
       if (!src || !src.tool) return fail(reply, 422, 'field 는 보기를 API 로 불러오는 항목 설정이어야 합니다({ source: { tool, list, value, label } }).');
       if (!src.value) return fail(reply, 422, '저장값 경로(source.value)를 적어 주세요.');
       const given = typeof body.inputs === 'object' && body.inputs !== null && !Array.isArray(body.inputs) ? body.inputs as Record<string, unknown> : {};
       const inputs = Object.fromEntries(Object.entries(given).filter(([, v]) => typeof v === 'string' || typeof v === 'number').map(([k, v]) => [k, String(v).slice(0, FORM_LIMITS.value)]));
-      return withBot(toBot(body.snapshot as Snapshot), () => probeOptions(src, inputs, body.fetch === false));
+      return withBot(toBot(body.snapshot as Snapshot), () => probeOptions(src, inputs, body.fetch === false, spec?.type === 'date'));
+    });
+
+    // 주소 찾기 시험 호출 — 입력 폼 설정 창의 주소 찾기 [시험 호출]. 항목 설정(field — 저장하기 전의 것)과 검색어로 찾아 본다. 저장 · 횟수 셈 없음
+    internal.post('/preview/address', { bodyLimit: RELEASE_BODY_LIMIT }, async (request, reply) => {
+      const body = bodyOf(request.body);
+      const errors = snapshotErrors(body.snapshot, { preview: true });
+      if (errors.length) return fail(reply, 422, '미리보기 스냅샷의 모양이 맞지 않습니다.', errors);
+      const field = typeof body.field === 'object' && body.field !== null && !Array.isArray(body.field) ? body.field as Record<string, unknown> : null;
+      const search = field ? formSpec({ fields: [field] }).fields[0]?.search : null;
+      if (!search || !search.tool || !search.input) return fail(reply, 422, 'field 는 주소 찾기 도구가 있는 주소 항목 설정이어야 합니다({ search: { tool, input, list, road } }).');
+      if (!search.road) return fail(reply, 422, '기본주소 경로(search.road)를 적어 주세요.');
+      const query = typeof body.query === 'string' ? body.query.trim() : '';
+      if ([...query].length < 2 || [...query].length > FORM_LIMITS.addressQuery) return fail(reply, 422, `query 에 2~${FORM_LIMITS.addressQuery}자의 검색어를 넣어 주세요.`);
+      return withBot(toBot(body.snapshot as Snapshot), () => probeAddress(search, query, body.fetch === false));
     });
 
     // 검색 시험 — 관리자 지식 화면. 찾은 조각(뜻 · 낱말 · 섞은 점수)과 만든 답을 함께 돌려준다
