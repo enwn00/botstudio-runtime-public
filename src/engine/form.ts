@@ -12,7 +12,7 @@ export const FORM_LIMITS = {
   value: 500, values: 50, valueBytes: 16 * 1024, digits: 30, address: 200, tries: 10, ttlMin: 10, resendSec: 300,
   checkInputs: 20, checkMap: 10, checkPath: 100, checkText: 200, checkTries: 10, checkCalls: 15,
   sourceInputs: 10, sourcePath: 100, remoteCalls: 30, remoteRows: 100, remoteText: 100, remoteTtlMs: 600_000, emptyText: 60,
-  keep: 10, keepValue: 500,
+  keep: 10, keepValue: 500, remoteDates: 366, addressQuery: 60, addressRows: 20,
 } as const;
 /** 저장 이름 — 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄 41자까지(다른 노드의 저장 이름과 같은 규칙) */
 export const FIELD_KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;
@@ -20,6 +20,10 @@ export const FORM_FIELD_TYPES = ['radio', 'select', 'text', 'number', 'date', 't
 export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
 /** 보기 안에서 고르는 항목 */
 export const PICK_TYPES: readonly string[] = ['radio', 'select'];
+/** API 로 고를 값을 불러올 수 있는 항목 — 선택 항목(보기)과 날짜(고를 수 있는 날) */
+export const SOURCE_TYPES: readonly string[] = [...PICK_TYPES, 'date'];
+/** API 날짜의 받은 값 형식 — 비우면 YYYY-MM-DD */
+export const DATE_FORMATS = ['YYYY-MM-DD', 'YYYYMMDD', 'YYYY.MM.DD', 'YYYY/MM/DD'] as const;
 /** 항목 유형마다 고를 수 있는 마스킹 — 보기에서 고르는 항목은 정해진 값만 저장하므로 없다. 휴대폰 인증 · 사업자등록번호는 늘 가린다 */
 export const MASKS_BY_TYPE: Record<string, readonly string[]> = {
   text: MASK_TYPES, number: ['phone', 'birth', 'card', 'account', 'bizno'], date: ['birth'], address: ['address'],
@@ -52,6 +56,24 @@ export interface ChoiceSource {
   ok: { path: string; value: string } | null;
   /** 함께 저장할 값 — 고른 줄 안의 경로 값을 key 이름의 변수로(제출 때 서버가 다시 꺼낸다) */
   keep: { path: string; key: string }[];
+  /** 날짜 항목만: value 경로 값의 형식(DATE_FORMATS) — 비우면 YYYY-MM-DD */
+  dateFormat: string;
+}
+/** API 날짜가 0건일 때의 기본 문구 */
+export const DATE_EMPTY_TEXT = '고를 수 있는 날짜가 없어요.';
+/**
+ * 주소 찾기 — 주소 항목에서 등록 API 도구(예시 API 도구 포함)로 검색어를 보내 주소를 찾는다(form_address 입력). 고른 결과는 다시 검증하지 않는다.
+ * 실제 주소 API 는 키를 넣은 등록 도구로 만들어 tool 에 고르면 붙는다
+ */
+export interface AddressSearch {
+  tool: string;
+  /** 검색어를 넣을 도구 입력 이름 */
+  input: string;
+  /** 결과 배열 경로 — 비우면 응답 전체 */
+  list: string;
+  /** 줄 안 기본주소(도로명) · 우편번호 · 보조 표시(지번) 경로 */
+  road: string; zip: string; sub: string;
+  ok: { path: string; value: string } | null;
 }
 /** 선택지를 불러왔는데 0건일 때의 기본 문구 */
 export const EMPTY_TEXT = '고를 수 있는 항목이 없어요.';
@@ -78,8 +100,10 @@ export interface FormField {
   /** 선택 버튼 배치 — 0 이면 자동 */
   columns: number;
   verify: { tries: number; ttlMin: number; resendSec: number };
-  /** 보기를 API 로 불러온다 — 있으면 choices 는 비어 있고 늘 {key}_label 을 만든다 */
+  /** 보기를 API 로 불러온다 — 있으면 choices 는 비어 있고 늘 {key}_label 을 만든다(날짜는 고를 수 있는 날을 불러오고 _label 은 없다) */
   source: ChoiceSource | null;
+  /** 주소 항목만: 주소 찾기 — 없으면 세 칸 직접 입력 */
+  search: AddressSearch | null;
 }
 /**
  * 제출 시 검증 — 확인 버튼을 누르면(항목 검사를 다 통과한 뒤) 등록 API 도구를 부른다.
@@ -122,7 +146,14 @@ function readSource(v: unknown): ChoiceSource | null {
     list: str(o.list), value: str(o.value), label: str(o.label), emptyText: str(o.emptyText),
     ok: readOk(o.ok),
     keep: (Array.isArray(o.keep) ? o.keep : []).map(obj).map((m) => ({ path: str(m.path), key: str(m.key) })),
+    dateFormat: str(o.dateFormat),
   };
+}
+/** 주소 찾기 설정을 한 모양으로 — 칸이 객체가 아니면 없음(도구를 비워도 있음 — 저장 검사가 알린다) */
+function readSearch(v: unknown): AddressSearch | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  return { tool: str(o.tool), input: str(o.input), list: str(o.list), road: str(o.road), zip: str(o.zip), sub: str(o.sub), ok: readOk(o.ok) };
 }
 /** 성공 조건 — 경로 · 값이 둘 다 비면 없음(옛 설정과 같다) */
 function readOk(v: unknown): { path: string; value: string } | null {
@@ -154,6 +185,7 @@ function readField(f: Record<string, unknown>): FormField {
     columns: int(f.columns, 1, 4, 0),
     verify: { tries: int(vf.tries, 1, FORM_LIMITS.tries, VERIFY_DEFAULTS.tries), ttlMin: int(vf.ttlMin, 1, FORM_LIMITS.ttlMin, VERIFY_DEFAULTS.ttlMin), resendSec: int(vf.resendSec, 0, FORM_LIMITS.resendSec, VERIFY_DEFAULTS.resendSec) },
     source,
+    search: readSearch(f.search),
   };
 }
 
@@ -264,6 +296,7 @@ export function formCfgErrors(c: Cfg, T: string): string[] {
       }
     } else if (f.choices.some((o) => o.parent)) out.push(`${T} 「${label}」의 보기에 상위값이 있는데 상위 항목을 고르지 않았습니다`);
     if (f.source) out.push(...sourceErrors(f, i, spec.fields, T));
+    if (f.search) out.push(...searchErrors(f, T));
     if (r.columns !== undefined && f.columns === 0) out.push(`${T} 「${label}」의 버튼 배치는 한 줄에 1~4개입니다`);
     // 유형별 값
     if (r.maxLength !== undefined && (typeof r.maxLength !== 'number' || f.maxLength !== r.maxLength)) out.push(`${T} 「${label}」의 최대 글자 수는 1~${L.value}입니다`);
@@ -290,7 +323,7 @@ export function formCfgErrors(c: Cfg, T: string): string[] {
 function sourceErrors(f: FormField, i: number, fields: FormField[], T: string): string[] {
   const L = FORM_LIMITS, k = f.source!, label = f.label, out: string[] = [];
   const keys = fields.map((x) => x.key);
-  if (!PICK_TYPES.includes(f.type)) out.push(`${T} 「${label}」은 선택 항목만 보기를 API 로 불러올 수 있습니다`);
+  if (!SOURCE_TYPES.includes(f.type)) out.push(`${T} 「${label}」은 선택 · 날짜 항목만 API 로 불러올 수 있습니다`);
   if (!k.tool) out.push(`${T} 「${label}」의 API 도구를 골라 주세요`);
   const inputs = Object.values(k.inputs);
   if (inputs.length > L.sourceInputs || inputs.some((v) => !FIELD_KEY_RE.test(v))) out.push(`${T} 「${label}」의 API 입력은 ${L.sourceInputs}개까지이고 항목 · 변수 이름만 넣을 수 있습니다`);
@@ -307,6 +340,19 @@ function sourceErrors(f: FormField, i: number, fields: FormField[], T: string): 
     if (!x.path) out.push(`${T} 「${label}」에서 함께 저장할 값 「${x.key}」의 경로가 비어 있습니다`);
     if (!FIELD_KEY_RE.test(x.key) || x.key.startsWith('sys_')) out.push(`${T} 「${label}」에서 함께 저장할 이름 「${x.key}」은 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄이어야 합니다(sys_ 제외)`);
   });
+  if (f.type === 'date' && k.dateFormat && !(DATE_FORMATS as readonly string[]).includes(k.dateFormat)) out.push(`${T} 「${label}」의 날짜 형식은 ${DATE_FORMATS.join(' · ')} 중 하나여야 합니다`);
+  return out;
+}
+
+/** 주소 찾기의 저장 규칙 — 도구가 봇에 있는지 · 검색어 입력이 도구에 있는지는 문제 탭(rules.ts)이 본다 */
+function searchErrors(f: FormField, T: string): string[] {
+  const L = FORM_LIMITS, k = f.search!, label = f.label, out: string[] = [];
+  if (f.type !== 'address') out.push(`${T} 「${label}」은 주소 항목만 주소 찾기를 쓸 수 있습니다`);
+  if (!k.tool) out.push(`${T} 「${label}」의 주소 찾기 도구를 골라 주세요`);
+  if (!k.input || k.input.length > L.sourcePath) out.push(`${T} 「${label}」의 주소 찾기 검색어를 넣을 도구 입력을 골라 주세요`);
+  if (!k.road || [k.list, k.road, k.zip, k.sub, k.ok?.path ?? ''].some((x) => x && (x.length > L.sourcePath || !CHECK_PATH_RE.test(x)))) out.push(`${T} 「${label}」의 주소 찾기 응답 경로는 점으로 이은 영문 · 숫자 · 밑줄 ${L.sourcePath}자까지입니다(예: results.road)`);
+  if (k.ok && !k.ok.value) out.push(`${T} 「${label}」의 주소 찾기 성공 조건 값을 적어 주세요(경로를 비우면 2xx 이고 목록이 배열이면 성공)`);
+  if (k.ok && k.ok.value.length > L.sourcePath) out.push(`${T} 「${label}」의 주소 찾기 성공 조건 값은 ${L.sourcePath}자까지입니다`);
   return out;
 }
 
