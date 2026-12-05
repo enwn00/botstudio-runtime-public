@@ -10,7 +10,7 @@ import type { Cfg } from './types.ts';
 export const FORM_LIMITS = {
   fields: 30, title: 100, desc: 500, label: 40, hint: 60, submitLabel: 20, options: 100, option: 100, cfgBytes: 60 * 1024,
   value: 500, values: 50, valueBytes: 16 * 1024, digits: 30, address: 200, tries: 10, ttlMin: 10, resendSec: 300,
-  checkInputs: 20, checkMap: 10, checkPath: 100, checkText: 200, checkTries: 10, checkCalls: 15,
+  checkInputs: 20, checkMap: 10, checkPath: 100, checkText: 200, checkTries: 10, checkCalls: 15, steps: 5, stepTitle: 40, stepDesc: 200,
   sourceInputs: 10, sourcePath: 100, remoteCalls: 30, remoteRows: 100, remoteText: 100, remoteTtlMs: 600_000, emptyText: 60,
 } as const;
 /** 저장 이름 — 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄 41자까지(다른 노드의 저장 이름과 같은 규칙) */
@@ -104,7 +104,10 @@ export const CHECK_DEFAULTS = { maxTries: 5, failText: '입력한 내용을 확�
 /** 응답 경로 — 점으로 이은 영문 · 숫자 · 밑줄 · 하이픈(목록 칸 · 도구 출력과 같은 꼴) */
 export const CHECK_PATH_RE = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 
-export interface FormSpec { title: string; desc: string; submitLabel: string; echo: boolean; display: 'card' | 'sheet'; open: 'button' | 'auto'; fields: FormField[]; check: FormCheck | null }
+/** 단계형 시트의 한 단계 — keys 는 이 단계 항목의 저장 이름, check 는 [다음] 때 부르는 단계 검증(제출 시 검증과 같은 모양) */
+export interface FormStep { title: string; desc: string; keys: string[]; check: FormCheck | null }
+/** steps 는 시트일 때만 읽는다(카드면 빈 배열 — 단계 없는 폼) */
+export interface FormSpec { title: string; desc: string; submitLabel: string; echo: boolean; display: 'card' | 'sheet'; open: 'button' | 'auto'; fields: FormField[]; check: FormCheck | null; steps: FormStep[] }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 const int = (v: unknown, min: number, max: number, fallback: number): number => (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : fallback);
@@ -166,17 +169,37 @@ function readCheck(v: unknown): FormCheck | null {
   };
 }
 
+/** 단계 목록을 한 모양으로 — 객체가 아닌 줄은 버리고 5개까지 */
+function readSteps(v: unknown): FormStep[] {
+  return (Array.isArray(v) ? v : []).filter((x: unknown) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, FORM_LIMITS.steps).map((x) => {
+    const o = x as Record<string, unknown>;
+    return { title: str(o.title), desc: str(o.desc), keys: (Array.isArray(o.keys) ? o.keys : []).map(str).filter(Boolean), check: readCheck(o.check) };
+  });
+}
+
 /** 폼 설정을 한 모양으로 — 모양이 틀린 칸은 빈 값 · 기본값으로 읽는다(검사는 formCfgErrors 가 따로 알린다) */
 export function formSpec(c: Cfg): FormSpec {
   const fields = (Array.isArray(c.fields) ? c.fields : []).filter((f: unknown) => f && typeof f === 'object').map(readField);
-  return { title: str(c.title), desc: str(c.desc), submitLabel: str(c.submitLabel), echo: c.echo !== false, display: c.display === 'sheet' ? 'sheet' : 'card', open: c.open === 'auto' ? 'auto' : 'button', fields, check: readCheck(c.check) };
+  return { title: str(c.title), desc: str(c.desc), submitLabel: str(c.submitLabel), echo: c.echo !== false, display: c.display === 'sheet' ? 'sheet' : 'card', open: c.open === 'auto' ? 'auto' : 'button', fields, check: readCheck(c.check), steps: c.display === 'sheet' ? readSteps(c.steps) : [] };
 }
 
 /** 폼이 낼 수 있는 출구 — 휴대폰 인증이 있으면 「인증 3회 실패」, 제출 시 검증이 있으면 「검증 실패」 */
 export function formPorts(c: Cfg): string[] {
   const spec = formSpec(c);
-  return ['완료', ...(spec.fields.some((f) => f.type === 'phone_verify') ? ['인증 3회 실패'] : []), ...(spec.check ? ['검증 실패'] : []), '나가기'];
+  return ['완료', ...(spec.fields.some((f) => f.type === 'phone_verify') ? ['인증 3회 실패'] : []), ...(spec.check || spec.steps.some((st) => st.check) ? ['검증 실패'] : []), '나가기'];
 }
+
+/** 항목 저장 이름 → 단계 번호(0부터). 어느 단계에도 없는 항목은 마지막 단계(만드는 중 — 공개 규칙이 막는다). 단계가 없으면 빈 표 */
+export function stepOfKeys(spec: Pick<FormSpec, 'fields' | 'steps'>): Map<string, number> {
+  const at = new Map<string, number>();
+  if (!spec.steps.length) return at;
+  spec.steps.forEach((st, i) => st.keys.forEach((k) => { if (!at.has(k)) at.set(k, i); }));
+  spec.fields.forEach((f) => { if (!at.has(f.key)) at.set(f.key, spec.steps.length - 1); });
+  return at;
+}
+
+/** 단계 검증이 받을 값 가운데 이 폼 항목을 고쳐 넣는 것(글자 · 숫자 항목) — 변수로 따로 만들지 않는다 */
+export const STEP_ADJUST_TYPES: readonly string[] = ['text', 'number'];
 
 /** 선택지를 불러올 때 쓰는 이 폼의 항목(앞 항목의 저장 이름) — 화면이 「다 찼나」를 판정한다. 대화 변수 이름은 넣지 않는다 */
 export function remoteInputs(f: Pick<FormField, 'source' | 'parent'>, fields: Pick<FormField, 'key'>[]): string[] {
@@ -202,7 +225,11 @@ export const derivedKeys = (f: Pick<FormField, 'key' | 'type'> & Partial<Pick<Fo
   derivedVars({ labeled: false, keepRaw: false, mask: '', ...f }).map((d) => d.key);
 
 /** 제출 시 검증이 통과하면 만드는 변수 */
-export const checkVars = (spec: Pick<FormSpec, 'check'>): { key: string; label: string }[] => (spec.check?.map ?? []).filter((m) => m.key).map((m) => ({ key: m.key, label: `검증 응답 ${m.path}` }));
+export const checkVars = (spec: Pick<FormSpec, 'check'> & Partial<Pick<FormSpec, 'steps' | 'fields'>>): { key: string; label: string }[] => {
+  const own = new Set((spec.fields ?? []).map((f) => f.key));
+  const steps = (spec.steps ?? []).flatMap((st, i) => (st.check?.map ?? []).filter((m) => m.key && !own.has(m.key)).map((m) => ({ key: m.key, label: `${i + 1}단계 검증 응답 ${m.path}` })));
+  return [...steps, ...(spec.check?.map ?? []).filter((m) => m.key).map((m) => ({ key: m.key, label: `검증 응답 ${m.path}` }))];
+};
 
 /** 화면이 내도 되는 값의 열쇠 — 항목 열쇠와 주소의 상세 · 우편번호 칸 */
 export const inputKeys = (fields: FormField[]): string[] => fields.flatMap((f) => (f.type === 'address' ? [f.key, `${f.key}_detail`, `${f.key}_zip`] : [f.key]));
@@ -271,7 +298,8 @@ export function formCfgErrors(c: Cfg, T: string): string[] {
     if (f.visible?.op === 'in' && !(f.visible.values ?? []).length) out.push(`${T} 「${label}」의 보이는 조건에 값을 하나 이상 골라 주세요`);
   });
   if (spec.fields.filter((f) => f.type === 'phone_verify').length > 1) out.push(`${T}: 휴대폰 인증 항목은 하나만 둘 수 있습니다`);
-  out.push(...checkErrors(c, spec, made, T));
+  out.push(...checkErrors(c.check, spec.check, spec, made, T));
+  out.push(...stepErrors(c, spec, made, T));
   if (new TextEncoder().encode(JSON.stringify(c)).length > L.cfgBytes) out.push(`${T}: 입력 폼 설정이 ${L.cfgBytes / 1024}KB 를 넘습니다`);
   return out;
 }
@@ -294,32 +322,72 @@ function sourceErrors(f: FormField, i: number, fields: FormField[], T: string): 
 }
 
 /** 제출 시 검증의 저장 규칙 — 모양 · 상한 · 이름(변수로 받을 이름은 항목이 만드는 이름과 겹치지 않게). 도구가 있는지 · 필수 입력은 봇의 도구 목록을 아는 문제 탭(rules.ts)이 본다 */
-function checkErrors(c: Cfg, spec: FormSpec, made: string[], T: string): string[] {
+function checkErrors(r: unknown, k: FormCheck | null, spec: FormSpec, made: string[], T: string, W = '제출 시 검증', skipMap: string[] = [], fieldIn?: string[]): string[] {
   const L = FORM_LIMITS;
   const out: string[] = [];
-  const r = c.check;
   if (r === undefined || r === null) return out;
-  if (typeof r !== 'object' || Array.isArray(r)) return [`${T}: 제출 시 검증 설정의 모양이 맞지 않습니다`];
-  const k = spec.check;
+  if (typeof r !== 'object' || Array.isArray(r)) return [`${T}: ${W} 설정의 모양이 맞지 않습니다`];
   if (!k) return out;
   const inputs = Object.entries(k.inputs);
-  if (inputs.length > L.checkInputs) out.push(`${T}: 제출 시 검증의 입력은 ${L.checkInputs}개까지입니다`);
-  if (inputs.some(([, v]) => !FIELD_KEY_RE.test(v))) out.push(`${T}: 제출 시 검증의 입력에는 항목 · 변수 이름만 넣을 수 있습니다`);
+  if (inputs.length > L.checkInputs) out.push(`${T}: ${W}의 입력은 ${L.checkInputs}개까지입니다`);
+  if (inputs.some(([, v]) => !FIELD_KEY_RE.test(v))) out.push(`${T}: ${W}의 입력에는 항목 · 변수 이름만 넣을 수 있습니다`);
   const paths = [k.pass.path, k.messagePath, ...k.map.map((m) => m.path)].filter(Boolean);
-  if (paths.some((p) => p.length > L.checkPath || !CHECK_PATH_RE.test(p))) out.push(`${T}: 제출 시 검증의 응답 경로는 점으로 이은 영문 · 숫자 · 밑줄 ${L.checkPath}자까지입니다(예: result.code)`);
-  if (k.pass.path && !k.pass.value) out.push(`${T}: 제출 시 검증의 통과 값을 적어 주세요(경로를 비우면 2xx 응답이면 통과)`);
-  if (k.pass.value.length > L.checkPath) out.push(`${T}: 제출 시 검증의 통과 값은 ${L.checkPath}자까지입니다`);
-  if (k.failText.length > L.checkText) out.push(`${T}: 제출 시 검증의 실패 문구는 ${L.checkText}자까지입니다`);
-  if (k.map.length > L.checkMap) out.push(`${T}: 제출 시 검증에서 받을 변수는 ${L.checkMap}개까지입니다`);
+  if (paths.some((p) => p.length > L.checkPath || !CHECK_PATH_RE.test(p))) out.push(`${T}: ${W}의 응답 경로는 점으로 이은 영문 · 숫자 · 밑줄 ${L.checkPath}자까지입니다(예: result.code)`);
+  if (k.pass.path && !k.pass.value) out.push(`${T}: ${W}의 통과 값을 적어 주세요(경로를 비우면 2xx 응답이면 통과)`);
+  if (k.pass.value.length > L.checkPath) out.push(`${T}: ${W}의 통과 값은 ${L.checkPath}자까지입니다`);
+  if (k.failText.length > L.checkText) out.push(`${T}: ${W}의 실패 문구는 ${L.checkText}자까지입니다`);
+  if (k.map.length > L.checkMap) out.push(`${T}: ${W}에서 받을 변수는 ${L.checkMap}개까지입니다`);
   k.map.forEach((m) => {
-    if (!m.path) out.push(`${T}: 제출 시 검증에서 받을 변수 「${m.key}」의 응답 경로가 비어 있습니다`);
-    if (!FIELD_KEY_RE.test(m.key) || m.key.startsWith('sys_')) out.push(`${T}: 제출 시 검증에서 받을 변수 이름 「${m.key}」은 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄이어야 합니다(sys_ 제외)`);
+    if (!m.path) out.push(`${T}: ${W}에서 받을 변수 「${m.key}」의 응답 경로가 비어 있습니다`);
+    if (!FIELD_KEY_RE.test(m.key) || m.key.startsWith('sys_')) out.push(`${T}: ${W}에서 받을 변수 이름 「${m.key}」은 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄이어야 합니다(sys_ 제외)`);
+    else if (skipMap.includes(m.key)) return;
     else if (made.includes(m.key)) out.push(`${T}의 저장 이름 「${m.key}」가 겹칩니다`);
     made.push(m.key);
   });
   const rr = r as Record<string, unknown>;
-  if (rr.maxTries !== undefined && rr.maxTries !== k.maxTries) out.push(`${T}: 제출 시 검증의 실패 횟수는 1~${L.checkTries}번입니다`);
-  if (k.field && !spec.fields.some((f) => f.key === k.field)) out.push(`${T}: 제출 시 검증의 실패 문구를 보일 항목 「${k.field}」이 이 폼에 없습니다`);
+  if (rr.maxTries !== undefined && rr.maxTries !== k.maxTries) out.push(`${T}: ${W}의 실패 횟수는 1~${L.checkTries}번입니다`);
+  if (k.field && !(fieldIn ?? spec.fields.map((f) => f.key)).includes(k.field)) out.push(`${T}: ${W}의 실패 문구를 보일 항목 「${k.field}」이 이 폼에 없습니다`);
+  return out;
+}
+
+/** 단계 정의의 저장 규칙 — 시트에서만, 5개까지, 항목은 한 단계에 · 폼 차례대로, 상위 항목 · 보이는 조건 · 단계 검증 입력은 같거나 앞 단계 */
+function stepErrors(c: Cfg, spec: FormSpec, made: string[], T: string): string[] {
+  const L = FORM_LIMITS, out: string[] = [];
+  if (c.steps === undefined || c.steps === null) return out;
+  const raw = Array.isArray(c.steps) ? c.steps : null;
+  if (!raw || raw.some((x: unknown) => !x || typeof x !== 'object' || Array.isArray(x))) return [`${T}: 단계 목록의 모양이 맞지 않습니다`];
+  if (!raw.length) return out;
+  if (c.display !== 'sheet') return [`${T}: 단계는 전체 화면 시트에서만 쓸 수 있습니다`];
+  if (raw.length > L.steps) out.push(`${T}: 단계는 ${L.steps}개까지입니다`);
+  const steps = spec.steps, keys = spec.fields.map((f) => f.key);
+  steps.forEach((st, i) => {
+    const n = i + 1;
+    if (st.title.length > L.stepTitle) out.push(`${T}: ${n}단계 제목은 ${L.stepTitle}자까지입니다`);
+    if (st.desc.length > L.stepDesc) out.push(`${T}: ${n}단계 안내는 ${L.stepDesc}자까지입니다`);
+    st.keys.filter((k) => !keys.includes(k)).forEach((k) => out.push(`${T}: ${n}단계의 항목 「${k}」가 이 폼에 없습니다`));
+    const at = st.keys.filter((k) => keys.includes(k)).map((k) => keys.indexOf(k));
+    if (at.some((x, j) => j > 0 && x <= at[j - 1])) out.push(`${T}: ${n}단계의 항목 차례가 폼 항목 차례와 다릅니다`);
+  });
+  spec.fields.forEach((f) => { if (steps.filter((st) => st.keys.includes(f.key)).length > 1) out.push(`${T} 「${f.label}」이 두 단계에 들어 있습니다`); });
+  const stepOf = stepOfKeys(spec);
+  spec.fields.forEach((f) => {
+    const mine = stepOf.get(f.key)!;
+    if (f.parent && stepOf.has(f.parent) && stepOf.get(f.parent)! > mine) out.push(`${T} 「${f.label}」의 상위 항목은 같거나 앞 단계여야 합니다`);
+    if (f.visible && stepOf.has(f.visible.target) && stepOf.get(f.visible.target)! > mine) out.push(`${T} 「${f.label}」의 보이는 조건은 같거나 앞 단계 항목만 쓸 수 있습니다`);
+  });
+  steps.forEach((st, i) => {
+    const n = i + 1, W = `${n}단계 검증`;
+    const rawCheck = (raw[i] as Record<string, unknown>).check;
+    const mineKeys = spec.fields.filter((f) => stepOf.get(f.key) === i).map((f) => f.key);
+    out.push(...checkErrors(rawCheck, st.check, spec, made, T, W, keys, mineKeys));
+    if (!st.check) return;
+    Object.entries(st.check.inputs).forEach(([input, v]) => { if (stepOf.has(v) && stepOf.get(v)! > i) out.push(`${T}: ${W}의 입력 「${input}」에는 같거나 앞 단계 항목만 넣을 수 있습니다`); });
+    st.check.map.forEach((m) => {
+      if (!keys.includes(m.key)) return;
+      const f = spec.fields[keys.indexOf(m.key)];
+      if (stepOf.get(m.key)! > i || !STEP_ADJUST_TYPES.includes(f.type)) out.push(`${T}: ${W}이 받을 값 「${m.key}」은 같거나 앞 단계의 글자 · 숫자 항목이어야 합니다`);
+    });
+  });
   return out;
 }
 
@@ -329,5 +397,11 @@ export function formPublishErrors(c: Cfg, T: string): string[] {
   const out: string[] = [];
   if (!spec.fields.length) out.push(`${T}에 입력 항목이 없습니다`);
   spec.fields.forEach((f) => { if (PICK_TYPES.includes(f.type) && !f.source && !f.choices.length) out.push(`${T} 「${f.label}」에 보기가 없습니다`); });
+  const keys = spec.fields.map((f) => f.key);
+  spec.steps.forEach((st, i) => {
+    if (!st.title.trim()) out.push(`${T}: ${i + 1}단계 제목을 적어 주세요`);
+    if (!st.keys.some((k) => keys.includes(k))) out.push(`${T}: ${i + 1}단계에 입력 항목이 없습니다`);
+  });
+  if (spec.steps.length) spec.fields.forEach((f) => { if (!spec.steps.some((st) => st.keys.includes(f.key))) out.push(`${T} 「${f.label}」의 단계를 골라 주세요`); });
   return out;
 }
