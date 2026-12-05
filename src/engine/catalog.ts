@@ -151,7 +151,7 @@ export const SAMPLE_TOOLS: ApiTool[] = [
     inputs: [{ label: '지역', req: true }], outputs: [{ key: 'branches', label: '지점 목록', type: 'list', path: 'branches', idPath: 'code', columns: [{ key: 'name', label: '지점' }] }],
   },
   {
-    id: 'sample_dates', name: '예시 · 예약 가능 날짜', desc: '지점의 예약 가능 날짜를 돌려줍니다(입력 폼의 API 날짜 예) — dates[].date(YYYY.MM.DD) · dates[].left. 내일부터 6주, 일요일 · 지점 쉬는 날 뺌. GN · SS · PG · NONE(0건) · ERROR(500) · TIMEOUT', method: 'GET', url: 'https://sample-api.invalid/dates?branch={지점}',
+    id: 'sample_dates', name: '예시 · 예약 가능 날짜', desc: '지점의 예약 가능 날짜를 돌려줍니다(입력 폼의 API 날짜 예) — dates[].date(YYYY.MM.DD) · dates[].left. 내일부터 6주, 일요일 · 지점 쉬는 날 뺌. GN · SS · PG · YD 또는 지점 이름(강남점 등) · NONE(0건) · ERROR(500) · TIMEOUT', method: 'GET', url: 'https://sample-api.invalid/dates?branch={지점}',
     inputs: [{ label: '지점', req: true }], outputs: [{ key: 'dates', label: '날짜 목록', type: 'list', path: 'dates', idPath: 'date', columns: [{ key: 'left', label: '남은 자리' }] }],
   },
   {

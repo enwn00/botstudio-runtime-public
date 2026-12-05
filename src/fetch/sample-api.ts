@@ -61,11 +61,13 @@ async function branches(region: string): Promise<{ status: number; data: unknown
 }
 
 /** 지점마다 쉬는 요일(0 일요일 ~ 6 토요일) — 일요일은 모두 쉰다. NONE 은 0건 예 */
-const CLOSED: Record<string, number[]> = { GN: [0], SS: [0, 6], PG: [0, 1], NONE: [0, 1, 2, 3, 4, 5, 6] };
+const CLOSED: Record<string, number[]> = { GN: [0], SS: [0, 6], PG: [0, 1], YD: [0, 6], NONE: [0, 1, 2, 3, 4, 5, 6] };
+/** 지점 이름도 받는다 — 보기를 직접 적은 지점 선택(예: 회의실 예약)을 그대로 이을 수 있게 */
+const BRANCH_NAMES: Record<string, string> = { 강남점: 'GN', 성수점: 'SS', 판교점: 'PG', 여의도점: 'YD' };
 
 /** 예약 가능 날짜 — 입력 폼의 API 날짜 예. 내일(한국 시각)부터 6주, 쉬는 요일을 뺀 날을 YYYY.MM.DD 로(날짜 형식 칸의 예) */
 async function dates(branch: string, now: Date): Promise<{ status: number; data: unknown }> {
-  const code = branch.trim().toUpperCase();
+  const code = BRANCH_NAMES[branch.trim()] ?? branch.trim().toUpperCase();
   if (code === 'TIMEOUT') {
     if (slowMs > 0) await new Promise((done) => setTimeout(done, slowMs));
     throw new FetchError('timeout', '예시 API: 시간 초과(흉내)');
