@@ -14,13 +14,15 @@ import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch } from './rules.ts';
 import { visibleOf, type Visible } from './cond.ts';
-import { EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, remoteInputs, type ChoiceSource, type FormCheck, type FormField } from './form.ts';
+import { EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, remoteInputs, stepOfKeys, type ChoiceSource, type FormCheck, type FormField, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
-import { CODE_DELIVERY, CODE_MAX_SENDS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, optionsKey, phoneKey, sampleHttp, toolHttp } from './context.ts';
+import { CODE_DELIVERY, CODE_MAX_SENDS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
 import type { Bot, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
 
+/** 검증 상태 — 업무 실패 횟수(tries) · 부른 횟수(calls) · 지금 보일 실패 문구(error: 업무 실패 check · 시스템 오류 system) */
+export interface CheckState { tries: number; calls: number; error?: { kind: 'check' | 'system'; text: string } }
 export interface Msg {
   who: 'me' | 'bot' | 'sys' | 'form' | 'list' | 'web';
   text?: string;
@@ -44,7 +46,13 @@ export interface Msg {
    */
   verify?: Record<string, { sent?: boolean; ok?: boolean; tries?: number; code?: string; to?: string; until?: number; sends?: number; shown?: string; at?: number }>;
   /** 입력 폼의 제출 시 검증 — 업무 실패 횟수(tries) · 부른 횟수(calls) · 지금 보일 실패 문구(error: 업무 실패 check · 시스템 오류 system) */
-  check?: { tries: number; calls: number; error?: { kind: 'check' | 'system'; text: string } };
+  check?: CheckState;
+  /** 단계형 시트: 서버가 아는 지금 단계(0부터) · 단계마다 통과한 지문(HMAC) · 단계 검증 상태 · 단계 검증이 받은 값(저장 때 변수로) · 단계 검증이 고쳐 넣은 항목 */
+  step?: number;
+  passed?: string[];
+  stepCheck?: Record<number, CheckState>;
+  stepVars?: Record<number, Record<string, unknown>>;
+  adjusted?: string[];
   /** 입력 폼: API 로 불러온 선택지의 보관(항목마다)과 이 폼에서 부른 횟수(calls). 폼이 닫히면 지운다 */
   remote?: { calls: number; by: Record<string, RemoteEntry> };
   /** 입력 폼: 닫힌 까닭 — 옛 대화에는 없다 */
@@ -724,16 +732,8 @@ function fieldError(f: FormField, values: Record<string, string>): string | null
   return null;
 }
 
-export async function submitForm(s: Session, mi: number) {
-  const m = s.msgs[mi], n = formNodeOf(s, m); if (!n) return;
-  m.errors = {};
-  if (m.check) delete m.check.error;
-  const spec = formSpec(n.cfg);
-  const fields = spec.fields;
-  m.values = acceptedValues(fields, m.values || {});
-  const vis = fields.filter((f) => fieldVisible(f, m.values!, s));
-  // 숨겨진 항목의 값은 버린다 — 화면이 들고 있던 값이 저장되지 않게(서버가 보이는지 다시 판정한다)
-  fields.filter((f) => !vis.includes(f)).forEach((f) => inputKeys([f]).forEach((k) => { delete m.values![k]; }));
+/** 보이는 항목의 값 검사 — 항목 규칙 · 휴대폰 인증 · API 선택지 재검증. 오류는 m.errors 에 넣고, 선택지 표시명을 돌려준다 */
+async function fieldsChecked(s: Session, m: Msg, fields: FormField[], vis: FormField[]): Promise<{ labels: Record<string, string> }> {
   vis.forEach((f) => {
     const v = String(m.values![f.key] || '').trim();
     if (f.type === 'phone_verify') {
@@ -747,11 +747,15 @@ export async function submitForm(s: Session, mi: number) {
     if (error) m.errors![f.key] = error;
   });
   // API 로 불러온 선택지 — 낸 값이 보관한 목록(없거나 낡았으면 다시 불러온 목록)에 있는지. 표시명은 그 목록에서 정한다
-  const remote = await remoteChecked(s, m, fields, vis, m.values);
-  for (const [k, text] of Object.entries(remote.errors)) m.errors[k] ??= text;
-  if (Object.keys(m.errors).length) return;
-  // 저장할 값을 먼저 만든다 — 제출 시 검증이 있으면 통과한 뒤에만 변수 · 화면 값에 넣는다.
-  // stored 는 변수에 들어갈 값(가린 값), raw 는 가리기 전 값(원본을 받는 도구에만 넘긴다), shown 은 말풍선
+  const remote = await remoteChecked(s, m, fields, vis, m.values!);
+  for (const [k, text] of Object.entries(remote.errors)) m.errors![k] ??= text;
+  return remote;
+}
+
+/**
+ * 저장할 값을 만든다 — stored 는 변수에 들어갈 값(가린 값), raw 는 가리기 전 값(원본을 받는 도구에만 넘긴다), read 는 화면 값으로 바꿔 둘 읽은 값, shown 은 말풍선
+ */
+function storedValues(m: Msg, vis: FormField[], labels: Record<string, string>) {
   const stored: Record<string, unknown> = {}, raw: Record<string, string> = {}, read: Record<string, string> = {}, shown: string[] = [];
   vis.forEach((f) => {
     let v = String(m.values![f.key] || '').trim();
@@ -764,7 +768,7 @@ export async function submitForm(s: Session, mi: number) {
     if (f.type === 'phone_verify') { v = show = maskPhone(v); stored[f.key + '_verified'] = raw[f.key + '_verified'] = FORM_YES; }
     if (f.type === 'bizno') v = show = maskBiz(v);
     if (PICK_TYPES.includes(f.type)) {
-      const choice = f.source ? (remote.labels[f.key] !== undefined ? { label: remote.labels[f.key] } : undefined) : choicesFor(f, m.values!).find((c) => c.value === v);
+      const choice = f.source ? (labels[f.key] !== undefined ? { label: labels[f.key] } : undefined) : choicesFor(f, m.values!).find((c) => c.value === v);
       show = choice?.label ?? v;
       // 표시명은 보기에 적힌 것으로 서버가 정한다(화면이 보낸 글을 쓰지 않는다)
       if (f.labeled) stored[f.key + '_label'] = raw[f.key + '_label'] = choice?.label ?? '';
@@ -786,27 +790,131 @@ export async function submitForm(s: Session, mi: number) {
     stored[f.key] = v;
     if (show) shown.push(show);
   });
+  return { stored, raw, read, shown };
+}
+
+/** 이 폼이 만드는 이름 — 숨겨져 값이 없으면 검증 도구에 빈 값으로 보낸다(같은 이름의 예전 대화 변수를 보내지 않게) */
+const ownNames = (fields: FormField[]) => new Set(fields.flatMap((f) => [...inputKeys([f]), ...derivedKeys(f)]));
+
+/**
+ * 검증 한 번(제출 시 검증 · 단계 검증 같은 길) — 실패면 횟수를 세고, 정한 횟수 · 부른 횟수 상한에 닿으면 「검증 실패」 출구로 폼을 닫는다.
+ * 실패 문구는 정한 항목 아래(그 항목이 places 에 있을 때), 아니면 버튼 위(st.error). 'ok' 면 받은 값을 돌려준다
+ */
+async function checkOnce(s: Session, m: Msg, st: CheckState, k: FormCheck, places: FormField[], stored: Record<string, unknown>, raw: Record<string, string>, own: Set<string>, label: string): Promise<{ ok: true; vars: Record<string, unknown> } | { ok: false; closed: boolean }> {
+  delete st.error;
+  const out = await runCheck(s, st, k, own, stored, raw);
+  if (out.ok) return out;
+  if (out.kind === 'check') st.tries += 1;
+  // 업무 실패가 정한 횟수에 닿거나, 부른 횟수 전체(업무 실패 + 시스템 오류)가 상한에 닿으면 「검증 실패」 — 바깥 API 가 죽어 있어도 끝없이 부르지 않는다
+  const why = st.tries >= k.maxTries ? `업무 실패 ${st.tries}번` : st.calls >= FORM_LIMITS.checkCalls ? `부른 횟수 ${st.calls}번(상한)` : '';
+  if (why) {
+    closeForm(m, 'check_fail'); s.wait = null; delete st.error;
+    tr(s, '검증', `${label} ${why} → 검증 실패`);
+    await follow(s, m.flow!, m.node!, '검증 실패');
+    return { ok: false, closed: true };
+  }
+  if (out.kind === 'system') { st.error = { kind: 'system', text: out.text }; return { ok: false, closed: false }; }
+  const left = k.maxTries - st.tries;
+  const text = out.text + (left <= 2 ? ` (${left}번 더 시도할 수 있어요)` : '');
+  if (k.field && places.some((f) => f.key === k.field)) m.errors![k.field] = text;
+  else st.error = { kind: 'check', text };
+  return { ok: false, closed: false };
+}
+
+/** 단계 지문 — 그 단계까지(앞 단계 포함) 보이는 항목의 값. 값 원문을 상태에 한 벌 더 두지 않고, 열쇠 없이는 값을 되짚지 못한다 */
+function stepMarkOf(s: Session, m: Msg, spec: FormSpec, at: Map<string, number>, vis: FormField[], i: number): string {
+  const vals = vis.filter((f) => (at.get(f.key) ?? 0) <= i).flatMap((f) => inputKeys([f])).map((k) => [k, String(m.values![k] ?? '').trim()]);
+  return stepKey(s.id, i, JSON.stringify(vals));
+}
+
+/** 단계 검증이 받은 값 — 이 폼의 글자 · 숫자 항목이면 화면 값을 고쳐 넣고(adjusted), 나머지는 저장 때 쓸 변수로 둔다 */
+function takeStepVars(m: Msg, spec: FormSpec, i: number, vars: Record<string, unknown>) {
+  const rest: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(vars)) {
+    const f = spec.fields.find((x) => x.key === k);
+    if (f && STEP_ADJUST_TYPES.includes(f.type)) {
+      const text = String(v ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, f.maxLength || FORM_LIMITS.value);
+      if (text !== String(m.values![k] ?? '').trim()) { m.values![k] = text; m.adjusted = [...new Set([...(m.adjusted ?? []), k])]; }
+    } else rest[k] = v;
+  }
+  (m.stepVars ??= {})[i] = rest;
+}
+
+/**
+ * 단계 검증 — 지문이 통과 기록과 같으면 부르지 않는다. 통과하면 기록하고, 지문이 바뀌었으면 뒤 단계의 통과 기록 · 받은 값을 지운다(앞 단계를 고치면 뒤 검증은 무효).
+ * 'ok' · 'stop'(오류를 남기고 그 단계에 머묾) · 'closed'(검증 실패 출구)
+ */
+async function stepChecked(s: Session, m: Msg, spec: FormSpec, at: Map<string, number>, vis: FormField[], i: number, labels: Record<string, string>): Promise<'ok' | 'stop' | 'closed'> {
+  const st = spec.steps[i];
+  const passed = (m.passed ??= []);
+  const forget = () => { passed.splice(i + 1); for (const j of Object.keys(m.stepVars ?? {})) if (Number(j) > i) delete m.stepVars![Number(j)]; };
+  // 지문은 앞 단계 값까지 담아, 앞 단계를 고치면 뒤 단계 지문이 저절로 달라진다
+  if (!st.check) return 'ok';
+  const mark = stepMarkOf(s, m, spec, at, vis, i);
+  if (passed[i] === mark) return 'ok';
+  forget();
+  const upTo = vis.filter((f) => (at.get(f.key) ?? 0) <= i);
+  const { stored, raw } = storedValues(m, upTo, labels);
+  const state = ((m.stepCheck ??= {})[i] ??= { tries: 0, calls: 0 });
+  const out = await checkOnce(s, m, state, st.check, vis.filter((f) => at.get(f.key) === i), stored, raw, ownNames(spec.fields), `${i + 1}단계`);
+  if (!out.ok) return out.closed ? 'closed' : 'stop';
+  takeStepVars(m, spec, i, out.vars);
+  // 고쳐 넣은 값까지 담아 지문을 다시 만든다(고친 항목이 앞 단계면 그 단계도) — 같은 값으로 다시 부르지 않게
+  for (let j = 0; j < i; j++) if (passed[j]) passed[j] = stepMarkOf(s, m, spec, at, vis, j);
+  passed[i] = stepMarkOf(s, m, spec, at, vis, i);
+  return 'ok';
+}
+
+/** [다음] — 그 단계의 보이는 항목만 검사하고(+ 단계 검증), 통과하면 보이는 항목이 있는 다음 단계로 옮긴다. 변수는 저장하지 않는다 */
+export async function stepForm(s: Session, mi: number, step: number) {
+  const m = s.msgs[mi], n = formNodeOf(s, m); if (!n) return;
+  const spec = formSpec(n.cfg), fields = spec.fields, at = stepOfKeys(spec);
+  m.errors = {}; delete m.adjusted;
+  if (m.check) delete m.check.error;
+  Object.values(m.stepCheck ?? {}).forEach((x) => delete x.error);
+  m.values = acceptedValues(fields, m.values || {});
+  const vis = fields.filter((f) => fieldVisible(f, m.values!, s));
+  fields.filter((f) => !vis.includes(f)).forEach((f) => inputKeys([f]).forEach((k) => { delete m.values![k]; }));
+  m.step = step;
+  const remote = await fieldsChecked(s, m, fields, vis.filter((f) => at.get(f.key) === step));
+  if (Object.keys(m.errors).length) return;
+  const r = await stepChecked(s, m, spec, at, vis, step, remote.labels);
+  if (r !== 'ok') return;
+  const next = spec.steps.findIndex((_st, j) => j > step && vis.some((f) => at.get(f.key) === j));
+  if (next >= 0) m.step = next;
+  tr(s, '단계', `${step + 1}단계 확인 → ${(m.step ?? step) + 1}단계`);
+}
+
+export async function submitForm(s: Session, mi: number) {
+  const m = s.msgs[mi], n = formNodeOf(s, m); if (!n) return;
+  m.errors = {};
+  if (m.check) delete m.check.error;
+  Object.values(m.stepCheck ?? {}).forEach((x) => delete x.error);
+  const spec = formSpec(n.cfg);
+  const fields = spec.fields, at = stepOfKeys(spec);
+  m.values = acceptedValues(fields, m.values || {});
+  const vis = fields.filter((f) => fieldVisible(f, m.values!, s));
+  // 숨겨진 항목의 값은 버린다 — 화면이 들고 있던 값이 저장되지 않게(서버가 보이는지 다시 판정한다)
+  fields.filter((f) => !vis.includes(f)).forEach((f) => inputKeys([f]).forEach((k) => { delete m.values![k]; }));
+  // 단계형이면 오류가 난 항목 가운데 가장 앞 단계로 화면을 돌린다
+  const backTo = (keys: string[]) => { if (spec.steps.length && keys.length) m.step = Math.min(...keys.map((k) => at.get(k) ?? 0)); };
+  const remote = await fieldsChecked(s, m, fields, vis);
+  if (Object.keys(m.errors).length) { backTo(Object.keys(m.errors)); return; }
+  // 단계 검증 — 통과 기록과 지문이 같은 단계는 다시 부르지 않는다
+  for (let i = 0; i < spec.steps.length; i++) {
+    if (!vis.some((f) => at.get(f.key) === i)) continue;
+    const r = await stepChecked(s, m, spec, at, vis, i, remote.labels);
+    if (r === 'closed') return;
+    if (r === 'stop') { m.step = i; return; }
+  }
+  // 저장할 값을 먼저 만든다 — 제출 시 검증이 있으면 통과한 뒤에만 변수 · 화면 값에 넣는다
+  const { stored, raw, read, shown } = storedValues(m, vis, remote.labels);
+  // 단계 검증이 받은 값 — 단계 차례대로, 뒤가 앞을 덮는다
+  spec.steps.forEach((_st, i) => Object.assign(stored, m.stepVars?.[i] ?? {}));
   if (spec.check) {
-    // 이 폼이 만드는 이름은 숨겨져 값이 없으면 빈 값으로 보낸다(같은 이름의 예전 대화 변수를 보내지 않게)
-    const own = new Set(fields.flatMap((f) => [...inputKeys([f]), ...derivedKeys(f)]));
-    const out = await runCheck(s, m, spec.check, own, stored, raw);
+    const out = await checkOnce(s, m, (m.check ??= { tries: 0, calls: 0 }), spec.check, vis, stored, raw, ownNames(fields), '제출 시');
     if (!out.ok) {
-      const st = m.check!;
-      if (out.kind === 'check') st.tries += 1;
-      // 업무 실패가 정한 횟수에 닿거나, 부른 횟수 전체(업무 실패 + 시스템 오류)가 상한에 닿으면 「검증 실패」 — 바깥 API 가 죽어 있어도 끝없이 부르지 않는다
-      const why = st.tries >= spec.check.maxTries ? `업무 실패 ${st.tries}번` : st.calls >= FORM_LIMITS.checkCalls ? `부른 횟수 ${st.calls}번(상한)` : '';
-      if (why) {
-        closeForm(m, 'check_fail'); s.wait = null; delete st.error;
-        tr(s, '검증', `${why} → 검증 실패`);
-        await follow(s, m.flow!, m.node!, '검증 실패');
-        return;
-      }
-      if (out.kind === 'system') { st.error = { kind: 'system', text: out.text }; return; }
-      const left = spec.check.maxTries - st.tries;
-      const text = out.text + (left <= 2 ? ` (${left}번 더 시도할 수 있어요)` : '');
-      // 실패 문구는 정한 항목 아래(그 항목이 보일 때), 아니면 확인 버튼 위
-      if (spec.check.field && vis.some((f) => f.key === spec.check!.field)) m.errors[spec.check.field] = text;
-      else st.error = { kind: 'check', text };
+      if (!out.closed && spec.steps.length) m.step = spec.check.field && m.errors[spec.check.field] ? at.get(spec.check.field) ?? 0 : Math.max(...vis.map((f) => at.get(f.key) ?? 0));
       return;
     }
     Object.assign(stored, out.vars);
@@ -831,7 +939,7 @@ const httpOf = (s: Pick<Session, 'offline'>, sample: boolean): ToolHttp => (samp
 /** 폼을 닫는다 — 닫힌 까닭을 남기고, API 선택지 보관은 지운다(대화 상태를 키우지 않는다) */
 function closeForm(m: Msg, why: FormClosedBy) {
   m.done = true; m.closed = why;
-  delete m.remote;
+  delete m.remote; delete m.passed; delete m.stepCheck; delete m.stepVars; delete m.adjusted; delete m.step;
 }
 
 /* ── API 선택지 ── */
@@ -1009,8 +1117,7 @@ export async function probeOptions(src: ChoiceSource, given: Record<string, stri
  * 원본을 받는 도구(raw)가 아니면 가린 값을 보낸다(항목의 마스킹 · 휴대폰 · 사업자등록번호, 그리고 언어 모델에 보낼 때와 같은 가리기).
  * 판정: 2xx + 통과 값 → 통과, 2xx 인데 다름 · 4xx → 업무 실패(응답의 문구), 시간 초과 · 5xx · 그 밖 → 시스템 오류
  */
-async function runCheck(s: Session, m: Msg, k: FormCheck, own: Set<string>, stored: Record<string, unknown>, raw: Record<string, string>): Promise<{ ok: true; vars: Record<string, unknown> } | { ok: false; kind: 'check' | 'system'; text: string }> {
-  const st = m.check ??= { tries: 0, calls: 0 };
+async function runCheck(s: Session, st: CheckState, k: FormCheck, own: Set<string>, stored: Record<string, unknown>, raw: Record<string, string>): Promise<{ ok: true; vars: Record<string, unknown> } | { ok: false; kind: 'check' | 'system'; text: string }> {
   const found = apiToolOf(k.tool), tool = found?.tool;
   const fail = (kind: 'check' | 'system', text: string, why: string) => { tr(s, '검증', `${tool?.name ?? k.tool} → ${kind === 'check' ? '실패' : '시스템 오류'} · ${why}`); return { ok: false as const, kind, text }; };
   if (!found || !tool) return fail('system', CHECK_SYSTEM_TEXT, `도구 「${k.tool}」가 없음`);
