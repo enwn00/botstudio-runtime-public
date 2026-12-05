@@ -82,7 +82,7 @@ async function optionsTalkCfg(cfg: Record<string, unknown>, tools: ApiTool[] = [
 test('예시 API — 지역 목록 · 지점 목록(GET, 물음표 뒤 값)', async () => {
   const regions = await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/regions' });
   assert.equal(((regions.data as { regions: unknown[] }).regions).length, 5);
-  assert.deepEqual((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=SEOUL' })).data, { branches: [{ code: 'GN', name: '강남점' }, { code: 'SS', name: '성수점' }] });
+  assert.deepEqual((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=SEOUL' })).data, { branches: [{ code: 'GN', name: '강남점', tel: '02-555-0101' }, { code: 'SS', name: '성수점', tel: '02-555-0202' }] });
   assert.deepEqual((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=JEJU' })).data, { branches: [] });
   assert.equal((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=ERROR' })).status, 500);
   assert.equal((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=MARS' })).status, 400);

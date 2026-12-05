@@ -147,7 +147,7 @@ export const SAMPLE_TOOLS: ApiTool[] = [
     inputs: [], outputs: [{ key: 'regions', label: '지역 목록', type: 'list', path: 'regions', idPath: 'code', columns: [{ key: 'name', label: '지역' }] }],
   },
   {
-    id: 'sample_branches', name: '예시 · 지점 목록', desc: '지역의 지점 목록을 돌려줍니다(입력 폼의 API 선택지 · 상위값 연동 예) — branches[].code · branches[].name. SEOUL · GYEONGGI · JEJU(0건) · ERROR(500) · TIMEOUT', method: 'GET', url: 'https://sample-api.invalid/branches?region={지역}',
+    id: 'sample_branches', name: '예시 · 지점 목록', desc: '지역의 지점 목록을 돌려줍니다(입력 폼의 API 선택지 · 상위값 연동 예) — branches[].code · branches[].name · branches[].tel(지점 전화). SEOUL · GYEONGGI · JEJU(0건) · ERROR(500) · TIMEOUT', method: 'GET', url: 'https://sample-api.invalid/branches?region={지역}',
     inputs: [{ label: '지역', req: true }], outputs: [{ key: 'branches', label: '지점 목록', type: 'list', path: 'branches', idPath: 'code', columns: [{ key: 'name', label: '지점' }] }],
   },
 ];
