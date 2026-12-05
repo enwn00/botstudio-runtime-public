@@ -72,7 +72,7 @@ const STATS_SESSIONS = 1000;
 const MAX_STATS_DAYS = 90;
 /** 릴리스 · 미리보기 스냅샷의 최대 크기 — 지식 문서 조각이 실린다 */
 const RELEASE_BODY_LIMIT = 20 * 1024 * 1024;
-const INPUT_TYPES = 'text · choice · form · form_exit · form_options · send_code · check_code · pick';
+const INPUT_TYPES = 'text · choice · form · form_step · form_exit · form_options · send_code · check_code · pick';
 
 const fail = (reply: FastifyReply, status: number, message: string, errors?: string[]) => reply.code(status).send({ message, ...(errors ? { errors } : {}) });
 
@@ -119,6 +119,13 @@ export function parseInput(body: unknown): Input | string[] {
     case 'form': {
       const values = formValuesOf(fields.values);
       return Array.isArray(values) ? values : { type: 'form', values };
+    }
+    case 'form_step': {
+      // 단계형 시트의 [다음] — 누른 단계(0부터)와 폼 전체 값
+      const step = fields.step;
+      if (typeof step !== 'number' || !Number.isInteger(step) || step < 0 || step >= FORM_LIMITS.steps) return [`step 에 단계 번호(0~${FORM_LIMITS.steps - 1})를 넣어 주세요.`];
+      const values = formValuesOf(fields.values);
+      return Array.isArray(values) ? values : { type: 'form_step', step, values };
     }
     case 'form_options': {
       // API 선택지 조회 — 항목 저장 이름과 지금 폼 값(조회에 쓰는 항목만 읽는다)
