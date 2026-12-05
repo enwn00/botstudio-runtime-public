@@ -1323,7 +1323,23 @@
                                     "label": "이용일",
                                     "type": "date",
                                     "required": true,
-                                    "visible": null
+                                    "visible": null,
+                                    "parent": "branch",
+                                    "source": {
+                                        "tool": "sample_dates",
+                                        "inputs": {
+                                            "지점": "branch"
+                                        },
+                                        "list": "dates",
+                                        "value": "date",
+                                        "label": "",
+                                        "emptyText": "이 지점은 6주 안에 예약할 수 있는 날이 없어요. 다른 지점을 골라 주세요.",
+                                        "ok": {
+                                            "path": "result",
+                                            "value": "OK"
+                                        },
+                                        "dateFormat": "YYYY.MM.DD"
+                                    }
                                 },
                                 {
                                     "key": "want_time",
@@ -1933,7 +1949,15 @@
                                     "type": "address",
                                     "required": false,
                                     "mask": "address",
-                                    "visible": null
+                                    "visible": null,
+                                    "search": {
+                                        "tool": "sample_address",
+                                        "input": "검색어",
+                                        "list": "results",
+                                        "road": "road",
+                                        "zip": "zip",
+                                        "sub": "jibun"
+                                    }
                                 },
                                 {
                                     "key": "agree",
