@@ -61,7 +61,7 @@ export type ViewMessage =
   | { index: number; type: 'user'; text: string }
   | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; links?: { label: string; url: string }[]; via?: string }
   | { index: number; type: 'notice'; text: string; tone?: 'warn' | 'err' }
-  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string; until?: number; left?: number; wait?: number }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean>; submitLabel?: string; formError?: { kind: 'check' | 'system'; text: string }; checking?: boolean; remote?: Record<string, RemoteView>; closedBy?: FormClosedBy }
+  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string; until?: number; left?: number; wait?: number }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean>; submitLabel?: string; display?: 'sheet'; open?: 'auto'; formError?: { kind: 'check' | 'system'; text: string }; checking?: boolean; remote?: Record<string, RemoteView>; closedBy?: FormClosedBy }
   /**
    * 목록 — 항목마다 그린 카드(정리된 나무)와 범위를 묶은 CSS(scope 는 목록 상자의 data-lst 값). 원래 항목 값은 내보내지 않는다(틀에 쓴 것만 보인다).
    * fold 는 처음에 보일 개수이자 「더보기」로 더 펼칠 개수(0 이면 접지 않음), names 는 항목마다 읽히는 이름, links 는 pick 이 link 일 때 항목마다 열 주소(없으면 빈 값).
@@ -299,7 +299,7 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
             state: e.state, ...(e.state === 'ok' ? { choices: e.rows } : {}), ...(e.text ? { text: e.text } : {}), for: e.for, ...(e.final ? { retry: false as const } : {}),
           }])),
         } : {};
-        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), fields, values: m.done && !debug ? {} : m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}), ...formError, ...(spec.check ? { checking: true } : {}), ...remote, ...(m.done && m.closed ? { closedBy: m.closed } : {}) });
+        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), ...(spec.display === 'sheet' ? { display: 'sheet' as const, ...(spec.open === 'auto' ? { open: 'auto' as const } : {}) } : {}), fields, values: m.done && !debug ? {} : m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}), ...formError, ...(spec.check ? { checking: true } : {}), ...remote, ...(m.done && m.closed ? { closedBy: m.closed } : {}) });
         return;
       }
     });
