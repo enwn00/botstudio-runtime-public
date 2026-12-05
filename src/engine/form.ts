@@ -26,6 +26,10 @@ export const MASKS_BY_TYPE: Record<string, readonly string[]> = {
 /** 인증 기본값 — 지금까지의 고정값(3번 틀리면 · 3분 · 다시 받기 간격 없음) */
 export const VERIFY_DEFAULTS = { tries: 3, ttlMin: 3, resendSec: 0 } as const;
 export const DATE_RANGES = ['future', 'any'] as const;
+/** 폼 표시 방식 — card 채팅 안 카드(기본), sheet 채팅창 전체를 덮는 시트 */
+export const FORM_DISPLAYS = ['card', 'sheet'] as const;
+/** 시트가 열리는 방식 — button 입구 카드의 [작성하기](기본), auto 처음 보일 때 한 번 자동으로 */
+export const FORM_OPENS = ['button', 'auto'] as const;
 /** 동의 · 인증 값 */
 export const YES = '예', NO = '아니오';
 
@@ -100,7 +104,7 @@ export const CHECK_DEFAULTS = { maxTries: 5, failText: '입력한 내용을 확�
 /** 응답 경로 — 점으로 이은 영문 · 숫자 · 밑줄 · 하이픈(목록 칸 · 도구 출력과 같은 꼴) */
 export const CHECK_PATH_RE = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 
-export interface FormSpec { title: string; desc: string; submitLabel: string; echo: boolean; fields: FormField[]; check: FormCheck | null }
+export interface FormSpec { title: string; desc: string; submitLabel: string; echo: boolean; display: 'card' | 'sheet'; open: 'button' | 'auto'; fields: FormField[]; check: FormCheck | null }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 const int = (v: unknown, min: number, max: number, fallback: number): number => (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : fallback);
@@ -165,7 +169,7 @@ function readCheck(v: unknown): FormCheck | null {
 /** 폼 설정을 한 모양으로 — 모양이 틀린 칸은 빈 값 · 기본값으로 읽는다(검사는 formCfgErrors 가 따로 알린다) */
 export function formSpec(c: Cfg): FormSpec {
   const fields = (Array.isArray(c.fields) ? c.fields : []).filter((f: unknown) => f && typeof f === 'object').map(readField);
-  return { title: str(c.title), desc: str(c.desc), submitLabel: str(c.submitLabel), echo: c.echo !== false, fields, check: readCheck(c.check) };
+  return { title: str(c.title), desc: str(c.desc), submitLabel: str(c.submitLabel), echo: c.echo !== false, display: c.display === 'sheet' ? 'sheet' : 'card', open: c.open === 'auto' ? 'auto' : 'button', fields, check: readCheck(c.check) };
 }
 
 /** 폼이 낼 수 있는 출구 — 휴대폰 인증이 있으면 「인증 3회 실패」, 제출 시 검증이 있으면 「검증 실패」 */
@@ -216,6 +220,8 @@ export function formCfgErrors(c: Cfg, T: string): string[] {
   if (spec.title.length > L.title) out.push(`${T}: 폼 제목은 ${L.title}자까지입니다`);
   if (spec.desc.length > L.desc) out.push(`${T}: 폼 안내 문구는 ${L.desc}자까지입니다`);
   if (spec.submitLabel.length > L.submitLabel) out.push(`${T}: 확인 버튼 문구는 ${L.submitLabel}자까지입니다`);
+  if (c.display !== undefined && !(FORM_DISPLAYS as readonly unknown[]).includes(c.display)) out.push(`${T}: 표시 방식은 「카드」 · 「전체 화면 시트」 중 하나여야 합니다`);
+  if (c.open !== undefined && !(FORM_OPENS as readonly unknown[]).includes(c.open)) out.push(`${T}: 열리는 방식은 「버튼을 누르면」 · 「바로」 중 하나여야 합니다`);
   if (spec.fields.length > L.fields) out.push(`${T}: 입력 항목은 ${L.fields}개까지입니다`);
   const keys = spec.fields.map((f) => f.key);
   const made: string[] = [];
