@@ -206,7 +206,7 @@ test('쿠폰 등록: 지역 · 지점은 예시 API 로 불러오고(상위값 �
   const shop = other.messages.at(-1)!;
   assert.equal(shop.type === 'form' && shop.errors.coupon_code, '강남점에서만 쓸 수 있는 쿠폰이에요. (1번 더 시도할 수 있어요)', '도구에는 지점 코드(SS)가 간다');
   const done = await t.send({ type: 'form', values: { coupon_code: 'gangnam10', coupon_region: 'SEOUL', coupon_branch: 'GN' } });
-  assert.equal(t.botTexts().at(-1), '「강남점 10% 할인」 쿠폰을 강남점에 등록했어요. 2027-03-31까지 쓸 수 있어요.', '끝 노드는 맺음말을 붙이지 않는다');
+  assert.equal(t.botTexts().at(-1), '「강남점 10% 할인」 쿠폰을 강남점에 등록했어요. 2027-03-31까지 쓸 수 있어요. 지점 문의는 02-555-0101로 해 주세요.', '끝 노드는 맺음말을 붙이지 않는다. 지점 전화는 함께 저장할 값(서버가 고른 줄에서 꺼냄)');
   assert.equal(done.closed, true);
   const card = done.messages.find((m) => m.type === 'form')!;
   assert.ok(card.type === 'form' && card.closedBy === 'done' && card.remote === undefined);
