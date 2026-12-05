@@ -296,7 +296,7 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
         // API 선택지 — 끝나지 않은 폼에만. 대조 값 · 불러온 시각은 싣지 않는다
         const remote = !m.done && m.remote && Object.keys(m.remote.by).length ? {
           remote: Object.fromEntries(Object.entries(m.remote.by).map(([k, e]): [string, RemoteView] => [k, {
-            state: e.state, ...(e.state === 'ok' ? { choices: e.rows } : {}), ...(e.text ? { text: e.text } : {}), for: e.for, ...(e.final ? { retry: false as const } : {}),
+            state: e.state, ...(e.state === 'ok' ? { choices: e.rows.map(({ value, label }) => ({ value, label })) } : {}), ...(e.text ? { text: e.text } : {}), for: e.for, ...(e.final ? { retry: false as const } : {}),
           }])),
         } : {};
         messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), fields, values: m.done && !debug ? {} : m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}), ...formError, ...(spec.check ? { checking: true } : {}), ...remote, ...(m.done && m.closed ? { closedBy: m.closed } : {}) });
