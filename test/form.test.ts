@@ -242,3 +242,38 @@ test('노드 미리보기가 입력 폼도 그린다(설정 창의 고객 화면
   const form = (res.json().messages as ViewMessage[]).find((m) => m.type === 'form') as Extract<ViewMessage, { type: 'form' }>;
   assert.deepEqual(form.fields[0].choices, CATS);
 });
+
+test('표시 방식 · 열리는 방식 — 시트만 메시지에 싣고(바로 열기는 시트일 때만), 다른 값은 저장 규칙이 막고 읽을 때는 카드 · 버튼', async () => {
+  const T = '「정보」';
+  const errs = (cfg: Record<string, unknown>) => formCfgErrors({ fields: [field({})], ...cfg }, T);
+  assert.deepEqual(errs({ display: 'sheet', open: 'auto' }), []);
+  assert.deepEqual(errs({ display: 'card', open: 'button' }), []);
+  assert.deepEqual(errs({ display: 'popup', open: 'later' }), [`${T}: 표시 방식은 「카드」 · 「전체 화면 시트」 중 하나여야 합니다`, `${T}: 열리는 방식은 「버튼을 누르면」 · 「바로」 중 하나여야 합니다`]);
+  assert.deepEqual(errs({ display: 1 }), [`${T}: 표시 방식은 「카드」 · 「전체 화면 시트」 중 하나여야 합니다`]);
+  const read = (cfg: Record<string, unknown>) => { const s = formSpec({ fields: [], ...cfg }); return [s.display, s.open]; };
+  assert.deepEqual(read({}), ['card', 'button']);
+  assert.deepEqual(read({ display: 'popup', open: 'later' }), ['card', 'button'], '다른 값은 카드 · 버튼으로 읽음');
+
+  const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
+  const formView = async (cfg: Record<string, unknown>) => {
+    const snap = fixture();
+    const flow = {
+      id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1,
+      graph: {
+        nodes: [
+          { id: 'a', type: 'start', title: '시작', cfg: {} },
+          { id: 'c', type: 'form', title: '정보', cfg: { title: '정보', desc: '', fields: [field({})], ...cfg } },
+          { id: 'z', type: 'end', title: '끝', cfg: { text: '' } },
+        ],
+        edges: [e('1', 'a', '다음', 'c'), e('2', 'c', '완료', 'z'), e('3', 'c', '나가기', 'z')],
+      },
+    };
+    const { app } = await serve({ ...snap, intro: { ...snap.intro, use: false }, flows: [flow] } as unknown as Snapshot);
+    const m = (await talk(app)).view().messages.find((x) => x.type === 'form') as Extract<ViewMessage, { type: 'form' }>;
+    return [m.display, m.open];
+  };
+  assert.deepEqual(await formView({ display: 'sheet', open: 'auto' }), ['sheet', 'auto']);
+  assert.deepEqual(await formView({ display: 'sheet' }), ['sheet', undefined]);
+  assert.deepEqual(await formView({ open: 'auto' }), [undefined, undefined], '카드에는 열리는 방식을 싣지 않음');
+  assert.deepEqual(await formView({ display: 'popup', open: 'auto' }), [undefined, undefined], '이상한 값은 카드');
+});
