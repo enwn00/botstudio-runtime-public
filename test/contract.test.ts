@@ -5,7 +5,7 @@
 // PrototypeSeeder 를 돌린 뒤 ReleaseSnapshot::build($bot, 5, 'demo_reset', ReleaseSnapshot::content($bot)) 를 JSON 으로 적는다. 다 쓰면 임시 테스트는 지운다.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { snapshotErrors, type Snapshot } from '../src/snapshot.ts';
 import { SECRET, cardTexts, dayAfter, passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
 
@@ -69,7 +69,10 @@ test('공개 전인 시나리오의 인텐트는 간편 답변으로 답하고, 
   assert.equal(t.view().wait, null, '시나리오를 시작하지 않았다');
 });
 
-test('설계 서비스가 만든 스냅샷으로 새 예약을 끝까지 한다 — 말한 값이 폼에 채워지고 도구의 입력으로 간다', async () => {
+test('설계 서비스가 만든 스냅샷으로 새 예약을 끝까지 한다 — 말한 값이 폼에 채워지고 도구의 입력으로 간다', async (c) => {
+  // 이용일은 예약 가능 날짜 API(일요일 쉼)로 받는다. 「내일」이 일요일이면 목록 밖이라 한국 시각 월요일로 둔다
+  mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-04T01:00:00Z') });
+  c.after(() => mock.timers.reset());
   const { app } = await serve(fromDesignService());
   const t = await talk(app);
 
@@ -206,7 +209,7 @@ test('쿠폰 등록: 지역 · 지점은 예시 API 로 불러오고(상위값 �
   const shop = other.messages.at(-1)!;
   assert.equal(shop.type === 'form' && shop.errors.coupon_code, '강남점에서만 쓸 수 있는 쿠폰이에요. (1번 더 시도할 수 있어요)', '도구에는 지점 코드(SS)가 간다');
   const done = await t.send({ type: 'form', values: { coupon_code: 'gangnam10', coupon_region: 'SEOUL', coupon_branch: 'GN' } });
-  assert.equal(t.botTexts().at(-1), '「강남점 10% 할인」 쿠폰을 강남점에 등록했어요. 2027-03-31까지 쓸 수 있어요.', '끝 노드는 맺음말을 붙이지 않는다');
+  assert.equal(t.botTexts().at(-1), '「강남점 10% 할인」 쿠폰을 강남점에 등록했어요. 2027-03-31까지 쓸 수 있어요. 지점 문의는 02-555-0101로 해 주세요.', '끝 노드는 맺음말을 붙이지 않는다. 지점 전화는 함께 저장할 값(서버가 고른 줄에서 꺼냄)');
   assert.equal(done.closed, true);
   const card = done.messages.find((m) => m.type === 'form')!;
   assert.ok(card.type === 'form' && card.closedBy === 'done' && card.remote === undefined);

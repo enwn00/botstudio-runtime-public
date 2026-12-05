@@ -14,7 +14,7 @@ import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch } from './rules.ts';
 import { visibleOf, type Visible } from './cond.ts';
-import { EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, remoteInputs, stepOfKeys, type ChoiceSource, type FormCheck, type FormField, type FormSpec } from './form.ts';
+import { DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
 import { CODE_DELIVERY, CODE_MAX_SENDS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
@@ -54,7 +54,7 @@ export interface Msg {
   stepVars?: Record<number, Record<string, unknown>>;
   adjusted?: string[];
   /** 입력 폼: API 로 불러온 선택지의 보관(항목마다)과 이 폼에서 부른 횟수(calls). 폼이 닫히면 지운다 */
-  remote?: { calls: number; by: Record<string, RemoteEntry> };
+  remote?: { calls: number; by: Record<string, RemoteEntry>; addr?: Record<string, AddressEntry> };
   /** 입력 폼: 닫힌 까닭 — 옛 대화에는 없다 */
   closed?: FormClosedBy;
   /** 목록: 누를 때 쓸 행(그린 항목만). 옛 대화에는 받은 항목 그대로만 있다(cards 없음 — 볼 때 옛 모양으로 그린다) */
@@ -70,7 +70,8 @@ export interface Msg {
 
 /** 입력 폼이 닫힌 까닭 — 완료 · 나가기 · 검증 실패 · 인증 실패 · 다른 문의로 넘어감 */
 export type FormClosedBy = 'done' | 'exit' | 'check_fail' | 'verify_fail' | 'abandoned';
-export interface RemoteRow { value: string; label: string }
+/** 불러온 보기 한 줄 — keep 은 「함께 저장할 값」(이름 → 값)만. 줄 전체는 두지 않는다(대화 상태 크기) */
+export interface RemoteRow { value: string; label: string; keep?: Record<string, string> }
 /** 불러온 목록 하나 — sig 는 쓴 입력값의 대조 값, at 은 불러온 시각 */
 export interface RemoteCached { sig: string; at: number; rows: RemoteRow[] }
 /**
@@ -78,6 +79,10 @@ export interface RemoteCached { sig: string; at: number; rows: RemoteRow[] }
  * state · text · rows · for 는 화면에 보일 지금 상태 · 지금 입력의 목록과, 그 상태를 만든 이 폼 항목 값이다. final 은 한도에 걸려 다시 시도할 수 없는 오류
  */
 export interface RemoteEntry { cache: RemoteCached[]; rows: RemoteRow[]; state: 'wait' | 'ok' | 'empty' | 'error'; text?: string; for: Record<string, string>; final?: boolean }
+/** 주소 찾기 결과 한 줄 */
+export interface AddressRow { road: string; zip: string; sub: string }
+/** 주소 찾기 한 항목의 지금 상태 — 검색어는 두지 않는다(대화 상태 · 실행 기록에 남기지 않는다). final 은 한도에 걸려 다시 찾을 수 없는 오류 */
+export interface AddressEntry { state: 'wait' | 'ok' | 'empty' | 'error'; rows: AddressRow[]; text?: string; final?: boolean }
 /** 항목마다 보관하는 최근 입력 수 */
 export const REMOTE_CACHE_SIZE = 5;
 
@@ -721,7 +726,7 @@ function fieldError(f: FormField, values: Record<string, string>): string | null
   if (f.type === 'date') {
     const day = readDate(v);
     if (!day) return '날짜를 알아볼 수 없어요. 「내일」 · 「12월 3일」처럼 적거나 달력에서 골라 주세요.';
-    if (f.range === 'future' && day < kstDay()) return '지난 날짜예요. 오늘이나 그 뒤로 적어 주세요.';
+    if (f.range === 'future' && !f.source && day < kstDay()) return '지난 날짜예요. 오늘이나 그 뒤로 적어 주세요.';
   }
   if (f.type === 'time') {
     const read = readTime(v);
@@ -732,8 +737,11 @@ function fieldError(f: FormField, values: Record<string, string>): string | null
   return null;
 }
 
+/** 선택지 재검증에서 정한 표시명 · 함께 저장할 값 */
+type Picked = { labels: Record<string, string>; keeps: Record<string, string> };
+
 /** 보이는 항목의 값 검사 — 항목 규칙 · 휴대폰 인증 · API 선택지 재검증. 오류는 m.errors 에 넣고, 선택지 표시명을 돌려준다 */
-async function fieldsChecked(s: Session, m: Msg, fields: FormField[], vis: FormField[]): Promise<{ labels: Record<string, string> }> {
+async function fieldsChecked(s: Session, m: Msg, fields: FormField[], vis: FormField[]): Promise<Picked> {
   vis.forEach((f) => {
     const v = String(m.values![f.key] || '').trim();
     if (f.type === 'phone_verify') {
@@ -755,7 +763,7 @@ async function fieldsChecked(s: Session, m: Msg, fields: FormField[], vis: FormF
 /**
  * 저장할 값을 만든다 — stored 는 변수에 들어갈 값(가린 값), raw 는 가리기 전 값(원본을 받는 도구에만 넘긴다), read 는 화면 값으로 바꿔 둘 읽은 값, shown 은 말풍선
  */
-function storedValues(m: Msg, vis: FormField[], labels: Record<string, string>) {
+function storedValues(m: Msg, vis: FormField[], { labels, keeps }: Picked) {
   const stored: Record<string, unknown> = {}, raw: Record<string, string> = {}, read: Record<string, string> = {}, shown: string[] = [];
   vis.forEach((f) => {
     let v = String(m.values![f.key] || '').trim();
@@ -790,11 +798,13 @@ function storedValues(m: Msg, vis: FormField[], labels: Record<string, string>) 
     stored[f.key] = v;
     if (show) shown.push(show);
   });
+  // 함께 저장할 값 — 서버가 재검증에서 찾은 줄에서 꺼낸 값만(화면은 이 이름으로 값을 낼 수 없다)
+  for (const [k, v] of Object.entries(keeps)) stored[k] = raw[k] = v;
   return { stored, raw, read, shown };
 }
 
 /** 이 폼이 만드는 이름 — 숨겨져 값이 없으면 검증 도구에 빈 값으로 보낸다(같은 이름의 예전 대화 변수를 보내지 않게) */
-const ownNames = (fields: FormField[]) => new Set(fields.flatMap((f) => [...inputKeys([f]), ...derivedKeys(f)]));
+const ownNames = (fields: FormField[]) => new Set(fields.flatMap((f) => [...inputKeys([f]), ...derivedKeys(f), ...(f.source?.keep ?? []).map((k) => k.key)]));
 
 /**
  * 검증 한 번(제출 시 검증 · 단계 검증 같은 길) — 실패면 횟수를 세고, 정한 횟수 · 부른 횟수 상한에 닿으면 「검증 실패」 출구로 폼을 닫는다.
@@ -844,7 +854,7 @@ function takeStepVars(m: Msg, spec: FormSpec, i: number, vars: Record<string, un
  * 단계 검증 — 지문이 통과 기록과 같으면 부르지 않는다. 통과하면 기록하고, 지문이 바뀌었으면 뒤 단계의 통과 기록 · 받은 값을 지운다(앞 단계를 고치면 뒤 검증은 무효).
  * 'ok' · 'stop'(오류를 남기고 그 단계에 머묾) · 'closed'(검증 실패 출구)
  */
-async function stepChecked(s: Session, m: Msg, spec: FormSpec, at: Map<string, number>, vis: FormField[], i: number, labels: Record<string, string>): Promise<'ok' | 'stop' | 'closed'> {
+async function stepChecked(s: Session, m: Msg, spec: FormSpec, at: Map<string, number>, vis: FormField[], i: number, picked: Picked): Promise<'ok' | 'stop' | 'closed'> {
   const st = spec.steps[i];
   const passed = (m.passed ??= []);
   const forget = () => { passed.splice(i + 1); for (const j of Object.keys(m.stepVars ?? {})) if (Number(j) > i) delete m.stepVars![Number(j)]; };
@@ -854,7 +864,7 @@ async function stepChecked(s: Session, m: Msg, spec: FormSpec, at: Map<string, n
   if (passed[i] === mark) return 'ok';
   forget();
   const upTo = vis.filter((f) => (at.get(f.key) ?? 0) <= i);
-  const { stored, raw } = storedValues(m, upTo, labels);
+  const { stored, raw } = storedValues(m, upTo, picked);
   const state = ((m.stepCheck ??= {})[i] ??= { tries: 0, calls: 0 });
   const out = await checkOnce(s, m, state, st.check, vis.filter((f) => at.get(f.key) === i), stored, raw, ownNames(spec.fields), `${i + 1}단계`);
   if (!out.ok) return out.closed ? 'closed' : 'stop';
@@ -878,7 +888,7 @@ export async function stepForm(s: Session, mi: number, step: number) {
   m.step = step;
   const remote = await fieldsChecked(s, m, fields, vis.filter((f) => at.get(f.key) === step));
   if (Object.keys(m.errors).length) return;
-  const r = await stepChecked(s, m, spec, at, vis, step, remote.labels);
+  const r = await stepChecked(s, m, spec, at, vis, step, remote);
   if (r !== 'ok') return;
   const next = spec.steps.findIndex((_st, j) => j > step && vis.some((f) => at.get(f.key) === j));
   if (next >= 0) m.step = next;
@@ -903,12 +913,12 @@ export async function submitForm(s: Session, mi: number) {
   // 단계 검증 — 통과 기록과 지문이 같은 단계는 다시 부르지 않는다
   for (let i = 0; i < spec.steps.length; i++) {
     if (!vis.some((f) => at.get(f.key) === i)) continue;
-    const r = await stepChecked(s, m, spec, at, vis, i, remote.labels);
+    const r = await stepChecked(s, m, spec, at, vis, i, remote);
     if (r === 'closed') return;
     if (r === 'stop') { m.step = i; return; }
   }
   // 저장할 값을 먼저 만든다 — 제출 시 검증이 있으면 통과한 뒤에만 변수 · 화면 값에 넣는다
-  const { stored, raw, read, shown } = storedValues(m, vis, remote.labels);
+  const { stored, raw, read, shown } = storedValues(m, vis, remote);
   // 단계 검증이 받은 값 — 단계 차례대로, 뒤가 앞을 덮는다
   spec.steps.forEach((_st, i) => Object.assign(stored, m.stepVars?.[i] ?? {}));
   if (spec.check) {
@@ -955,19 +965,48 @@ export const REMOTE_TEXT = {
 const optionText = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, FORM_LIMITS.remoteText);
 
 /** 응답에서 보기를 꺼낸다 — 목록 위치가 배열이 아니면 null. 저장값이 빈 줄 · 겹친 줄은 버리고 100개까지(넘으면 cut) */
-export function optionRows(src: ChoiceSource, data: unknown): { rows: RemoteRow[]; cut: boolean } | null {
+export function optionRows(src: ChoiceSource, data: unknown, date = false): { rows: RemoteRow[]; cut: boolean } | null {
   const list = pathGet(data, src.list);
   if (!Array.isArray(list)) return null;
   const rows: RemoteRow[] = [], seen = new Set<string>();
+  const max = date ? FORM_LIMITS.remoteDates : FORM_LIMITS.remoteRows;
   let cut = false;
   for (const it of list) {
-    const value = optionText(pathGet(it, src.value));
+    // 날짜는 정한 형식으로 읽어 YYYY-MM-DD 로(못 읽는 줄은 버린다), 표시명도 같은 값
+    const value = date ? dateAs(optionText(pathGet(it, src.value)), src.dateFormat) : optionText(pathGet(it, src.value));
     if (!value || seen.has(value)) continue;
-    if (rows.length >= FORM_LIMITS.remoteRows) { cut = true; break; }
+    if (rows.length >= max) { cut = true; break; }
     seen.add(value);
-    rows.push({ value, label: optionText(pathGet(it, src.label || src.value)) || value });
+    const keep = keepOf(src, it);
+    rows.push({ value, label: date ? value : optionText(pathGet(it, src.label || src.value)) || value, ...(keep ? { keep } : {}) });
   }
   return { rows, cut };
+}
+/** 받은 날짜를 형식대로 읽어 YYYY-MM-DD 로 — 형식이 다르거나 없는 날(2월 30일)이면 빈 값 */
+export function dateAs(text: string, format: string): string {
+  const pattern: Record<string, RegExp> = { 'YYYY-MM-DD': /^(\d{4})-(\d{2})-(\d{2})$/, YYYYMMDD: /^(\d{4})(\d{2})(\d{2})$/, 'YYYY.MM.DD': /^(\d{4})\.(\d{2})\.(\d{2})$/, 'YYYY/MM/DD': /^(\d{4})\/(\d{2})\/(\d{2})$/ };
+  const m = (pattern[format || 'YYYY-MM-DD'] ?? pattern['YYYY-MM-DD']).exec(text.trim());
+  if (!m) return '';
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  return day.getUTCFullYear() === y && day.getUTCMonth() === mo - 1 && day.getUTCDate() === d ? `${m[1]}-${m[2]}-${m[3]}` : '';
+}
+/** 줄에서 「함께 저장할 값」을 꺼낸다 — 글자 · 숫자만, 앞뒤 공백을 덜고 500자까지(넘거나 비거나 객체 · 배열이면 그 이름은 두지 않는다) */
+function keepOf(src: ChoiceSource, it: unknown): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  for (const k of src.keep) {
+    const v = pathGet(it, k.path);
+    const text = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '';
+    if (text && text.length <= FORM_LIMITS.keepValue) out[k.key] = text;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+/** 성공 조건 — 없으면(경로가 비면) 통과. 응답 경로의 값을 글자로 바꿔 견준다. 다르면 실행 기록에 남길 까닭 */
+export function okMismatch(src: Pick<ChoiceSource, 'ok'>, data: unknown): string | null {
+  if (!src.ok?.path) return null;
+  const v = pathGet(data, src.ok.path);
+  const got = v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  return got === src.ok.value ? null : `성공 조건 불일치(${src.ok.path} = ${got.length > 40 ? got.slice(0, 40) + '…' : got || '없음'})`;
 }
 
 const varText = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
@@ -983,21 +1022,23 @@ function optionInputs(s: Session, src: ChoiceSource, keys: Set<string>, values: 
 }
 /** 쓴 입력값의 대조 값 — 도구와 입력(이름 차례)을 묶는다 */
 const optionsSig = (tool: string, inputs: Record<string, string>) => optionsKey(JSON.stringify([tool, Object.entries(inputs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))]));
-const shownOf = (src: ChoiceSource, rows: RemoteRow[]): Pick<RemoteEntry, 'state' | 'text'> => (rows.length ? { state: 'ok' } : { state: 'empty', text: src.emptyText || EMPTY_TEXT });
+const shownOf = (src: ChoiceSource, rows: RemoteRow[], date = false): Pick<RemoteEntry, 'state' | 'text'> => (rows.length ? { state: 'ok' } : { state: 'empty', text: src.emptyText || (date ? DATE_EMPTY_TEXT : EMPTY_TEXT) });
 
 /** 도구를 불러 보기를 꺼낸다. 원본 보내기가 꺼진 도구는 개인정보를 가려 보낸다(제출 시 검증과 같은 규칙) */
-async function fetchOptions(offline: boolean, src: ChoiceSource, inputs: Record<string, string>): Promise<{ name: string } & ({ ok: true; rows: RemoteRow[]; cut: boolean } | { ok: false; why: string })> {
+async function fetchOptions(offline: boolean, src: ChoiceSource, inputs: Record<string, string>, date = false): Promise<{ name: string; res?: { status: number; data: unknown } } & ({ ok: true; rows: RemoteRow[]; cut: boolean } | { ok: false; why: string })> {
   const found = apiToolOf(src.tool), tool = found?.tool;
   if (!found || !tool) return { ok: false, name: src.tool, why: `도구 「${src.tool}」가 없음` };
   const sent = tool.raw ? inputs : Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, maskForModel(v)]));
   let res: { status: number; data: unknown };
   try { res = await requestTool(tool, sent, httpOf({ offline }, found.sample)); } catch (error) { return { ok: false, name: tool.name, why: error instanceof Error ? error.message : String(error) }; }
-  if (res.status < 200 || res.status >= 300) return { ok: false, name: tool.name, why: String(res.status) };
-  const got = optionRows(src, res.data);
-  if (!got) return { ok: false, name: tool.name, why: `${res.status} · 「${src.list || '(응답 전체)'}」가 목록이 아님` };
-  return { ok: true, name: tool.name, ...got };
+  if (res.status < 200 || res.status >= 300) return { ok: false, name: tool.name, res, why: String(res.status) };
+  const mismatch = okMismatch(src, res.data);
+  if (mismatch) return { ok: false, name: tool.name, res, why: `${res.status} · ${mismatch}` };
+  const got = optionRows(src, res.data, date);
+  if (!got) return { ok: false, name: tool.name, res, why: `${res.status} · 「${src.list || '(응답 전체)'}」가 목록이 아님` };
+  return { ok: true, name: tool.name, res, ...got };
 }
-const countText = (rows: RemoteRow[], cut: boolean) => (rows.length ? `${rows.length}개` : '0건') + (cut ? ` · ${FORM_LIMITS.remoteRows}개로 자름` : '');
+const countText = (rows: RemoteRow[], cut: boolean, date = false) => (rows.length ? `${rows.length}개` : '0건') + (cut ? ` · ${date ? FORM_LIMITS.remoteDates : FORM_LIMITS.remoteRows}개로 자름` : '');
 
 /**
  * API 선택지 조회(form_options) — 화면이 보낸 이 폼 항목 값으로 도구를 불러 보기를 폼 메시지에 보관한다. 대화 변수 · 폼 값(m.values)은 바꾸지 않는다.
@@ -1008,6 +1049,7 @@ export async function loadOptions(s: Session, mi: number, key: string, given: Re
   if (!n) return;
   const fields = formSpec(n.cfg).fields, f = fields.find((x) => x.key === key), src = f?.source;
   if (!f || !src) return;
+  const date = f.type === 'date';
   const remote = m.remote ??= { calls: 0, by: {} };
   const own = Object.fromEntries(remoteInputs(f, fields).map((k) => [k, String(given[k] ?? '').trim()]));
   const cache = cacheOf(remote.by[key]);
@@ -1028,17 +1070,17 @@ export async function loadOptions(s: Session, mi: number, key: string, given: Re
   const sig = optionsSig(src.tool, inputs);
   // 최근 입력 5개 안에 같은 입력으로 10분 안에 불러 둔 것이 있으면 부르지 않고(한도에 세지 않음, 한도 뒤에도) 그것을 쓴다
   const hit = cachedRows(cache, sig);
-  if (hit) return put({ rows: hit, ...shownOf(src, hit) });
+  if (hit) return put({ rows: hit, ...shownOf(src, hit, date) });
   if (remote.calls >= FORM_LIMITS.remoteCalls) {
     tr(s, '선택지', `${apiToolOf(src.tool)?.tool.name ?? src.tool} → 오류 · 조회 ${FORM_LIMITS.remoteCalls}번 넘음`);
     return put({ state: 'error', text: REMOTE_TEXT.limit, final: true });
   }
   remote.calls += 1;
-  const got = await fetchOptions(!!s.offline, src, inputs);
+  const got = await fetchOptions(!!s.offline, src, inputs, date);
   if (!got.ok) { tr(s, '선택지', `${got.name} → 오류 · ${got.why}`); return put({ state: 'error', text: REMOTE_TEXT.error }); }
-  tr(s, '선택지', `${got.name} → ${countText(got.rows, got.cut)}`);
+  tr(s, '선택지', `${got.name} → ${countText(got.rows, got.cut, date)}`);
   remember(cache, sig, got.rows);
-  put({ rows: got.rows, ...shownOf(src, got.rows) });
+  put({ rows: got.rows, ...shownOf(src, got.rows, date) });
 }
 
 /** 보관(예전 모양 { sig, at, rows } 는 하나짜리 보관으로 읽는다) */
@@ -1068,11 +1110,13 @@ function remember(cache: RemoteCached[], sig: string, rows: RemoteRow[]) {
  * 제출할 때 API 선택지 값을 다시 본다 — 낸 값으로 만든 대조 값이 최근 보관 5개 중 하나와 같고 10분 안이면 그 목록을, 아니면 서버가 다시 부른다(30번 한도에 셈).
  * 목록에 없으면 「목록에서 다시 골라 주세요.」, 다시 부르지 못하면 「잠시 뒤 다시 눌러 주세요.」. 상위가 API 인 하위는 상위가 통과한 뒤에 본다. labels 는 목록의 표시명
  */
-async function remoteChecked(s: Session, m: Msg, fields: FormField[], vis: FormField[], values: Record<string, string>): Promise<{ errors: Record<string, string>; labels: Record<string, string> }> {
-  const errors: Record<string, string> = {}, labels: Record<string, string> = {};
+async function remoteChecked(s: Session, m: Msg, fields: FormField[], vis: FormField[], values: Record<string, string>): Promise<{ errors: Record<string, string>; labels: Record<string, string>; keeps: Record<string, string> }> {
+  const errors: Record<string, string> = {}, labels: Record<string, string> = {}, keeps: Record<string, string> = {};
   const keys = new Set(fields.map((x) => x.key));
   for (const f of vis) {
-    const src = f.source, v = String(values[f.key] ?? '').trim();
+    const src = f.source, date = f.type === 'date';
+    // 날짜는 읽은 날(YYYY-MM-DD)로 견준다 — 화면이 어떤 꼴로 보내도 같은 날이면 같다
+    const typed = String(values[f.key] ?? '').trim(), read = date && typed ? readDate(typed) : null, v = date ? (read ? isoDay(read) : '') : typed;
     if (!src || !v || (f.parent && errors[f.parent])) continue;
     const { inputs, empty } = optionInputs(s, src, keys, values);
     let rows: RemoteRow[] | null = [];
@@ -1083,33 +1127,161 @@ async function remoteChecked(s: Session, m: Msg, fields: FormField[], vis: FormF
       else if (remote.calls >= FORM_LIMITS.remoteCalls) rows = null;
       else {
         remote.calls += 1;
-        const got = await fetchOptions(!!s.offline, src, inputs);
-        tr(s, '선택지', `${got.name} → ${got.ok ? countText(got.rows, got.cut) : `오류 · ${got.why}`} (제출 때 다시 불러옴)`);
+        const got = await fetchOptions(!!s.offline, src, inputs, date);
+        tr(s, '선택지', `${got.name} → ${got.ok ? countText(got.rows, got.cut, date) : `오류 · ${got.why}`} (제출 때 다시 불러옴)`);
         rows = got.ok ? got.rows : null;
         if (got.ok) {
           remember(cache, sig, got.rows);
-          remote.by[f.key] = { cache, rows: got.rows, ...shownOf(src, got.rows), for: Object.fromEntries(remoteInputs(f, fields).map((k) => [k, String(values[k] ?? '').trim()])) };
+          remote.by[f.key] = { cache, rows: got.rows, ...shownOf(src, got.rows, date), for: Object.fromEntries(remoteInputs(f, fields).map((k) => [k, String(values[k] ?? '').trim()])) };
         }
       }
     }
-    const row = rows?.find((r) => r.value === v);
-    if (row) { labels[f.key] = row.label; continue; }
+    const row = v ? rows?.find((r) => r.value === v) : undefined;
+    // 함께 저장할 값은 지금 설정의 이름만(설정을 바꾸기 전에 보관한 줄의 옛 이름은 쓰지 않는다)
+    if (row) { labels[f.key] = row.label; for (const k of src.keep) if (row.keep?.[k.key]) keeps[k.key] = row.keep[k.key]; continue; }
     errors[f.key] = rows ? REMOTE_TEXT.outside : REMOTE_TEXT.retry;
     tr(s, '선택지', `재검증 「${f.label}」 → ${rows ? '목록 밖' : '오류'}`);
   }
-  return { errors, labels };
+  return { errors, labels, keeps };
 }
 
 /**
  * 관리자 설정 창의 [시험 호출] — 항목 설정과 도구 입력마다 넣은 시험 값으로 도구를 불러 꺼낸 보기(앞 10개) · 개수 · 상태를 돌려준다. 저장 · 횟수 셈 없음.
  * 지금 봇(withBot) 안에서 부른다 — 도구는 봇의 등록 도구 · 예시 API 도구
  */
-export async function probeOptions(src: ChoiceSource, given: Record<string, string>, offline = false): Promise<{ state: 'ok' | 'empty' | 'error'; count: number; choices: RemoteRow[]; text?: string; why?: string; cut?: boolean }> {
+export async function probeOptions(src: ChoiceSource, given: Record<string, string>, offline = false, date = false): Promise<{ state: 'ok' | 'empty' | 'error'; count: number; choices: RemoteRow[]; text?: string; why?: string; cut?: boolean } & BodyShown> {
   const inputs = Object.fromEntries(Object.keys(src.inputs).map((label) => [label, String(given[label] ?? '').trim()]));
-  const got = await fetchOptions(offline, src, inputs);
-  if (!got.ok) return { state: 'error', count: 0, choices: [], text: REMOTE_TEXT.error, why: got.why };
-  const shown = shownOf(src, got.rows);
-  return { state: shown.state as 'ok' | 'empty', count: got.rows.length, choices: got.rows.slice(0, 10), ...(shown.text ? { text: shown.text } : {}), ...(got.cut ? { cut: true } : {}) };
+  const got = await fetchOptions(offline, src, inputs, date);
+  const seen = got.res ? bodyShown(got.res) : {};
+  if (!got.ok) return { state: 'error', count: 0, choices: [], text: REMOTE_TEXT.error, why: got.why, ...seen };
+  const shown = shownOf(src, got.rows, date);
+  return { state: shown.state as 'ok' | 'empty', count: got.rows.length, choices: got.rows.slice(0, 10), ...(shown.text ? { text: shown.text } : {}), ...(got.cut ? { cut: true } : {}), ...seen };
+}
+
+/* ── 주소 찾기 ── */
+
+export const ADDRESS_TEXT = {
+  short: '두 글자 이상 적어 주세요.',
+  empty: '찾은 주소가 없어요. 도로명이나 건물 이름으로 다시 찾아 주세요.',
+  error: '주소를 찾지 못했어요. 다시 찾아 주세요.',
+} as const;
+
+/** 도구를 불러 주소 줄을 꺼낸다 — 원본 보내기가 꺼진 도구는 검색어를 가려 보낸다. road 가 빈 줄 · road · zip 이 겹친 줄은 버리고 20개까지 */
+async function fetchAddress(offline: boolean, k: AddressSearch, query: string): Promise<{ name: string; res?: { status: number; data: unknown } } & ({ ok: true; rows: AddressRow[] } | { ok: false; why: string })> {
+  const found = apiToolOf(k.tool), tool = found?.tool;
+  if (!found || !tool) return { ok: false, name: k.tool, why: `도구 「${k.tool}」가 없음` };
+  let res: { status: number; data: unknown };
+  try { res = await requestTool(tool, { [k.input]: tool.raw ? query : maskForModel(query) }, httpOf({ offline }, found.sample)); } catch (error) { return { ok: false, name: tool.name, why: error instanceof Error ? error.message : String(error) }; }
+  if (res.status < 200 || res.status >= 300) return { ok: false, name: tool.name, res, why: String(res.status) };
+  const mismatch = okMismatch(k, res.data);
+  if (mismatch) return { ok: false, name: tool.name, res, why: `${res.status} · ${mismatch}` };
+  const list = pathGet(res.data, k.list);
+  if (!Array.isArray(list)) return { ok: false, name: tool.name, res, why: `${res.status} · 「${k.list || '(응답 전체)'}」가 목록이 아님` };
+  const rows: AddressRow[] = [], seen = new Set<string>();
+  for (const it of list) {
+    if (rows.length >= FORM_LIMITS.addressRows) break;
+    const row = { road: optionText(pathGet(it, k.road)), zip: k.zip ? optionText(pathGet(it, k.zip)) : '', sub: k.sub ? optionText(pathGet(it, k.sub)) : '' };
+    const sig = `${row.road}|${row.zip}`;
+    if (!row.road || seen.has(sig)) continue;
+    seen.add(sig);
+    rows.push(row);
+  }
+  return { ok: true, name: tool.name, res, rows };
+}
+
+/**
+ * 주소 찾기(form_address) — 검색어로 도구를 불러 결과를 폼 메시지에 둔다. 폼 값 · 변수는 바꾸지 않고, 검색어는 어디에도 남기지 않는다.
+ * 2자 미만이면 부르지 않고 wait, 선택지 조회와 같은 30번 한도를 함께 센다. 보관하지 않는다(같은 검색어도 다시 부른다)
+ */
+export async function searchAddress(s: Session, mi: number, key: string, query: string) {
+  const m = s.msgs[mi], n = m && formNodeOf(s, m);
+  if (!n) return;
+  const f = formSpec(n.cfg).fields.find((x) => x.key === key), k = f?.search;
+  if (!f || !k) return;
+  const remote = m.remote ??= { calls: 0, by: {} };
+  const addr = remote.addr ??= {};
+  const q = query.trim();
+  if ([...q].length < 2) { addr[key] = { state: 'wait', rows: [], text: ADDRESS_TEXT.short }; return; }
+  if (remote.calls >= FORM_LIMITS.remoteCalls) {
+    tr(s, '주소 찾기', `${apiToolOf(k.tool)?.tool.name ?? k.tool} → 오류 · 조회 ${FORM_LIMITS.remoteCalls}번 넘음`);
+    addr[key] = { state: 'error', rows: [], text: REMOTE_TEXT.limit, final: true };
+    return;
+  }
+  remote.calls += 1;
+  const got = await fetchAddress(!!s.offline, k, q);
+  if (!got.ok) { tr(s, '주소 찾기', `${got.name} → 오류 · ${got.why}`); addr[key] = { state: 'error', rows: [], text: ADDRESS_TEXT.error }; return; }
+  tr(s, '주소 찾기', `${got.name} → ${got.rows.length}건`);
+  addr[key] = got.rows.length ? { state: 'ok', rows: got.rows } : { state: 'empty', rows: [], text: ADDRESS_TEXT.empty };
+}
+
+/** 관리자 설정 창의 주소 찾기 [시험 호출] — 저장 · 횟수 셈 없음. 응답 보기를 함께 */
+export async function probeAddress(k: AddressSearch, query: string, offline = false): Promise<{ state: 'ok' | 'empty' | 'error'; count: number; rows: AddressRow[]; text?: string; why?: string } & BodyShown> {
+  const got = await fetchAddress(offline, k, query.trim());
+  const seen = got.res ? bodyShown(got.res) : {};
+  if (!got.ok) return { state: 'error', count: 0, rows: [], text: ADDRESS_TEXT.error, why: got.why, ...seen };
+  return got.rows.length ? { state: 'ok', count: got.rows.length, rows: got.rows, ...seen } : { state: 'empty', count: 0, rows: [], text: ADDRESS_TEXT.empty, ...seen };
+}
+
+/** 시험 호출이 함께 돌려주는 응답 보기 — 관리자가 경로를 눌러 넣는 데 쓴다. 저장 · 실행 기록에 남기지 않는다 */
+export interface BodyShown { status?: number; body?: unknown; bodyCut?: true }
+/** 응답 보기의 크기 상한(JSON 바이트) */
+export const BODY_SHOWN_BYTES = 8 * 1024;
+/** 받은 응답을 보기로 — 글자 값은 개인정보를 가리고(키 이름은 그대로), JSON 으로 8KB 에 맞춰 뒤를 덜어 낸다(늘 올바른 JSON 값) */
+export function bodyShown(res: { status: number; data: unknown }): BodyShown {
+  if (res.data === undefined) return { status: res.status };
+  const room = { left: BODY_SHOWN_BYTES, cut: false };
+  const body = fitJson(res.data, room);
+  return { status: res.status, body: body === undefined ? null : body, ...(room.cut ? { bodyCut: true as const } : {}) };
+}
+const bytesOf = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
+/** 앞에서부터 남은 바이트 안에 담는다 — 넘는 원소 · 키는 빼고, 긴 글자는 자른다. 못 담으면 undefined */
+function fitJson(v: unknown, room: { left: number; cut: boolean }, depth = 0): unknown {
+  if (v === null || typeof v === 'boolean' || typeof v === 'number') {
+    const n = bytesOf(v);
+    if (n > room.left) { room.cut = true; return undefined; }
+    room.left -= n;
+    return v;
+  }
+  if (typeof v === 'string') {
+    let text = maskForModel(v);
+    if (bytesOf(text) > room.left) {
+      room.cut = true;
+      // 따옴표 · 말줄임표 자리를 남기고 글자 단위로 자른다
+      const chars = [...text];
+      let lo = 0, hi = chars.length;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (bytesOf(chars.slice(0, mid).join('') + '…') <= room.left) lo = mid; else hi = mid - 1; }
+      if (!lo) return undefined;
+      text = chars.slice(0, lo).join('') + '…';
+    }
+    room.left -= bytesOf(text);
+    return text;
+  }
+  if (typeof v !== 'object' || depth >= 32) { room.cut = true; return undefined; }
+  if (room.left < 2) { room.cut = true; return undefined; }
+  room.left -= 2; // [] 또는 {}
+  if (Array.isArray(v)) {
+    const out: unknown[] = [];
+    for (const x of v) {
+      if (out.length && room.left < 1) { room.cut = true; break; }
+      if (out.length) room.left -= 1; // 쉼표
+      const y = fitJson(x, room, depth + 1);
+      if (y === undefined) { if (out.length) room.left += 1; room.cut = true; break; }
+      out.push(y);
+    }
+    return out;
+  }
+  const out: Record<string, unknown> = {};
+  let first = true;
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    const head = bytesOf(k) + 1 + (first ? 0 : 1); // "키": 와 쉼표
+    if (head >= room.left) { room.cut = true; break; }
+    room.left -= head;
+    const y = fitJson(x, room, depth + 1);
+    if (y === undefined) { room.left += head; room.cut = true; break; }
+    out[k] = y;
+    first = false;
+  }
+  return out;
 }
 
 /**

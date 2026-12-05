@@ -147,8 +147,16 @@ export const SAMPLE_TOOLS: ApiTool[] = [
     inputs: [], outputs: [{ key: 'regions', label: '지역 목록', type: 'list', path: 'regions', idPath: 'code', columns: [{ key: 'name', label: '지역' }] }],
   },
   {
-    id: 'sample_branches', name: '예시 · 지점 목록', desc: '지역의 지점 목록을 돌려줍니다(입력 폼의 API 선택지 · 상위값 연동 예) — branches[].code · branches[].name. SEOUL · GYEONGGI · JEJU(0건) · ERROR(500) · TIMEOUT', method: 'GET', url: 'https://sample-api.invalid/branches?region={지역}',
+    id: 'sample_branches', name: '예시 · 지점 목록', desc: '지역의 지점 목록을 돌려줍니다(입력 폼의 API 선택지 · 상위값 연동 예) — branches[].code · branches[].name · branches[].tel(지점 전화). SEOUL · GYEONGGI · JEJU(0건) · ERROR(500) · TIMEOUT', method: 'GET', url: 'https://sample-api.invalid/branches?region={지역}',
     inputs: [{ label: '지역', req: true }], outputs: [{ key: 'branches', label: '지점 목록', type: 'list', path: 'branches', idPath: 'code', columns: [{ key: 'name', label: '지점' }] }],
+  },
+  {
+    id: 'sample_dates', name: '예시 · 예약 가능 날짜', desc: '지점의 예약 가능 날짜를 돌려줍니다(입력 폼의 API 날짜 예) — dates[].date(YYYY.MM.DD) · dates[].left. 내일부터 6주, 일요일 · 지점 쉬는 날 뺌. GN · SS · PG · YD 또는 지점 이름(강남점 등) · NONE(0건) · ERROR(500) · TIMEOUT', method: 'GET', url: 'https://sample-api.invalid/dates?branch={지점}',
+    inputs: [{ label: '지점', req: true }], outputs: [{ key: 'dates', label: '날짜 목록', type: 'list', path: 'dates', idPath: 'date', columns: [{ key: 'left', label: '남은 자리' }] }],
+  },
+  {
+    id: 'sample_address', name: '예시 · 주소 찾기', desc: '가상 주소 30개에서 검색어가 든 주소를 돌려줍니다(입력 폼의 주소 찾기 예, 실제 주소 아님) — results[].road · results[].jibun · results[].zip. ERROR(500) · TIMEOUT', method: 'GET', url: 'https://sample-api.invalid/address?q={검색어}',
+    inputs: [{ label: '검색어', req: true }], outputs: [{ key: 'results', label: '주소 목록', type: 'list', path: 'results', idPath: 'zip', columns: [{ key: 'road', label: '도로명' }] }],
   },
 ];
 

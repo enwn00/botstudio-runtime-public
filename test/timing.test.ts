@@ -12,15 +12,19 @@ import { SECRET, serve, talk, testKnowledge } from './helpers.ts';
 
 test('단계 시간은 자기 시간 — 안쪽 단계의 시간은 바깥 단계에서 빼고, 같은 단계는 더한다', async () => {
   const timer = new StageTimer();
+  // 위쪽 상한은 고정 값 대신 실제로 걸린 전체 시간으로 본다 — 전체 시험을 한꺼번에 돌리면 sleep 이 늘어나 고정 상한에 걸렸다
+  const started = performance.now();
   await withTimer(timer, () => timed('search', async () => {
     await sleep(30);
     await timed('embed', () => sleep(40));
     await timed('embed', () => sleep(10));
   }));
+  const total = performance.now() - started;
   const r = timer.result();
   assert.deepEqual(Object.keys(r), ['embed', 'search'], '있었던 단계만, STAGES 순서로');
-  assert.ok(r.embed! >= 45 && r.embed! < 200, `embed ${r.embed}`);
-  assert.ok(r.search! >= 25 && r.search! < 45 + 100, `search 는 안쪽 embed 를 뺀 값 ${r.search}`);
+  assert.ok(r.embed! >= 45, `embed 는 두 번을 더한 값 ${r.embed}`);
+  assert.ok(r.search! >= 25, `search ${r.search}`);
+  assert.ok(r.search! + r.embed! <= total + 5, `search 는 안쪽 embed 를 뺀 값 — 둘의 합이 전체(${total})를 넘지 않는다: ${r.search} + ${r.embed}`);
 });
 
 test('기록기 밖에서는 그냥 돈다 — 관리자 미리보기 · 시험', async () => {
