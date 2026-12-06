@@ -21,7 +21,7 @@ const LIST = {
 };
 const IDV = { key: 'me', label: '본인 확인', type: 'idv', required: true, visible: null, idv: { button: '휴대폰 본인인증', save: { name: 'who', phone: 'tel', birth: 'born' } } };
 
-async function formTalk(fields: unknown[], options: Record<string, unknown> = {}) {
+async function formTalk(fields: unknown[], options: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
   const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
   const snap = fixture();
   const flow = {
@@ -29,7 +29,7 @@ async function formTalk(fields: unknown[], options: Record<string, unknown> = {}
     graph: {
       nodes: [
         { id: 'a', type: 'start', title: '시작', cfg: {} },
-        { id: 'f', type: 'form', title: '확인', cfg: { title: '확인', desc: '', fields } },
+        { id: 'f', type: 'form', title: '확인', cfg: { title: '확인', desc: '', fields, ...extra } },
         { id: 'ok', type: 'end', title: '끝', cfg: { text: '고른 방 {room_label}({room}) · 확인 {me} · {who} {tel} {born}' } },
         { id: 'no', type: 'end', title: '나감', cfg: { text: '' } },
       ],
@@ -171,4 +171,44 @@ test('입력 모양: form_pick · idv_start · idv_status 의 틀린 모양은 4
   assert.equal((await raw({ type: 'form_pick', field: 'room', index: 'x' })).statusCode, 422);
   assert.equal((await raw({ type: 'idv_start' })).statusCode, 422);
   assert.equal((await raw({ type: 'idv_status', field: 'me', closed: 'yes' })).statusCode, 422);
+});
+
+test('목록(API): 불러온 줄을 고르면 제출이 통과하고, 고른 줄의 값이 저장된다(선택지 재대조로 막지 않음)', async () => {
+  const api = { ...LIST, list: { ...LIST.list, from: 'api', fields: [{ key: 'code', label: '코드', type: 'text', from: 'code' }, { key: 'name', label: '이름', type: 'text', from: 'name' }] }, source: { tool: 'sample_regions', inputs: {}, list: 'regions', value: '', label: '', keep: [] } };
+  const { t, formOf } = await formTalk([api]);
+  await t.send({ type: 'form_options', field: 'room', values: {} });
+  assert.equal(formOf().lists!.room.state, 'ok');
+  assert.equal(formOf().lists!.room.names[1], '경기');
+  await t.send({ type: 'form_pick', field: 'room', index: 1, values: {} });
+  await t.send({ type: 'form', values: {} });
+  assert.equal(formOf().done, true, JSON.stringify(formOf().errors));
+  assert.ok(t.botTexts().some((x) => x.includes('고른 방 경기(GYEONGGI)')), t.botTexts().join(' / '));
+});
+
+test('본인인증: 항목이 숨겨진 채로 내면 마친 결과를 버린다', async () => {
+  const NEED = { key: 'need', label: '확인 필요', type: 'radio', required: true, visible: null, options: ['예', '아니요'] };
+  const { t, app, formOf, raw } = await formTalk([NEED, { ...IDV, visible: { target: 'need', op: 'eq', value: '예' } }]);
+  assert.equal((await raw({ type: 'idv_start', field: 'me' })).statusCode, 409, '아직 「예」를 고르지 않았으면 숨겨진 항목');
+  await t.send({ type: 'idv_start', field: 'me', values: { need: '예' } });
+  const [path, query] = formOf().idv!.me.url!.split('?t=');
+  assert.equal((await app.inject({ method: 'POST', url: path, payload: { t: query, pick: 1 } })).statusCode, 200);
+  await t.send({ type: 'form', values: { need: '아니요' } });
+  assert.equal(formOf().done, true, JSON.stringify(formOf().errors));
+  const end = t.botTexts().find((x) => x.includes('고른 방'))!;
+  assert.ok(!end.includes('김*험') && !end.includes('010-****-4321') && !end.includes('1985'), end);
+});
+
+test('본인인증: 제출 시 검증이 업무 실패면 마친 결과를 되돌려 다시 인증하게 한다', async () => {
+  const CODE = { key: 'code', label: '쿠폰 번호', type: 'text', required: true, visible: null };
+  const check = { tool: 'sample_coupon', inputs: { '쿠폰 번호': 'code' }, pass: { path: 'result', value: 'OK' }, messagePath: 'message', maxTries: 3 };
+  const { t, app, formOf } = await formTalk([CODE, IDV], {}, { check });
+  await t.send({ type: 'idv_start', field: 'me' });
+  const [path, query] = formOf().idv!.me.url!.split('?t=');
+  assert.equal((await app.inject({ method: 'POST', url: path, payload: { t: query, pick: 0 } })).statusCode, 200);
+  await t.send({ type: 'idv_status', field: 'me' });
+  assert.equal(formOf().idv!.me.state, 'done');
+  await t.send({ type: 'form', values: { code: 'USED10' } });
+  assert.equal(formOf().done, false);
+  assert.equal(formOf().idv!.me.state, 'ready');
+  assert.equal(formOf().idv!.me.shown, undefined);
 });

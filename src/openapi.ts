@@ -155,7 +155,7 @@ export const openapi = {
           { type: 'object', required: ['type', 'field', 'code'], properties: { type: { const: 'check_code' }, field: text, code: text } },
           { type: 'object', required: ['type', 'index'], properties: { type: { const: 'pick' }, index: { type: 'integer', minimum: 0 } } },
           { type: 'object', required: ['type', 'field', 'index'], description: '폼 안 목록의 줄 고르기 — 목록 항목(field)의 그린 줄 순번(index, 0부터)과 지금 폼 값(values). 항목 동작이 submit 이면 바로 제출, next 면 그 단계 [다음]과 같다. 그린 줄 밖 · 숨겨진 항목 · 낡은 API 목록이면 409', properties: { type: { const: 'form_pick' }, field: { ...text, pattern: '^[a-z][a-z0-9_]{0,40}$' }, index: { type: 'integer', minimum: 0 }, values: { type: 'object', additionalProperties: text } } },
-          { type: 'object', required: ['type', 'field'], description: '흉내 본인인증 시작 — 새 거래를 만들고 폼 메시지 idv[field].url 에 창 주소를 싣는다. 이미 완료 · 한 폼 5번 넘음 · IDV_PROVIDER 가 mock 이 아니면 409', properties: { type: { const: 'idv_start' }, field: { ...text, pattern: '^[a-z][a-z0-9_]{0,40}$' } } },
+          { type: 'object', required: ['type', 'field'], description: '흉내 본인인증 시작 — 새 거래를 만들고 폼 메시지 idv[field].url 에 창 주소를 싣는다. 이미 완료 · 한 폼 5번 넘음 · IDV_PROVIDER 가 mock 이 아니면 409', properties: { type: { const: 'idv_start' }, field: { ...text, pattern: '^[a-z][a-z0-9_]{0,40}$' }, values: { type: 'object', additionalProperties: text, description: '지금 폼 값 — 보이는 조건을 이 값으로 본다(없으면 서버가 아는 값)' } } },
           { type: 'object', required: ['type', 'field'], description: '흉내 본인인증 상태 확인 — 창의 신호를 받았거나, 창이 신호 없이 닫혔을 때(closed: true → 취소). 10분이 지났으면 만료', properties: { type: { const: 'idv_status' }, field: { ...text, pattern: '^[a-z][a-z0-9_]{0,40}$' }, closed: { type: 'boolean' } } },
         ],
       },

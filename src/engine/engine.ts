@@ -1478,7 +1478,8 @@ async function remoteChecked(s: Session, m: Msg, fields: FormField[], vis: FormF
     const src = f.source, date = f.type === 'date';
     // 날짜는 읽은 날(YYYY-MM-DD)로 견준다 — 화면이 어떤 꼴로 보내도 같은 날이면 같다
     const typed = String(values[f.key] ?? '').trim(), read = date && typed ? readDate(typed) : null, v = date ? (read ? isoDay(read) : '') : typed;
-    if (!src || !v || (f.parent && errors[f.parent])) continue;
+    // 폼 안 목록(API)은 목록 쪽(listsChecked)이 그린 줄로 따로 본다 — 여기서 선택지로 다시 대조하면 저장값 경로가 비어 늘 목록 밖이 된다
+    if (f.type === 'list' || !src || !v || (f.parent && errors[f.parent])) continue;
     const { inputs, empty } = optionInputs(s, src, keys, values);
     let rows: RemoteRow[] | null = [];
     if (!empty.length) {
