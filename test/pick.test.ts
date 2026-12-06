@@ -128,22 +128,26 @@ test('그 외 먼저 — 물음꼴이 아닌 못 고른 말은 「그 외」로,
   assert.equal((await asked({ options: OPTS, elseFirst: true }, '판매량이요')).v.wait?.type, 'choice', '「그 외」 선이 없으면 쓰이지 않는다');
 });
 
-test('y3 · y4 — 다른 시나리오에서 넘어온 인사 메뉴는 시나리오 중간이다(같은 인텐트로 처음부터 다시 하지 않는다)', async () => {
+test('y3 · y4 — 다른 시나리오에서 넘어온 인사 메뉴는 시나리오 중간이다(되묻지 않고, 같은 시나리오는 채운 값으로 다시 시작)', async () => {
   const { app } = await serve(snapWith({ options: OPTS }));
   const t = await talk(app);
   await t.say('회의실 예약하고 싶어요');
   assert.equal(t.view().wait?.type, 'choice', t.raw());
-  const before = t.botTexts().length;
+  // 확신 구간의 같은 시나리오 — 지금까지처럼 그 시나리오를 다시 시작한다(값을 채운 질문은 건너뛰는 봇이 이 길로 다음 질문에 간다)
   await t.say('회의실 예약하고 싶어요');
-  assert.equal(t.botTexts().at(-2), '지금 「회의실 예약」을 도와드리고 있어요.', t.raw());
-  assert.equal(t.botTexts().length, before + 2, '메뉴를 처음부터 다시 그리지 않는다');
+  assert.equal(t.view().wait?.type, 'choice');
+  assert.ok(!t.botTexts().some((x) => x.startsWith('혹시 「')), t.raw());
+  // 되묻기 구간의 말(인사 메뉴에서 바로 하면 「혹시 「예약 변경」을 도와드릴까요?」) — 시나리오 중간이므로 되묻지 않는다
+  await t.say('시간 좀 바꿀 수 있을까요');
+  assert.ok(!t.botTexts().some((x) => x.startsWith('혹시 「')), t.raw());
+  assert.equal(t.view().wait?.type, 'choice');
 });
 
-test('인사 메뉴에서 바로 기다리는 것은 지금처럼 새 문의다', async () => {
+test('인사 메뉴에서 바로 기다리는 것은 지금처럼 새 문의다(되묻기 구간이면 되묻는다)', async () => {
   const { app } = await serve(snapWith({ options: OPTS }));
   const t = await talk(app);
-  await t.say('회의실 예약하고 싶어요');
-  assert.ok(!t.botTexts().some((x) => x.startsWith('지금 「')), t.raw());
+  await t.say('시간 좀 바꿀 수 있을까요');
+  assert.equal(t.botTexts().at(-1), '혹시 「예약 변경」을 도와드릴까요?', t.raw());
 });
 
 test('보기 칸 검사 — 동의어 개수 · 글자 수 · 겹침, 없는 엔터티 값 · 같은 값 두 번, 설명 길이, 대답 표시', async () => {
