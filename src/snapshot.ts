@@ -9,7 +9,9 @@ export interface KnowledgeChunk { id: string; doc: string; heading: string; text
 export interface SnapshotKnowledge { docs: { id: string; title: string; ver: number }[]; chunks: KnowledgeChunk[] }
 
 export interface IntroMenu { icon?: string; label: string; say: string }
-export interface Intro { use: boolean; greeting: string; highlight: string; sub: string; menus: IntroMenu[] }
+/** 첫 화면 안내 카드 — 비운 줄은 화면이 숨긴다. 이 칸이 들어가기 전에 만든 릴리스에는 없다(화면은 기본 문구) */
+export interface IntroGuide { use: boolean; title: string; flow: string; ask: string; resume: string }
+export interface Intro { use: boolean; greeting: string; highlight: string; sub: string; menus: IntroMenu[]; guide?: IntroGuide }
 
 export interface Snapshot {
   botId: string;
@@ -39,6 +41,7 @@ export const knowledgeOf = (s: Snapshot): SnapshotKnowledge => s.knowledge ?? { 
 export const FLOW_KINDS: FlowKind[] = ['일반', '모듈', '시작', '폴백', '상담사', '이벤트'];
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === 'string';
+const isGuide = (v: unknown): v is IntroGuide => isObject(v) && typeof v.use === 'boolean' && ['title', 'flow', 'ask', 'resume'].every((k) => isText(v[k]));
 
 /**
  * 받은 것이 스냅샷 모양인지 본다. 문제가 있으면 사람이 읽을 문장을 돌려준다(비어 있으면 통과).
@@ -52,6 +55,7 @@ export function snapshotErrors(input: unknown, { preview = false }: { preview?: 
   if (!isText(input.name) || !input.name.trim()) errors.push('name(봇 이름)이 비어 있습니다.');
   if (!isObject(input.skin)) errors.push('skin 이 없습니다.');
   if (!isObject(input.intro) || typeof input.intro.use !== 'boolean' || !Array.isArray(input.intro.menus)) errors.push('intro 의 모양이 맞지 않습니다(use · menus).');
+  else if (input.intro.guide !== undefined && !isGuide(input.intro.guide)) errors.push('intro.guide 의 모양이 맞지 않습니다(use · title · flow · ask · resume).');
   const nlu = input.nlu;
   if (!isObject(nlu) || typeof nlu.ok !== 'number' || typeof nlu.ask !== 'number' || !(nlu.ask > 0 && nlu.ask < nlu.ok && nlu.ok <= 1)) errors.push('nlu 는 0 < ask < ok ≤ 1 이어야 합니다.');
   if (!Array.isArray(input.entities)) errors.push('entities 는 배열이어야 합니다.');

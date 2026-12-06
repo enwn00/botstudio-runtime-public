@@ -26,6 +26,14 @@ test('틀린 곳마다 이유를 하나씩 돌려준다', () => {
   ]);
 });
 
+test('첫 화면 안내 카드(intro.guide)는 없어도 되고, 있으면 use · 네 문구의 모양을 본다', () => {
+  const guide = { use: true, title: '이렇게 써 보세요', flow: '', ask: '문서에서 찾아 답해요.', resume: '' };
+  assert.deepEqual(snapshotErrors({ ...fixture(), intro: { ...fixture().intro, guide } }), []);
+  for (const bad of [{ ...guide, use: 'yes' }, { ...guide, resume: undefined }, { ...guide, title: 3 }, ['처음']]) {
+    assert.deepEqual(snapshotErrors({ ...fixture(), intro: { ...fixture().intro, guide: bad } }), ['intro.guide 의 모양이 맞지 않습니다(use · title · flow · ask · resume).'], JSON.stringify(bad));
+  }
+});
+
 test('스냅샷의 예시 문장은 엔진에서 모두 학습된 것으로 쓰인다', () => {
   const bot = toBot(fixture());
 
