@@ -46,7 +46,7 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
     }
     case 'choice': return c.saveTo ? [{ key: c.saveTo, label: '고른 보기', type: 'choice', options: (c.options || []).map((o: { label: string }) => o.label) }] : [];
     case 'tool': { const p = partById(c.part, bot?.tools); return p ? p.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })) : []; }
-    case 'list': return listVars(listSpec(c, listColumnsOf));
+    case 'list': return listVars(listSpec(c, (src) => listColumnsOf(src, bot?.tools)));
     case 'set': return c.key ? [{ key: c.key, label: '설정한 값', type: 'text' }] : [];
     case 'doc': return [{ key: 'rag_answer', label: '문서 답변', type: 'text' }];
     default: return [];
@@ -55,7 +55,7 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
 
 export const tokensOf = (t: unknown) => [...String(t || '').matchAll(/\{([a-z_][a-z0-9_]*)\}/g)].map((m) => m[1]);
 
-export function varsUsed(n: GNode): { key: string; where: string }[] {
+export function varsUsed(n: GNode, bot?: Bot): { key: string; where: string }[] {
   const c = n.cfg || {};
   switch (n.type) {
     case 'tool': return Object.entries(c.inputs || {}).filter(([, v]) => v).map(([k, v]) => ({ key: v as string, where: `입력 「${k}」` }));
@@ -73,7 +73,7 @@ export function varsUsed(n: GNode): { key: string; where: string }[] {
     }
     case 'list': {
       // 원본 변수, 문구의 {변수}, 틀에서 항목 값이 아닌 {자리}(전역 변수로 찾는다)
-      const spec = listSpec(c, listColumnsOf);
+      const spec = listSpec(c, (src) => listColumnsOf(src, bot?.tools));
       const own = new Set(['no', '_no', ...spec.fields.map((f) => f.key), ...spec.maps.map((m) => `${m.field}_label`)]);
       return [
         ...(spec.from === 'var' && spec.source ? [{ key: spec.source, where: '목록 원본' }] : []),
@@ -134,7 +134,7 @@ export function botVarUsage(bot: Bot): Record<string, { label: string; made: str
   const once = (list: string[], where: string) => { if (!list.includes(where)) list.push(where); };
   bot.flows.forEach((f) => f.graph.nodes.forEach((n) => {
     varsProduced(n, bot).forEach((v) => once((out[v.key] = out[v.key] || { label: v.label, made: [], used: [] }).made, `${f.name} › ${n.title}`));
-    varsUsed(n).forEach((v) => once((out[v.key] = out[v.key] || { label: v.key, made: [], used: [] }).used, `${f.name} › ${n.title}`));
+    varsUsed(n, bot).forEach((v) => once((out[v.key] = out[v.key] || { label: v.key, made: [], used: [] }).used, `${f.name} › ${n.title}`));
   }));
   return out;
 }
@@ -315,7 +315,7 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         }
         break;
     }
-    varsUsed(n).forEach((u) => {
+    varsUsed(n, bot).forEach((u) => {
       // 도구 입력 · 조건 · 목록 원본은 위 노드별 검사가 이미 본다
       if (['tool', 'condition'].includes(n.type) || (n.type === 'list' && u.where === '목록 원본')) return;
       if (!vars[u.key] && elsewhere.has(u.key)) out.push({ level: 'warn', node: n.id, text: elseNote(`${T} ${u.where}`, u.key) });
