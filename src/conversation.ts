@@ -30,7 +30,7 @@ export type Input =
   /** 폼 안 목록 항목의 줄 고르기 — values 는 폼 전체 값(form 입력과 같은 모양) */
   | { type: 'form_pick'; field: string; index: number; values: Record<string, string> }
   /** 흉내 본인인증 시작 · 상태 확인(closed — 창이 신호 없이 닫힘) */
-  | { type: 'idv_start'; field: string }
+  | { type: 'idv_start'; field: string; values?: Record<string, string> }
   | { type: 'idv_status'; field: string; closed?: boolean };
 
 /** 지금 대화 상태에서는 받을 수 없는 입력(예: 기다리는 폼이 없는데 폼을 냈다) */
@@ -281,7 +281,10 @@ async function applyInput(s: Session, input: Input): Promise<void> {
       const f = fields.find((x) => x.key === input.field);
       if (!f || f.type !== 'idv') throw new NotApplicable(`「${input.field}」는 이 폼의 본인인증 항목이 아닙니다.`);
       if (!idvMock()) throw new NotApplicable(IDV_UNAVAILABLE);
-      if (!fieldVisible(f, m.values || {}, s)) throw new NotApplicable(`「${f.label}」는 지금 보이지 않는 항목입니다.`);
+      // 보이는 조건은 화면이 보낸 지금 폼 값으로 본다(아직 내지 않은 값에 따라 보이는 항목도 시작할 수 있게). 값을 보내지 않으면 서버가 아는 값
+      const keys = new Set(inputKeys(fields));
+      const now = input.values ? Object.fromEntries(Object.entries(input.values).filter(([k]) => keys.has(k)).map(([k, v]) => [k, String(v)])) : m.values || {};
+      if (!fieldVisible(f, now, s)) throw new NotApplicable(`「${f.label}」는 지금 보이지 않는 항목입니다.`);
       const e = m.idv?.[f.key];
       if (e?.state === 'done') throw new NotApplicable('본인인증을 이미 마쳤어요.');
       if ((e?.starts ?? 0) >= IDV_MAX_STARTS) throw new NotApplicable(`본인인증은 ${IDV_MAX_STARTS}번까지 시작할 수 있어요. 「나가기」 후 처음부터 다시 해 주세요.`);

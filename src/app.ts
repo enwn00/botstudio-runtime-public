@@ -178,7 +178,11 @@ export function parseInput(body: unknown): Input | string[] {
     case 'idv_status': {
       const field = textOf('field');
       if (field === null || !/^[a-z][a-z0-9_]{0,40}$/.test(field)) return ['field 에 본인인증 항목의 저장 이름을 넣어 주세요.'];
-      if (fields.type === 'idv_start') return { type: 'idv_start', field };
+      if (fields.type === 'idv_start') {
+        if (fields.values === undefined) return { type: 'idv_start', field };
+        const values = formValuesOf(fields.values);
+        return Array.isArray(values) ? values : { type: 'idv_start', field, values };
+      }
       if (fields.closed !== undefined && typeof fields.closed !== 'boolean') return ['closed 는 참 · 거짓이어야 합니다.'];
       return { type: 'idv_status', field, ...(fields.closed === true ? { closed: true } : {}) };
     }
