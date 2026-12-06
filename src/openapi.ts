@@ -49,6 +49,21 @@ export const openapi = {
         responses: { 201: json(ref('Started'), '새 대화'), 404: error('이 주소의 챗봇이 없다'), 429: tooMany },
       },
     },
+    '/v1/idv/mock/{tx}': {
+      get: {
+        summary: '흉내 본인인증 창(HTML)',
+        description: '시험용 본인확인 페이지. 「시험용 본인확인」 띠와 가상 사람 셋. IDV_PROVIDER 가 mock 이 아니면 404. 응답은 HTML(nonce CSP · no-store · no-referrer)이고 오류도 같은 화면에 문장으로 보인다',
+        parameters: [{ name: 'tx', in: 'path', required: true, schema: text }, { name: 't', in: 'query', required: true, schema: text }],
+        responses: { 200: { description: '고르기 화면', content: { 'text/html': { schema: text } } }, 404: { description: '거래 · 창 주소 값이 맞지 않음', content: { 'text/html': { schema: text } } }, 409: { description: '이미 끝난 거래', content: { 'text/html': { schema: text } } }, 410: { description: '10분이 지남', content: { 'text/html': { schema: text } } } },
+      },
+      post: {
+        summary: '흉내 본인인증 결과',
+        description: '거래 하나에 한 번. 가상 사람을 고르면(pick) 서버가 가린 이름 · 번호 · 생년월일만 대화 상태에 두고 완료, fail 이면 실패. 화면에는 결과 값을 돌려주지 않는다',
+        parameters: [{ name: 'tx', in: 'path', required: true, schema: text }],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['t'], properties: { t: text, pick: { type: 'integer', minimum: 0, maximum: 2 }, fail: { const: true } } } } } },
+        responses: { 200: json({ type: 'object', required: ['ok'], properties: { ok: { const: true } } }, '받음'), 404: error('거래 · 창 주소 값이 맞지 않음'), 409: error('이미 끝난 거래'), 410: error('10분이 지남'), 422: error('본문 모양이 틀림'), 429: tooMany },
+      },
+    },
     '/v1/sessions/{sessionId}/input': {
       post: {
         summary: '고객의 입력 한 번',
@@ -139,6 +154,9 @@ export const openapi = {
           { type: 'object', required: ['type', 'field', 'phone'], properties: { type: { const: 'send_code' }, field: text, phone: text } },
           { type: 'object', required: ['type', 'field', 'code'], properties: { type: { const: 'check_code' }, field: text, code: text } },
           { type: 'object', required: ['type', 'index'], properties: { type: { const: 'pick' }, index: { type: 'integer', minimum: 0 } } },
+          { type: 'object', required: ['type', 'field', 'index'], description: '폼 안 목록의 줄 고르기 — 목록 항목(field)의 그린 줄 순번(index, 0부터)과 지금 폼 값(values). 항목 동작이 submit 이면 바로 제출, next 면 그 단계 [다음]과 같다. 그린 줄 밖 · 숨겨진 항목 · 낡은 API 목록이면 409', properties: { type: { const: 'form_pick' }, field: { ...text, pattern: '^[a-z][a-z0-9_]{0,40}$' }, index: { type: 'integer', minimum: 0 }, values: { type: 'object', additionalProperties: text } } },
+          { type: 'object', required: ['type', 'field'], description: '흉내 본인인증 시작 — 새 거래를 만들고 폼 메시지 idv[field].url 에 창 주소를 싣는다. 이미 완료 · 한 폼 5번 넘음 · IDV_PROVIDER 가 mock 이 아니면 409', properties: { type: { const: 'idv_start' }, field: { ...text, pattern: '^[a-z][a-z0-9_]{0,40}$' }, values: { type: 'object', additionalProperties: text, description: '지금 폼 값 — 보이는 조건을 이 값으로 본다(없으면 서버가 아는 값)' } } },
+          { type: 'object', required: ['type', 'field'], description: '흉내 본인인증 상태 확인 — 창의 신호를 받았거나, 창이 신호 없이 닫혔을 때(closed: true → 취소). 10분이 지났으면 만료', properties: { type: { const: 'idv_status' }, field: { ...text, pattern: '^[a-z][a-z0-9_]{0,40}$' }, closed: { type: 'boolean' } } },
         ],
       },
       View: {
@@ -236,6 +254,35 @@ export const openapi = {
               },
             },
           },
+          lists: {
+            type: 'object', description: '폼 안 목록(항목 열쇠 → 그린 줄). 끝나지 않은 폼에만 있다. API 목록은 for 가 지금 값과 다르면 화면이 form_options 를 보낸다',
+            additionalProperties: {
+              type: 'object', required: ['state', 'layout', 'cols', 'fold', 'scope', 'css', 'cards', 'names', 'chosen'], additionalProperties: false,
+              properties: {
+                state: { type: 'string', enum: ['wait', 'ok', 'empty', 'error'] },
+                layout: text, cols: { type: 'integer' }, fold: { type: 'integer' }, scope: text,
+                css: { ...text, description: '범위를 묶은 CSS(목록 노드와 같은 규칙)' },
+                cards: { type: 'array', items: { type: 'array', items: ref('Rich') }, description: '줄마다 정리된 카드' },
+                names: { type: 'array', items: text, description: '줄마다 읽히는 이름(표시값)' },
+                chosen: { oneOf: [{ type: 'integer' }, { type: 'null' }], description: '고른 줄 순번' },
+                text: { ...text, description: 'wait · empty · error 일 때 보일 문구' },
+                for: { type: 'object', additionalProperties: text, description: 'API 목록 — 이 결과를 만든 폼 값(remoteInputs 만)' },
+                retry: { const: false, description: '조회 한도에 걸린 오류' },
+              },
+            },
+          },
+          idv: {
+            type: 'object', description: '흉내 본인인증(항목 열쇠 → 지금 상태). 본인인증 항목이 있는 끝나지 않은 폼에만 있다',
+            additionalProperties: {
+              type: 'object', required: ['state'], additionalProperties: false,
+              properties: {
+                state: { type: 'string', enum: ['ready', 'open', 'cancel', 'fail', 'done', 'expired'] },
+                url: { ...text, description: 'open 일 때만 — /v1/idv/mock/{tx}?t={token}. 화면은 앞에 /runtime 을 붙여 연다' },
+                shown: { type: 'object', required: ['name', 'phone'], additionalProperties: false, properties: { name: text, phone: text }, description: 'done 일 때만 — 가린 이름 · 번호' },
+                text: { ...text, description: 'cancel · fail · expired 문구' },
+              },
+            },
+          },
           closedBy: { type: 'string', enum: ['done', 'exit', 'check_fail', 'verify_fail', 'abandoned'], description: '닫힌 폼의 까닭 — 완료 · 나가기 · 검증 실패 · 인증 실패 · 다른 문의로 넘어감. 예전 대화에는 없다' },
           title: text,
           desc: text,
@@ -244,7 +291,7 @@ export const openapi = {
             items: {
               type: 'object', required: ['key', 'label', 'type'],
               properties: {
-                key: text, label: text, type: { ...text, description: 'text · number · radio · select · date · time · phone_verify · bizno · consent · address. date · time 은 고객이 말로 적으면(「내일」 · 「오후 2시」) 서버가 읽어 「11/29(일)」 · 「14:00」으로 남긴다. consent 는 동의하면 「예」, address 는 {key} · {key}_detail · {key}_zip 세 칸' }, required: { type: 'boolean' },
+                key: text, label: text, type: { ...text, description: 'text · number · radio · select · date · time · phone_verify · bizno · consent · address · list · idv. date · time 은 고객이 말로 적으면(「내일」 · 「오후 2시」) 서버가 읽어 「11/29(일)」 · 「14:00」으로 남긴다. consent 는 동의하면 「예」, address 는 {key} · {key}_detail · {key}_zip 세 칸' }, required: { type: 'boolean' },
                 options: { type: 'array', items: text, description: '보기의 저장값(옛 화면용). 새 화면은 choices' },
                 choices: { type: 'array', items: { type: 'object', required: ['value', 'label'], properties: { value: text, label: text, parent: text, wide: { type: 'boolean' } } }, description: '보기 — 표시명 · 저장값 · 상위값(parent 항목의 저장값) · 한 줄 전체' },
                 parent: { ...text, description: '상위 선택 항목 — 고른 상위값의 보기만 보여 주고 받는다' },
@@ -256,6 +303,8 @@ export const openapi = {
                 remote: { const: true, description: '보기를 API 로 불러오는 항목 — choices · options 가 없고 보기는 폼 메시지의 remote 에 온다' },
                 remoteInputs: { type: 'array', items: text, description: '조회에 쓰는 이 폼 항목 — 모두 값이 있어야(상위 항목은 골라야) 조회할 수 있다' },
                 emptyText: { ...text, description: '0건 문구(없으면 서버 기본 문구가 remote.text 로 온다)' },
+                list: { type: 'object', required: ['tap'], properties: { tap: { type: 'string', enum: ['select', 'submit', 'next'] }, remote: { const: true }, remoteInputs: { type: 'array', items: text } }, description: '목록 항목(type list) — 누르면 동작 · API 목록이면 remote. 그린 줄은 폼 메시지의 lists[key]' },
+                idv: { type: 'object', required: ['button'], properties: { button: text, unavailable: { const: true } }, description: '흉내 본인인증 항목(type idv) — 버튼 문구, unavailable 이면 「사용할 수 없음」. 상태는 폼 메시지의 idv[key]' },
                 search: { const: true, description: '주소 항목에 주소 찾기 도구가 있다 — 화면은 [주소 찾기]를 보이고 form_address 를 보낸다(날짜 항목의 remote 는 고를 수 있는 날을 remote.choices 에 YYYY-MM-DD 로 받는다)' },
                 visible: { description: '다른 항목의 값에 따라 보일 때의 조건(op in 이면 values 중 하나)', oneOf: [{ type: 'null' }, { type: 'object', required: ['target', 'op', 'value'], properties: { target: text, op: text, value: text, values: { type: 'array', items: text } } }] },
               },

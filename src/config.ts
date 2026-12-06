@@ -38,6 +38,8 @@ export interface Config {
   usage: { llmDaily: number; llmPerSession: number; embeddingDaily: number; timeZone: string };
   /** 챗봇 화면 위에 띄우는 안내(공개 데모용). 비어 있으면 띄우지 않는다 */
   demoNotice: string;
+  /** 휴대폰 본인인증 제공자(IDV_PROVIDER). 지금은 시험용 흉내(mock)만 — 다른 값이면 본인인증 항목은 「사용할 수 없음」 */
+  idvProvider: string;
   /** 관리자가 등록한 API 도구가 부를 수 있는 호스트. 비어 있으면 아무 데도 부르지 않는다(「시스템 오류」) */
   toolAllowedHosts: string[];
   /**
@@ -204,6 +206,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       timeZone: timeZone(env),
     },
     demoNotice: demoNotice(env),
+    idvProvider: (env.IDV_PROVIDER ?? '').trim() || 'mock',
     toolAllowedHosts: hostList(env.TOOL_ALLOWED_HOSTS),
     fetchPrivateHosts: hostList(env.FETCH_PRIVATE_HOSTS),
     mediaRateLimitPerMinute: wholeNumber(env, 'MEDIA_RATE_LIMIT_PER_MINUTE', 600),

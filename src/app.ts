@@ -2,17 +2,18 @@
 // 계약은 botstudio-docker/docs/설계_MSA_전환.md 의 계약 1(공개 스냅샷) · 계약 2(대화 API)다.
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
-import { apply, classifyTexts, handedOff, NotApplicable, previewNode, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
+import { apply, classifyTexts, handedOff, idvTxOf, NotApplicable, previewNode, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
 import { maskForModel } from './knowledge/text.ts';
 import { sampleHttp, withBot, toolHttp } from './engine/context.ts';
 import { apiToolOf, mapOutputs, partById, requestTool } from './engine/catalog.ts';
 import { FORM_LIMITS, formSpec } from './engine/form.ts';
 import type { GNode } from './engine/types.ts';
-import { CODE_DELIVERY, CODE_TTL_MS, setHashKey, setToolHosts } from './engine/context.ts';
+import { CODE_DELIVERY, CODE_TTL_MS, IDV_TTL_MS, idvMock, setHashKey, setIdvProvider, setToolHosts } from './engine/context.ts';
+import { IDV_PAGE_TEXT, IdvTxTable, idvPage, idvPageHeaders, newNonce } from './idv-mock.ts';
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
-import { bodyShown, probeAddress, probeOptions, takeRanNodes, type Session } from './engine/engine.ts';
+import { bodyShown, idvCheck, idvFinish, type IdvAnswer, probeAddress, probeOptions, takeRanNodes, type Session } from './engine/engine.ts';
 import { mediaTarget, openMedia, setMediaKey } from './fetch/media.ts';
 import { FetchError, setPrivateHosts } from './fetch/safe-fetch.ts';
 import { setWebHosts } from './fetch/page.ts';
@@ -58,6 +59,8 @@ export interface AppOptions {
   webAllowedHosts?: string[];
   /** 새 대화 · 상담사 연결을 운영자에게 알리는 곳(NOTIFY_WEBHOOK_URL, notify.ts). 없으면 알리지 않는다 */
   notifier?: Notifier;
+  /** 휴대폰 본인인증 제공자(IDV_PROVIDER). 기본 mock(시험용 흉내 창) — 다른 값이면 본인인증 항목 · 흉내 창 경로를 쓰지 않는다 */
+  idvProvider?: string;
 }
 
 /** 안 쓰는 벡터는 만든 지 이만큼 지난 것만 지운다 — 막 임베딩했지만 릴리스가 아직 저장되지 않은 조각을 지우지 않게 */
@@ -72,7 +75,7 @@ const STATS_SESSIONS = 1000;
 const MAX_STATS_DAYS = 90;
 /** 릴리스 · 미리보기 스냅샷의 최대 크기 — 지식 문서 조각이 실린다 */
 const RELEASE_BODY_LIMIT = 20 * 1024 * 1024;
-const INPUT_TYPES = 'text · choice · form · form_step · form_exit · form_options · form_address · send_code · check_code · pick';
+const INPUT_TYPES = 'text · choice · form · form_step · form_exit · form_options · form_address · send_code · check_code · pick · form_pick · idv_start · idv_status';
 
 const fail = (reply: FastifyReply, status: number, message: string, errors?: string[]) => reply.code(status).send({ message, ...(errors ? { errors } : {}) });
 
@@ -163,6 +166,26 @@ export function parseInput(body: unknown): Input | string[] {
       if (!Number.isInteger(fields.index)) return ['index 에 고른 항목의 순번을 넣어 주세요.'];
       return { type: 'pick', index: fields.index as number };
     }
+    case 'form_pick': {
+      // 폼 안 목록의 줄 고르기 — 항목 저장 이름 · 그린 줄의 순번(0부터) · 지금 폼 값
+      const field = textOf('field');
+      if (field === null || !/^[a-z][a-z0-9_]{0,40}$/.test(field)) return ['field 에 항목의 저장 이름(영문 소문자 · 숫자 · 밑줄 41자까지)을 넣어 주세요.'];
+      if (!Number.isInteger(fields.index) || (fields.index as number) < 0) return ['index 에 고른 줄의 순번(0부터)을 넣어 주세요.'];
+      const values = formValuesOf(fields.values ?? {});
+      return Array.isArray(values) ? values : { type: 'form_pick', field, index: fields.index as number, values };
+    }
+    case 'idv_start':
+    case 'idv_status': {
+      const field = textOf('field');
+      if (field === null || !/^[a-z][a-z0-9_]{0,40}$/.test(field)) return ['field 에 본인인증 항목의 저장 이름을 넣어 주세요.'];
+      if (fields.type === 'idv_start') {
+        if (fields.values === undefined) return { type: 'idv_start', field };
+        const values = formValuesOf(fields.values);
+        return Array.isArray(values) ? values : { type: 'idv_start', field, values };
+      }
+      if (fields.closed !== undefined && typeof fields.closed !== 'boolean') return ['closed 는 참 · 거짓이어야 합니다.'];
+      return { type: 'idv_status', field, ...(fields.closed === true ? { closed: true } : {}) };
+    }
     default:
       return [`type 은 ${INPUT_TYPES} 중 하나여야 합니다.`];
   }
@@ -175,7 +198,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics() }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics(), idvProvider = 'mock' }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -191,6 +214,16 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
   setWebHosts(webAllowedHosts);
   // 이미지 대신 받기 주소의 서명 열쇠 — 이것도 내부 비밀에서 갈라 쓴다(내부 비밀을 바꾸면 이미 열려 있던 화면의 이미지만 깨진다)
   setMediaKey('media-key:' + internalSecret);
+  setIdvProvider(idvProvider);
+  // 흉내 본인인증 거래 → 대화(실시간 · 미리보기). 창 요청이 어느 대화의 것인지 찾는 데만 쓴다
+  const idvTxs = new IdvTxTable(IDV_TTL_MS);
+  // 미리보기 대화 — 내부 API 와 흉내 본인인증 창이 함께 본다
+  const previews = new PreviewSessions(preview);
+  const noteIdv = (input: Input, state: Session, kind: 'live' | 'preview', id: string) => {
+    if (input.type !== 'idv_start') return;
+    const tx = idvTxOf(state, input.field);
+    if (tx) idvTxs.put(tx, kind, id);
+  };
 
   // 스냅샷을 엔진용 봇으로 바꾼 것을 잠깐 들고 있는다(봇 · 릴리스가 같으면 내용이 같다)
   const bots = new Map<string, Bot>();
@@ -316,7 +349,6 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     });
 
     /* ── 미리보기: 관리자 테스트 탭이 설계 서비스를 거쳐 부른다. 공개 전 초안을 같은 엔진으로 돌리고 실행 기록을 함께 돌려준다 ── */
-    const previews = new PreviewSessions(preview);
     const bodyOf = (body: unknown) => (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
 
     internal.post('/preview/sessions', { bodyLimit: RELEASE_BODY_LIMIT }, async (request, reply) => {
@@ -349,6 +381,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
         // 시험 상황은 테스트 중에도 바꿀 수 있다 — 보낸 것이 있으면 이번 입력부터 쓴다
         if (body.toolResults !== undefined) record.state.toolResults = toolResults;
         await apply(record.bot, record.state, input, knowledgeOf(record.snapshot, record.state));
+        noteIdv(input, record.state, 'preview', record.id);
       } catch (error) {
         if (error instanceof NotApplicable) return fail(reply, 409, error.message);
         throw error;
@@ -537,6 +570,55 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       });
     }
 
+    /* ── 흉내 휴대폰 본인인증 창: chat 프록시(/runtime/v1/*)로 열린다. 거래 id 와 창 주소 값(t)이 맞아야 한다 ── */
+    // 거래의 대화를 찾아 fn 을 돌리고, 바뀐 상태를 저장한다(실시간 대화). 표에 없으면 만료로 본다(서비스가 다시 떴거나 10분 지남)
+    const withIdv = async (tx: string, fn: (state: Session) => IdvAnswer): Promise<IdvAnswer | 'busy'> => {
+      const row = idvTxs.get(tx);
+      if (!row) return 'expired';
+      if (row.kind === 'preview') {
+        const record = previews.get(row.id);
+        if (!record) return 'expired';
+        if (record.busy) return 'busy';
+        return fn(record.state);
+      }
+      const record = await store.session(row.id);
+      if (!record) return 'expired';
+      // 상태가 바뀌면(완료 · 실패 · 만료) 실행 기록이 한 줄 는다 — 그때만 저장한다
+      const traced = record.state.trace.length;
+      const answer = fn(record.state);
+      if (record.state.trace.length !== traced) {
+        try { await store.saveSession(record); } catch (error) { if (error instanceof Conflict) return 'busy'; throw error; }
+      }
+      return answer;
+    };
+    const IDV_STATUS = { not_found: 404, expired: 410, closed: 409, busy: 409 } as const;
+    const IDV_JSON = { not_found: IDV_PAGE_TEXT.notFound, expired: IDV_PAGE_TEXT.expired, closed: IDV_PAGE_TEXT.closed, busy: '앞의 입력을 아직 처리하고 있어요. 잠시 뒤 다시 눌러 주세요.' } as const;
+    const tokenOf = (v: unknown) => (typeof v === 'string' && v.length <= 64 ? v : '');
+
+    v1.get<{ Params: { tx: string }; Querystring: { t?: string } }>('/idv/mock/:tx', async (request, reply) => {
+      if (!idvMock()) return fail(reply, 404, '없는 주소입니다.');
+      const answer = await withIdv(request.params.tx, (state) => idvCheck(state, request.params.tx, tokenOf(request.query.t)));
+      const nonce = newNonce();
+      reply.headers(idvPageHeaders(nonce));
+      if (answer === 'ok') return reply.send(idvPage(nonce));
+      return reply.code(IDV_STATUS[answer]).send(idvPage(nonce, IDV_JSON[answer]));
+    });
+
+    v1.post<{ Params: { tx: string } }>('/idv/mock/:tx', async (request, reply) => {
+      if (!idvMock()) return fail(reply, 404, '없는 주소입니다.');
+      const body = (typeof request.body === 'object' && request.body !== null ? request.body : {}) as Record<string, unknown>;
+      const t = tokenOf(body.t);
+      if (!t) return fail(reply, 422, 't 에 창 주소의 값을 넣어 주세요.');
+      let pick: number | null;
+      if (body.fail === true) pick = null;
+      else if (Number.isInteger(body.pick) && (body.pick as number) >= 0 && (body.pick as number) <= 2) pick = body.pick as number;
+      else return fail(reply, 422, 'pick 에 0 · 1 · 2 가운데 하나, 또는 fail: true 를 넣어 주세요.');
+      reply.header('referrer-policy', 'no-referrer');
+      const answer = await withIdv(request.params.tx, (state) => idvFinish(state, request.params.tx, t, pick));
+      if (answer === 'ok') return { ok: true };
+      return fail(reply, IDV_STATUS[answer], IDV_JSON[answer]);
+    });
+
     // 이 API 의 계약 문서 — 응답 모양을 이 문서의 스키마로 검사하는 테스트가 있어 코드와 따로 놀지 않는다(openapi.ts)
     v1.get('/openapi.json', async () => openapi);
 
@@ -581,6 +663,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       try {
         await timedTurn(request, () => apply(bot, record.state, input, knowledgeOf(snapshot, record.state)));
         await store.saveSession(record);
+        noteIdv(input, record.state, 'live', record.id);
       } catch (error) {
         if (error instanceof NotApplicable || error instanceof Conflict) return fail(reply, 409, error.message);
         throw error;
