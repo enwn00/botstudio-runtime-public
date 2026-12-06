@@ -10,7 +10,7 @@ import { RenderError, runRenderPage } from '../render/web-run.ts';
 import { fetchPage } from '../fetch/page.ts';
 import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
-import { eulreul, eunneun, euro, iga } from './josa.ts';
+import { eulreul, eunneun, euro, iga, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
 import { flat, isQuestion, matchOption, ordinal, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
@@ -103,7 +103,8 @@ export interface Session {
    * 고객의 답을 기다리는 곳. confirm 은 「○○을 도와드릴까요?」 하고 되물은 상태다.
    * confirm 에 from 이 있으면 시나리오 도중 다른 시나리오의 말을 해서 「하던 것을 그만두고 넘어갈까요?」 하고 물은 것이고, from 은 그 하던 단계다.
    */
-  wait: StepWait | { type: 'confirm'; intent: string; text: string; m: number; from?: StepWait; go?: string } | null;
+  /** confirm 의 pick 은 보기 되묻기(유사도 · 여러 보기)의 후보 보기 이름 — 그때 from 은 버튼 선택 대기, intent 는 비어 있다 */
+  wait: StepWait | { type: 'confirm'; intent: string; text: string; m: number; from?: StepWait; go?: string; pick?: string[] } | null;
   at: { flow: string; node: string } | null;
   /** 모듈을 부른 자리들 — 모듈이 끝나면 맨 위 자리로 돌아간다 */
   stack: { flow: string; node: string }[];
@@ -588,8 +589,20 @@ async function followUpQuery(s: Session, text: string): Promise<string> {
  * 시나리오 중간(입력 폼 · 목록 · 보기에서 기다리는 중)에는 되묻지 않고, 문서로 답한 뒤 하던 단계로 돌아온다.
  * 갈 곳(시나리오 · 간편 답변)이 없는 인텐트는 알아들어도 도울 수 없으므로 되묻지 않고 문서 · 못 알아들음으로 넘긴다.
  */
-/** 버튼 보기를 되물을 때의 문구 — 「A」 · 「B」 중 어느 것인가요? */
-const whichOf = (labels: string[]) => `${labels.map((l) => `「${l}」`).join(' · ')} 중 어느 것인가요?`;
+/** 보기 되묻기 버튼 — 하나면 맞다 · 아니다, 둘 이상이면 그 보기들과 「둘 다 아니에요」 */
+export const PICK_NONE = '둘 다 아니에요';
+/** 보기 되묻기의 문구 — 「혹시 「A」 말씀이세요?」 · 「「A」와 「B」 중 어느 것을 말씀하신 걸까요?」 */
+const whichOf = (labels: string[]) => {
+  if (labels.length === 1) return `혹시 「${labels[0]}」 말씀이세요?`;
+  const q = labels.map((l) => `「${l}」`);
+  return `${q.slice(0, -1).join(', ')}${wagwa(labels[labels.length - 2])} ${q[q.length - 1]} 중 어느 것을 말씀하신 걸까요?`;
+};
+
+/** 보기를 되묻는다 — 버튼 선택 대기를 from 에 두고 되물음으로 기다린다. 답을 보면 그 대기로 돌아간다 */
+function askPick(s: Session, w: StepWait, labels: string[], text: string) {
+  say(s, 'bot', whichOf(labels), { via: '보기 되물음', replies: labels.length === 1 ? CONFIRM_REPLIES : [...labels, PICK_NONE] });
+  s.wait = { type: 'confirm', intent: '', text, m: s.msgs.length - 1, from: w, pick: labels };
+}
 /** 순서 말이 보기 · 항목 수를 넘었을 때 */
 const rangeText = (n: number) => `1번부터 ${n}번까지 있어요. 몇 번째를 고르실까요?`;
 
@@ -619,8 +632,7 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
     if (hit) {
       const some = hit.indexes.map((i) => labels[i]);
       tr(s, '보기', `여러 보기와 맞음(${some.join(' · ')}) → 되물음`);
-      say(s, 'bot', whichOf(some), { via: '보기 되물음', replies: some });
-      w.m = s.msgs.length - 1; return true;
+      askPick(s, w, some, text); return true;
     }
     if (short) {
       const o = options.find((x) => x.answer === short);
@@ -802,7 +814,28 @@ export async function userText(s: Session, raw: string) {
   delete s.vars.sys_doc_query; // 지난 입력에서 다시 쓴 검색어는 버린다
   const bot = curBot();
   let w = s.wait;
-  if (w && w.type === 'confirm' && w.from) {
+  if (w && w.type === 'confirm' && w.pick && w.from) {
+    // 보기 되묻기에 대한 답 — 맞다 · 후보 보기 → 그 보기, 아니다 → 보기 전체 다시. 다른 말이면 버튼 대기로 돌아가 처음부터 다시 본다
+    const from = w.from, pick = w.pick, first = w.text;
+    const yes = pick.length === 1 && (text === CONFIRM_REPLIES[0] || confirmAnswer(text) === 'yes');
+    const named = pick.find((l) => flat(l) === flat(tidy(text).text));
+    const no = text === CONFIRM_REPLIES[1] || text === PICK_NONE || (!named && confirmAnswer(text) === 'no');
+    s.wait = from;
+    if (yes || named) {
+      const label = named ?? pick[0];
+      tr(s, '되물음', `보기 「${label}」${eulreul(label)} 고름`);
+      coFill(s, bot, from.flow, from.node, first); // 되묻기를 거쳐도 처음 한 말로 함께 채운다
+      await choose(s, label, true); return;
+    }
+    if (no) {
+      tr(s, '되물음', '보기 되묻기에 아니라고 답함 → 보기 다시');
+      const m = s.msgs[from.m];
+      say(s, 'bot', '아래에서 골라 주세요.', { via: '하던 단계로', replies: m?.replies });
+      from.m = s.msgs.length - 1; return;
+    }
+    tr(s, '되물음', '답 대신 다른 말을 함 → 버튼 대기에서 다시 봄');
+    w = from;
+  } else if (w && w.type === 'confirm' && w.from) {
     // 「하던 것을 그만두고 넘어갈까요?」에 대한 답 — 넘어가면 하던 단계를 접고, 아니면 하던 단계로 돌아온다
     const from = w.from, answer = text === SWITCH_REPLIES[0] ? 'yes' : text === SWITCH_REPLIES[1] ? 'no' : confirmAnswer(text);
     s.wait = from;
