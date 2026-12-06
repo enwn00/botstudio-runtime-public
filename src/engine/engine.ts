@@ -13,6 +13,7 @@ import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch } from './rules.ts';
+import { flat, isQuestion, matchOption, ordinal, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, remoteInputs, type ChoiceSource, type FormCheck, type FormField } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
@@ -556,6 +557,86 @@ async function followUpQuery(s: Session, text: string): Promise<string> {
  * 시나리오 중간(입력 폼 · 목록 · 보기에서 기다리는 중)에는 되묻지 않고, 문서로 답한 뒤 하던 단계로 돌아온다.
  * 갈 곳(시나리오 · 간편 답변)이 없는 인텐트는 알아들어도 도울 수 없으므로 되묻지 않고 문서 · 못 알아들음으로 넘긴다.
  */
+/** 버튼 보기를 되물을 때의 문구 — 「A」 · 「B」 중 어느 것인가요? */
+const whichOf = (labels: string[]) => `${labels.map((l) => `「${l}」`).join(' · ')} 중 어느 것인가요?`;
+/** 순서 말이 보기 · 항목 수를 넘었을 때 */
+const rangeText = (n: number) => `1번부터 ${n}번까지 있어요. 몇 번째를 고르실까요?`;
+
+/**
+ * 버튼 · 목록 · 폼을 기다리는 중의 말을 규칙으로 본다(4-8 명세 9-1의 0 · 1 · 2 · 2-ㄱ · 3과 짧은 대답).
+ * 다 처리했으면 참 — 거짓이면 userText 가 지금처럼 새 문의로 나눈다(가로채기 · 그 외 먼저 · 문서)
+ */
+async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>, text: string): Promise<boolean> {
+  if (w.type === 'confirm') return false;
+  const said = tidy(text);
+  const short = shortAnswer(text);
+  if (w.type === 'choice') {
+    const g = gOf(s, flowById(w.flow)!), n = g.nodes.find((x) => x.id === w.node);
+    if (!n) return false;
+    const options: ChoiceOption[] = (n.cfg.options || []).filter((o: ChoiceOption) => o && String(o.label ?? '').trim());
+    if (!options.length) return false;
+    const labels = options.map((o) => o.label);
+    // 엔터티는 다듬은 말(부정으로 지운 쪽을 뺀 말)에서 뽑는다 — 「카드 말고 계좌이체」의 카드 값으로 고르지 않게
+    const hit = matchOption(options, said.text, extractEntities(said.text, bot.entities));
+    if (hit && hit.how !== 'many') {
+      const o = options[hit.index];
+      tr(s, '보기', hit.how === 'exact' ? `정확 일치 → ${o.label}` : hit.how === 'syn' ? `동의어 「${hit.by}」 → ${o.label}` : `엔터티 ${hit.by} → ${o.label}`);
+      await choose(s, o.label, true); return true;
+    }
+    if (hit) {
+      const some = hit.indexes.map((i) => labels[i]);
+      tr(s, '보기', `여러 보기와 맞음(${some.join(' · ')}) → 되물음`);
+      say(s, 'bot', whichOf(some), { via: '보기 되물음', replies: some });
+      w.m = s.msgs.length - 1; return true;
+    }
+    if (short) {
+      const o = options.find((x) => x.answer === short);
+      if (o) { tr(s, '보기', `대답 말 「${text}」 → ${o.label}`); await choose(s, o.label, true); return true; }
+    }
+    const k = ordinal(said.text, labels.some((l) => /^\d+$/.test(flat(l))));
+    if (k != null) {
+      const j = k === 'last' ? options.length - 1 : k - 1;
+      if (j >= 0 && j < options.length) { tr(s, '보기', `순서 말 「${said.text}」 → ${options[j].label}`); await choose(s, options[j].label, true); return true; }
+      tr(s, '보기', `순서 말 「${said.text}」 · 보기 ${options.length}개를 넘음`);
+      say(s, 'bot', rangeText(options.length), { via: '순서 말 · 범위 밖', replies: labels });
+      w.m = s.msgs.length - 1; return true;
+    }
+    if (short) {
+      // 짧은 대답은 문서 · 인텐트로 보내지 않는다 — 「그 외」가 있으면 그리로, 없으면 보기를 다시
+      if (edgeFrom(g, w.node, '그 외')) { tr(s, '보기', `짧은 대답 「${text}」 → 그 외`); s.wait = null; await follow(s, w.flow, w.node, '그 외'); return true; }
+      tr(s, '보기', `짧은 대답 「${text}」 → 보기 다시`);
+      say(s, 'bot', '아래에서 골라 주세요.', { via: '짧은 대답 · 하던 단계로', replies: labels });
+      w.m = s.msgs.length - 1; return true;
+    }
+    return false;
+  }
+  if (w.type === 'list') {
+    const m = s.msgs[w.m];
+    if (!m || m.done || !m.items?.length || (m.list && m.list.pick !== 'next')) return false;
+    const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node);
+    if (!n) return false;
+    const spec = listSpec(n.cfg, listColumnsOf);
+    const rows = m.items as Record<string, unknown>[];
+    // 항목 이름 — 말풍선에 쓸 칸(echoField) 값. 정확 일치 · 품기(맞는 항목이 하나일 때만)
+    const names: ChoiceOption[] = rows.map((r) => ({ label: String(r?.[spec.echoField] ?? '') }));
+    const hit = matchOption(names, said.text);
+    if (hit && hit.how !== 'many') { tr(s, '목록', `항목 이름 「${names[hit.index].label}」 → ${hit.index + 1}번째`); await pickItem(s, w.m, hit.index, true); return true; }
+    const k = hit ? null : ordinal(said.text, names.some((x) => /^\d+$/.test(flat(x.label))));
+    if (k != null) {
+      const j = k === 'last' ? rows.length - 1 : k - 1;
+      if (j >= 0 && j < rows.length) { tr(s, '목록', `순서 말 「${said.text}」 → ${j + 1}번째`); await pickItem(s, w.m, j, true); return true; }
+      tr(s, '목록', `순서 말 「${said.text}」 · 항목 ${rows.length}개를 넘음`);
+      say(s, 'bot', rangeText(rows.length), { via: '순서 말 · 범위 밖' });
+      return true;
+    }
+    if (short) { tr(s, '목록', `짧은 대답 「${text}」 → 하던 단계로`); resumePending(s); return true; }
+    return false;
+  }
+  // 입력 폼 — 짧은 대답만 문서로 보내지 않고 하던 단계로(폼 칸 채우기는 4-8-b)
+  if (short) { tr(s, '폼', `짧은 대답 「${text}」 → 하던 단계로`); resumePending(s); return true; }
+  return false;
+}
+
 export async function userText(s: Session, raw: string) {
   const text = String(raw).trim(); if (!text) return;
   say(s, 'me', text);
@@ -577,11 +658,8 @@ export async function userText(s: Session, raw: string) {
     tr(s, '되물음', '답 대신 다른 말을 함 → 새 문의로 처리');
     s.wait = null; w = null;
   }
-  if (w && w.type === 'choice') {
-    const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node)!;
-    const opt = (n.cfg.options || []).find((o: { label: string }) => o.label === text || text.includes(o.label));
-    if (opt) { await choose(s, opt.label, true); return; }
-  }
+  // 버튼 · 목록을 기다리는 중이면 먼저 규칙으로 고른다(다듬기 · 정확 일치 · 동의어 · 엔터티 · 대답 말 · 순서 말). 짧은 대답은 문서로 보내지 않는다
+  if (w && await pickByRule(s, bot, w, text)) return;
   // 시작 인사의 메뉴에서 기다리는 것은 「시나리오 중간」으로 보지 않는다 — 거기서 한 말은 새 문의다
   const midScenario = !!w && flowById(w.flow)?.kind !== '시작';
   // 이어지는 질문이면 문서를 찾을 검색어를 다시 쓴다 — 이번 입력 동안 문서 검색 노드도 이 검색어를 쓴다
@@ -601,6 +679,14 @@ export async function userText(s: Session, raw: string) {
   (c.notes || []).forEach((note) => tr(s, '검색', note));
   tr(s, '나누기', `「${text}」 → ${c.label}`);
   if (c.ents.length) tr(s, '엔터티', c.ents.map((g) => `@${entityName(bot.entities, g.entity)}=${hideEntity(g.entity, g.value)}`).join(', '));
+  // 「그 외 먼저」 — 버튼에서 못 고른 말이 물음꼴이 아니면 문서 · 인텐트 되묻기 대신 「그 외」 출구로. 상담사 · 다른 시나리오 확신은 가로챈다
+  if (w && w.type === 'choice' && c.kind !== 'handoff' && !(c.kind === 'intent' && c.band !== 'ask' && c.flow)) {
+    const g = gOf(s, flowById(w.flow)!), n = g.nodes.find((x) => x.id === w.node);
+    if (n?.cfg.elseFirst && !isQuestion(text) && edgeFrom(g, w.node, '그 외')) {
+      tr(s, '보기', '못 고름 · 물음꼴 아님 → 그 외 먼저');
+      s.wait = null; await follow(s, w.flow, w.node, '그 외'); return;
+    }
+  }
   if (c.kind === 'intent' && c.band === 'ask') {
     say(s, 'bot', `혹시 「${c.intent}」${eulreul(c.intent)} 도와드릴까요?`, { via: `되물음 · 확신도 ${c.conf.toFixed(2)}`, replies: CONFIRM_REPLIES });
     s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1 }; return;
@@ -1081,7 +1167,7 @@ export async function checkCode(s: Session, mi: number, key: string, code: strin
   else m.errors![key] = `인증번호가 맞지 않아요. ${f.verify.tries - vs.tries}번 더 시도할 수 있어요.`;
 }
 
-export async function pickItem(s: Session, mi: number, j: number) {
+export async function pickItem(s: Session, mi: number, j: number, typed = false) {
   const m = s.msgs[mi], row = m.items![j] as Record<string, string>;
   const n = gOf(s, flowById(m.flow!)!).nodes.find((x) => x.id === m.node)!;
   const spec = listSpec(n.cfg, listColumnsOf);
@@ -1091,7 +1177,7 @@ export async function pickItem(s: Session, mi: number, j: number) {
   Object.assign(s.vars, picked);
   if (Object.keys(picked).length) tr(s, '고름', Object.entries(picked).map(([k, v]) => `${k}=${v}`).join(', ').slice(0, 300));
   // 고른 것을 「나」의 말풍선으로 남긴다(끌 수 있다) — 옛 설정의 예약 목록은 지점 · 회의실 · 일시, 그 밖은 말풍선에 쓸 칸(기본 첫 칸)
-  if (spec.echo) {
+  if (spec.echo && !typed) {
     const legacyReservation = spec.legacy && n.cfg.source === 'reservations';
     say(s, 'me', legacyReservation ? `${row.branch} ${row.room} · ${row.when}` : String(row[spec.echoField] || row.no || j + 1));
   }
