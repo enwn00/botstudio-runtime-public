@@ -28,8 +28,13 @@ export const LIST_COLUMNS: Record<string, [string, string][]> = {
   reservations: [['when', '이용일시'], ['branch', '지점'], ['room', '회의실'], ['status', '상태'], ['no', '예약번호']],
 };
 
-/** 목록 항목 — 고르면 no 가 saveTo 변수에 들어간다 */
-export type ListItem = Record<string, string> & { no: string };
+/**
+ * 고른 값을 두는 예약 칸 — 등록 도구 목록의 항목마다 idPath 의 값을 이 이름으로 둔다. 칸 이름(영문 소문자로 시작)과 겹칠 수 없다.
+ * 옛 대화 상태의 항목은 고른 값을 no 에 두었다(그때는 도구 칸 no 와 겹쳐 칸 값이 지워졌다) — 읽을 때는 _id 가 없으면 no 를 본다(list.ts listRows · pickValues)
+ */
+export const PICK_ID = '_id';
+/** 목록 항목 — 고르면 _id(옛 항목은 no)가 saveTo 변수에 들어간다 */
+export type ListItem = Record<string, string>;
 
 /** 실제로 부르는 도구의 결과 — result 는 도구의 출구 이름 */
 export interface PartCall { result: string; vars: Record<string, unknown> }
@@ -83,7 +88,7 @@ export function mapOutputs(t: ApiTool, res: { status: number; data: unknown }): 
       const items: ListItem[] = [];
       let size = 2;
       for (const it of (Array.isArray(v) ? v : []).slice(0, TOOL_MAX_ITEMS)) {
-        const row = { ...Object.fromEntries((o.columns || []).map((c) => [c.key, clip(pathGet(it, c.key))])), no: clip(pathGet(it, o.idPath || 'id')) } as ListItem;
+        const row = { ...Object.fromEntries((o.columns || []).map((c) => [c.key, clip(pathGet(it, c.key))])), [PICK_ID]: clip(pathGet(it, o.idPath || 'id')) } as ListItem;
         size += byteLength(row) + 1;
         if (size > MAX_LIST_BYTES) break;
         items.push(row);

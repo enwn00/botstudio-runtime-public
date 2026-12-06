@@ -135,6 +135,23 @@ test('다시 고르면 틀의 모든 칸을 다시 쓴다 — 앞에서 고른 �
   assert.deepEqual(Object.keys(one).sort(), Object.keys(two).sort());
 });
 
+test('도구 목록에 칸 no 가 있어도 카드에는 그 칸 값, 고르면 idPath 값(_id) — 옛 항목(no 에 고른 값)도 그대로 읽힌다', () => {
+  const cfg = { from: 'var', source: 'orders', fields: [{ key: 'no', label: '주문번호', type: 'text' }, { key: 'name', label: '상품', type: 'text' }], html: '<b>{no}</b> {name}', saveTo: 'order_id', as: 'picked', pick: 'next' };
+  const spec = listSpec(cfg, () => []);
+  // 등록 도구가 만든 항목 — 칸 값 no 와 고른 값 _id 가 따로 있다(catalog.ts requestTool)
+  const [row] = listRows(spec, [{ no: 'A-1001', name: '울 코트', _id: '9f2c' }]);
+  assert.equal(row.no, 'A-1001', '카드의 {no} 는 칸 값');
+  assert.deepEqual([pickValues(spec, row).order_id, pickValues(spec, row).picked_no, pickValues(spec, row).picked_name], ['9f2c', 'A-1001', '울 코트'], '칸 no 가 있으면 {as}_no 도 칸 값(카드에 보인 값)');
+  // 칸에 no 가 없으면 옛 틀의 {no} 자리에 고른 값이 들어간다
+  const plain = listSpec({ ...cfg, fields: [cfg.fields[1]], html: '{name} {no}' }, () => []);
+  const [p] = listRows(plain, [{ name: '울 코트', _id: '9f2c' }]);
+  assert.equal(p.no, '9f2c');
+  // 옛 대화 상태의 항목 — 고른 값이 no 에만 있다
+  const [old] = listRows(plain, [{ name: '울 코트', no: 'R-2411-0031' }]);
+  assert.equal(pickValues(plain, old).order_id, 'R-2411-0031');
+  assert.equal(pickValues(plain, { name: '울 코트', no: 'R-1' }).order_id, 'R-1', '그려 둔 옛 행(_id 없음)을 눌러도 no 를 쓴다');
+});
+
 test('보여 줄 개수와 고정 접기 — 세로 목록 처음 5개, 가로로 넘기기는 접지 않는다', async () => {
   const rows = Array.from({ length: 20 }, (_, i) => ({ name: `지점 ${i + 1}`, price: String(i), state: '01', img: '', url: '' }));
   const vertical = listOf((await talk((await serve(snapWith({ ...BRANCHES, rows, layout: 'vertical', max: 8 }))).app)).view())!;
