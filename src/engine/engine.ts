@@ -12,7 +12,7 @@ import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
-import { branchTrue, classify, type Branch } from './rules.ts';
+import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
 import { flat, isQuestion, matchOption, ordinal, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormSpec } from './form.ts';
@@ -664,6 +664,32 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
   return false;
 }
 
+/**
+ * 같은 시나리오의 인텐트로 나뉜 말로 하던 질문에 답한다(명세 9-3). 기다리는 버튼의 저장 이름(saveTo)과 같은 이름의 슬롯이 있고,
+ * 이번 말에서 그 슬롯의 엔터티 값을 뽑았고, 그 값이 보기 이름 · 보기에 이은 엔터티 값과 하나로 맞으면 그 보기를 고른다.
+ * 같은 시나리오 = 기다리는 흐름 · 모듈을 부른 바깥 흐름 · 인사 메뉴로 넘어오기 전 시나리오(s.from) 중 하나. 답이 안 되면 거짓 — 지금처럼 처리한다
+ */
+async function answerBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<Classified, { kind: 'intent' }>, text: string): Promise<boolean> {
+  if (w.type !== 'choice' || !c.flow) return false;
+  const outer = flowById(s.stack[0]?.flow ?? w.flow);
+  if (w.flow !== c.flow.id && outer?.id !== c.flow.id && s.from !== c.flow.id) return false;
+  const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node);
+  const saveTo = String(n?.cfg.saveTo ?? '');
+  const slot = saveTo ? c.it.slots.find((x) => x.name === saveTo) : undefined;
+  if (!n || !slot) return false;
+  const options: ChoiceOption[] = (n.cfg.options || []).filter((o: ChoiceOption) => o && String(o.label ?? '').trim());
+  const hits = new Map<number, string>();
+  for (const g of c.ents.filter((x) => x.entity === slot.entity)) {
+    options.forEach((o, i) => { if (flat(o.label) === flat(g.value) || (o.entity?.id === g.entity && o.entity.value === g.value)) hits.set(i, g.value); });
+  }
+  if (hits.size !== 1) return false;
+  const [[index, value]] = [...hits];
+  tr(s, '나누기', `「${text}」 → 같은 시나리오 #${c.intent} → 슬롯 ${saveTo}=${value} → 보기 「${options[index].label}」`);
+  fillSlots(s, c.it, c.ents);
+  await choose(s, options[index].label, true);
+  return true;
+}
+
 export async function userText(s: Session, raw: string) {
   const text = String(raw).trim(); if (!text) return;
   say(s, 'me', text);
@@ -695,6 +721,8 @@ export async function userText(s: Session, raw: string) {
   if (docQuery !== text) s.vars.sys_doc_query = docQuery;
   // 시나리오 중간에는 언어 모델의 인텐트 보조를 쓰지 않는다(하던 일을 짐작으로 바꾸지 않는다)
   let c = await classify(text, bot, { assist: !midScenario, docQuery });
+  // 같은 시나리오의 인텐트로 나뉜 말이 기다리던 질문의 답(슬롯 값)을 담고 있으면 그 답으로 넘어간다(명세 9-3 · 확신 · 되묻기 구간 모두)
+  if (w && c.kind === 'intent' && c.flow && !c.label.includes('언어 모델 보조') && await answerBySlot(s, w, c, text)) return;
   if (c.kind === 'intent') {
     const noWay = !c.flow && !c.it.answer;
     if (noWay || (c.band === 'ask' && midScenario)) {
