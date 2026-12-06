@@ -105,6 +105,8 @@ export const setHashKey = (key: string) => { hashKey = key; };
 export const phoneKey = (digits: string) => createHmac('sha256', hashKey).update(digits).digest('hex').slice(0, 32);
 /** API 선택지를 불러올 때 쓴 입력값의 대조 값 — 보관한 목록이 지금 값으로 불러온 것인지 볼 때 쓴다(입력값 원문은 남기지 않는다) */
 export const optionsKey = (text: string) => createHmac('sha256', hashKey).update(`options:${text}`).digest('hex').slice(0, 32);
+/** 단계형 폼의 단계 지문 — 세션 · 단계 번호 · 그 단계까지의 값. [다음]을 통과한 값이 제출 때도 같은지 볼 때 쓴다(값 원문은 남기지 않는다) */
+export const stepKey = (session: string, step: number, values: string) => createHmac('sha256', hashKey).update(`step:${session}:${step}:${values}`).digest('hex').slice(0, 32);
 
 // ── 휴대폰 인증번호 ──
 // 문자를 실제로 보내는 곳(발송기)이 아직 없다. 그래서 만든 인증번호를 고객 화면에 그대로 보여 준다 — 보여 주지 않으면 인증을 마칠 길이 없다.

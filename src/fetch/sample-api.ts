@@ -60,6 +60,65 @@ async function branches(region: string): Promise<{ status: number; data: unknown
   return { status: 200, data: { branches: found } };
 }
 
+/** 지점마다 쉬는 요일(0 일요일 ~ 6 토요일) — 일요일은 모두 쉰다. NONE 은 0건 예 */
+const CLOSED: Record<string, number[]> = { GN: [0], SS: [0, 6], PG: [0, 1], YD: [0, 6], NONE: [0, 1, 2, 3, 4, 5, 6] };
+/** 지점 이름도 받는다 — 보기를 직접 적은 지점 선택(예: 회의실 예약)을 그대로 이을 수 있게 */
+const BRANCH_NAMES: Record<string, string> = { 강남점: 'GN', 성수점: 'SS', 판교점: 'PG', 여의도점: 'YD' };
+
+/** 예약 가능 날짜 — 입력 폼의 API 날짜 예. 내일(한국 시각)부터 6주, 쉬는 요일을 뺀 날을 YYYY.MM.DD 로(날짜 형식 칸의 예) */
+async function dates(branch: string, now: Date): Promise<{ status: number; data: unknown }> {
+  const code = BRANCH_NAMES[branch.trim()] ?? branch.trim().toUpperCase();
+  if (code === 'TIMEOUT') {
+    if (slowMs > 0) await new Promise((done) => setTimeout(done, slowMs));
+    throw new FetchError('timeout', '예시 API: 시간 초과(흉내)');
+  }
+  if (code === 'ERROR') return { status: 500, data: { message: '예시 API 내부 오류(흉내)' } };
+  const closed = CLOSED[code];
+  if (!closed) return { status: 400, data: { result: 'E400', message: '없는 지점이에요.' } };
+  const kst = new Date(now.getTime() + 9 * 3600_000);
+  const out: { date: string; left: number }[] = [];
+  for (let i = 1; i <= 42; i++) {
+    const d = new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate() + i));
+    if (closed.includes(d.getUTCDay())) continue;
+    out.push({ date: `${d.getUTCFullYear()}.${String(d.getUTCMonth() + 1).padStart(2, '0')}.${String(d.getUTCDate()).padStart(2, '0')}`, left: 1 + ((d.getUTCDate() * 7 + code.charCodeAt(0)) % 5) });
+  }
+  return { status: 200, data: { result: 'OK', dates: out } };
+}
+/** 오늘 — 시험이 바꾼다 */
+let sampleNow = () => new Date();
+export const setSampleNow = (fn: () => Date) => { sampleNow = fn; };
+
+/** 가상 주소 30개 — 실제 주소가 아니다(도로명 · 건물 이름을 지어냈고 우편번호는 00 으로 시작) */
+const ADDRESSES: { road: string; jibun: string; zip: string }[] = [
+  ['서울 가람구 누리로 12', '서울 가람구 누리동 101-3', '00101'], ['서울 가람구 누리로 34 (누리타워)', '서울 가람구 누리동 115', '00102'],
+  ['서울 가람구 별빛로 8', '서울 가람구 별빛동 22-1', '00103'], ['서울 가람구 별빛로 51 (별빛스퀘어)', '서울 가람구 별빛동 40', '00104'],
+  ['서울 한솔구 바람길 3', '서울 한솔구 바람동 7', '00201'], ['서울 한솔구 바람길 27 (바람빌딩)', '서울 한솔구 바람동 31-2', '00202'],
+  ['서울 한솔구 다솜로 100', '서울 한솔구 다솜동 88', '00203'], ['서울 한솔구 다솜로 120 (다솜센터)', '서울 한솔구 다솜동 90-5', '00204'],
+  ['서울 미르구 하늘로 5', '서울 미르구 하늘동 1-1', '00301'], ['서울 미르구 하늘로 77 (하늘파크)', '서울 미르구 하늘동 64', '00302'],
+  ['서울 미르구 솔빛길 14', '서울 미르구 솔빛동 19', '00303'], ['서울 미르구 솔빛길 33 (솔빛오피스)', '서울 미르구 솔빛동 25-7', '00304'],
+  ['경기 새봄시 꽃내로 2', '경기 새봄시 꽃내동 3', '00401'], ['경기 새봄시 꽃내로 45 (꽃내타워)', '경기 새봄시 꽃내동 50-2', '00402'],
+  ['경기 새봄시 시냇길 9', '경기 새봄시 시냇동 12', '00403'], ['경기 새봄시 시냇길 60 (시냇플라자)', '경기 새봄시 시냇동 71', '00404'],
+  ['경기 너울시 물결로 18', '경기 너울시 물결동 20-4', '00501'], ['경기 너울시 물결로 88 (물결센터)', '경기 너울시 물결동 96', '00502'],
+  ['경기 너울시 노을길 6', '경기 너울시 노을동 8', '00503'], ['경기 너울시 노을길 41 (노을빌딩)', '경기 너울시 노을동 44-1', '00504'],
+  ['인천 바다구 등대로 3', '인천 바다구 등대동 5', '00601'], ['인천 바다구 등대로 70 (등대타워)', '인천 바다구 등대동 72', '00602'],
+  ['인천 바다구 갈매길 11', '인천 바다구 갈매동 13-3', '00603'], ['부산 파도구 모래로 4', '부산 파도구 모래동 6', '00701'],
+  ['부산 파도구 모래로 52 (모래스퀘어)', '부산 파도구 모래동 55', '00702'], ['부산 파도구 해오름길 19', '부산 파도구 해오름동 21-2', '00703'],
+  ['대전 가온구 한빛로 7', '대전 가온구 한빛동 9', '00801'], ['대전 가온구 한빛로 66 (한빛센터)', '대전 가온구 한빛동 68', '00802'],
+  ['제주 섬마을시 돌담로 1', '제주 섬마을시 돌담동 2', '00901'], ['제주 섬마을시 돌담로 25 (돌담하우스)', '제주 섬마을시 돌담동 27-1', '00902'],
+].map(([road, jibun, zip]) => ({ road, jibun, zip }));
+
+/** 주소 찾기 — 입력 폼의 주소 찾기 예. 도로명 · 지번(건물 이름 포함)에 검색어가 들어간 주소(공백 무시) */
+async function address(q: string): Promise<{ status: number; data: unknown }> {
+  const word = q.replace(/\s+/g, '');
+  if (word.toUpperCase() === 'TIMEOUT') {
+    if (slowMs > 0) await new Promise((done) => setTimeout(done, slowMs));
+    throw new FetchError('timeout', '예시 API: 시간 초과(흉내)');
+  }
+  if (word.toUpperCase() === 'ERROR') return { status: 500, data: { message: '예시 API 내부 오류(흉내)' } };
+  if (!word) return { status: 400, data: { message: '검색어를 넣어 주세요.' } };
+  return { status: 200, data: { results: ADDRESSES.filter((a) => (a.road + a.jibun).replace(/\s+/g, '').includes(word)) } };
+}
+
 /** 예시 API 를 부른다 — 실행 서비스의 도구 호출(toolHttp)과 같은 모양으로 답한다 */
 export async function sampleApi(req: { method: 'GET' | 'POST'; url: string; body?: string }): Promise<{ status: number; data: unknown }> {
   if (!isSampleUrl(req.url)) return { status: 404, data: { message: '예시 API 의 주소가 아니에요.' } };
@@ -72,5 +131,7 @@ export async function sampleApi(req: { method: 'GET' | 'POST'; url: string; body
   if (req.method === 'POST' && path === '/coupons/check') return checkCoupon(body);
   if (req.method === 'GET' && path === '/regions') return regions();
   if (req.method === 'GET' && path === '/branches') return branches(url.searchParams.get('region') ?? '');
+  if (req.method === 'GET' && path === '/dates') return dates(url.searchParams.get('branch') ?? '', sampleNow());
+  if (req.method === 'GET' && path === '/address') return address(url.searchParams.get('q') ?? '');
   return { status: 404, data: { message: '예시 API 에 없는 주소예요.' } };
 }

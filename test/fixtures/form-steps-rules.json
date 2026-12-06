@@ -1,0 +1,24 @@
+{
+  "fields": [
+    {"key": "company", "label": "회사", "type": "text", "required": true, "visible": null},
+    {"key": "size", "label": "규모", "type": "select", "required": true, "visible": null, "options": ["작음", "큼"]},
+    {"key": "memo", "label": "메모", "type": "text", "required": false, "visible": {"target": "size", "op": "eq", "value": "큼"}},
+    {"key": "when", "label": "방문일", "type": "date", "required": true, "visible": null}
+  ],
+  "save": [
+    {"name": "두 단계 시트는 통과", "cfg": {"display": "sheet", "steps": [{"title": "회사", "desc": "", "keys": ["company", "size"]}, {"title": "나머지", "desc": "", "keys": ["memo", "when"]}]}, "errors": []},
+    {"name": "모양", "cfg": {"display": "sheet", "steps": "x"}, "errors": ["T: 단계 목록의 모양이 맞지 않습니다"]},
+    {"name": "줄 모양", "cfg": {"display": "sheet", "steps": [1]}, "errors": ["T: 단계 목록의 모양이 맞지 않습니다"]},
+    {"name": "카드에 단계", "cfg": {"steps": [{"title": "하나", "keys": ["company"]}]}, "errors": ["T: 단계는 전체 화면 시트에서만 쓸 수 있습니다"]},
+    {"name": "빈 단계 목록은 단계 없음", "cfg": {"steps": []}, "errors": []},
+    {"name": "6단계", "cfg": {"display": "sheet", "steps": [{"title": "1", "keys": []}, {"title": "2", "keys": []}, {"title": "3", "keys": []}, {"title": "4", "keys": []}, {"title": "5", "keys": []}, {"title": "6", "keys": []}]}, "errors": ["T: 단계는 5개까지입니다"]},
+    {"name": "제목 · 안내 · 없는 항목 · 차례 · 두 단계", "cfg": {"display": "sheet", "steps": [{"title": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가", "desc": "@DESC201", "keys": ["size", "company", "zzz"]}, {"title": "둘", "desc": "", "keys": ["company", "memo", "when"]}]}, "errors": ["T: 1단계 제목은 40자까지입니다", "T: 1단계 안내는 200자까지입니다", "T: 1단계의 항목 「zzz」가 이 폼에 없습니다", "T: 1단계의 항목 차례가 폼 항목 차례와 다릅니다", "T 「회사」이 두 단계에 들어 있습니다"]},
+    {"name": "보이는 조건 대상이 뒤 단계", "cfg": {"display": "sheet", "steps": [{"title": "하나", "keys": ["company", "memo"]}, {"title": "둘", "keys": ["size", "when"]}]}, "errors": ["T 「메모」의 보이는 조건은 같거나 앞 단계 항목만 쓸 수 있습니다"]},
+    {"name": "단계 검증", "cfg": {"display": "sheet", "check": {"tool": "t2", "inputs": {}, "pass": {"path": "", "value": ""}, "map": [{"path": "n", "key": "biz_name"}]}, "steps": [{"title": "하나", "keys": ["company", "size"], "check": {"tool": "t", "inputs": {"회사": "company", "메모": "memo"}, "pass": {"path": "ok", "value": ""}, "map": [{"path": "name", "key": "company"}, {"path": "x", "key": "when"}, {"path": "y", "key": "memo"}, {"path": "z", "key": "biz_name"}], "field": "when"}}, {"title": "둘", "keys": ["memo", "when"]}]}, "errors": ["T: 1단계 검증의 통과 값을 적어 주세요(경로를 비우면 2xx 응답이면 통과)", "T의 저장 이름 「biz_name」가 겹칩니다", "T: 1단계 검증의 실패 문구를 보일 항목 「when」이 이 폼에 없습니다", "T: 1단계 검증의 입력 「메모」에는 같거나 앞 단계 항목만 넣을 수 있습니다", "T: 1단계 검증이 받을 값 「when」은 같거나 앞 단계의 글자 · 숫자 항목이어야 합니다", "T: 1단계 검증이 받을 값 「memo」은 같거나 앞 단계의 글자 · 숫자 항목이어야 합니다"]},
+    {"name": "단계 검증 모양", "cfg": {"display": "sheet", "steps": [{"title": "하나", "keys": ["company", "size", "memo", "when"], "check": "x"}]}, "errors": ["T: 1단계 검증 설정의 모양이 맞지 않습니다"]}
+  ],
+  "publish": [
+    {"name": "제목 빔 · 항목 없는 단계 · 단계 없는 항목", "cfg": {"display": "sheet", "steps": [{"title": " ", "keys": ["zzz"]}, {"title": "둘", "keys": ["company"]}]}, "errors": ["T: 1단계 제목을 적어 주세요", "T: 1단계에 입력 항목이 없습니다", "T 「규모」의 단계를 골라 주세요", "T 「메모」의 단계를 골라 주세요", "T 「방문일」의 단계를 골라 주세요"]},
+    {"name": "카드면 단계를 보지 않음", "cfg": {"steps": [{"title": "", "keys": []}]}, "errors": []}
+  ]
+}
