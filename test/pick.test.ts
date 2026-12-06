@@ -145,3 +145,39 @@ test('인사 메뉴에서 바로 기다리는 것은 지금처럼 새 문의다'
   await t.say('회의실 예약하고 싶어요');
   assert.ok(!t.botTexts().some((x) => x.startsWith('지금 「')), t.raw());
 });
+
+test('보기 칸 검사 — 동의어 개수 · 글자 수 · 겹침, 없는 엔터티 값 · 같은 값 두 번, 설명 길이, 대답 표시', async () => {
+  const { choiceCfgErrors } = await import('../src/engine/rules.ts');
+  const ents = fixture().entities;
+  const T = '버튼 선택 「결제」';
+  assert.deepEqual(choiceCfgErrors({ options: OPTS }, T, ents), []);
+  assert.deepEqual(choiceCfgErrors({ options: [{ label: 'a' }] }, T, ents), [], '옛 설정(칸 없음)은 그대로');
+  const errs = choiceCfgErrors({
+    options: [
+      { label: '신용카드', syn: ['카드', ...Array.from({ length: 10 }, (_, i) => `말${i}`)] },
+      { label: '체크카드', syn: ['카 드', 'x'.repeat(31)], answer: 'yes' },
+      { label: '강남', entity: { id: 'branch', value: '강남점' }, answer: 'yes' },
+      { label: '강남2', entity: { id: 'branch', value: '강남점' }, desc: 'ㄱ'.repeat(101) },
+      { label: '없는 값', entity: { id: 'branch', value: '부산점' }, answer: 'maybe' },
+    ],
+  }, T, ents);
+  assert.deepEqual(errs, [
+    `${T} 보기 「신용카드」의 동의어는 10개까지입니다`,
+    `${T} 보기 「체크카드」의 동의어 「${'x'.repeat(31)}」: 1~30자로 적어 주세요`,
+    `${T}: 「네」로 받는 보기는 하나만 둘 수 있습니다`,
+    `${T}: 두 보기에 같은 엔터티 값(@지점=강남점)을 이었습니다`,
+    `${T} 보기 「강남2」의 설명은 100자까지입니다`,
+    `${T} 보기 「없는 값」: 봇에 없는 엔터티 값(@지점=부산점)을 이었습니다`,
+    `${T} 보기 「없는 값」의 대답 표시는 「네」 · 「아니요」 중 하나만 고를 수 있습니다`,
+    `${T}: 「신용카드」 · 「체크카드」 보기에 같은 말(「카드」)이 들어 있습니다`,
+  ]);
+});
+
+test('그 외 먼저 — 켜졌는데 「그 외」 선이 없으면 경고(공개는 막지 않음)', async () => {
+  const { problems } = await import('../src/engine/rules.ts');
+  const T = '「고르기」: 「그 외」 출구가 비어 있어 「못 고른 말은 그 외로」 설정이 쓰이지 않습니다';
+  const of = (snap: Snapshot) => problems(snap.flows[0] as never, { contexts: [], tools: [], ...snap } as never).filter((p) => p.text === T);
+  assert.deepEqual(of(snapWith({ options: OPTS, elseFirst: true })).map((p) => p.level), ['warn']);
+  assert.equal(of(snapWith({ options: OPTS, elseFirst: true }, true)).length, 0);
+  assert.equal(of(snapWith({ options: OPTS })).length, 0);
+});
