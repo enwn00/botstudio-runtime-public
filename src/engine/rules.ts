@@ -45,7 +45,7 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
       }), ...checkVars(spec).map((d): Produced => ({ key: d.key, label: d.label, type: 'text' }))];
     }
     case 'choice': return c.saveTo ? [{ key: c.saveTo, label: '고른 보기', type: 'choice', options: (c.options || []).map((o: { label: string }) => o.label) }] : [];
-    case 'tool': { const p = partById(c.part); return p ? p.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })) : []; }
+    case 'tool': { const p = partById(c.part, bot?.tools); return p ? p.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })) : []; }
     case 'list': return listVars(listSpec(c, listColumnsOf));
     case 'set': return c.key ? [{ key: c.key, label: '설정한 값', type: 'text' }] : [];
     case 'doc': return [{ key: 'rag_answer', label: '문서 답변', type: 'text' }];
@@ -167,14 +167,14 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
   g.nodes.forEach((n) => {
     const c = n.cfg || {}, T = `「${n.title}」`;
     if (starts.length && !reach.has(n.id)) out.push({ level: 'warn', node: n.id, text: `${T}에 들어오는 길이 없습니다` });
-    const ports = portsOf(n, bot.flows);
+    const ports = portsOf(n, bot.flows, bot.tools ?? []);
     const dup = ports.filter((p, i) => ports.indexOf(p) !== i);
     if (dup.length) out.push({ level: 'err', node: n.id, text: `${T}의 출구 이름 「${dup[0]}」${iga(dup[0])} 겹칩니다` });
     ports.forEach((p) => { if (!edgeFrom(g, n.id, p) && !(ENDABLE[n.type] || []).includes(p)) out.push({ level: 'warn', node: n.id, port: p, text: `${T}의 「${p}」 출구가 비어 있습니다. 이 경우 대화가 끝납니다` }); });
     const anc = ancestors(g, n.id);
     switch (n.type) {
       case 'tool': {
-        const part = partById(c.part);
+        const part = partById(c.part, bot.tools ?? []);
         if (!part) { out.push({ level: 'err', node: n.id, text: n.missing ? `${T}: 「${n.missing}」 도구가 없습니다. 개발자에게 등록을 요청하거나 상담사 연결로 바꾸세요` : `${T}: 도구를 고르지 않았습니다` }); break; }
         part.inputs.forEach((i) => {
           const key = (c.inputs || {})[i.label];
