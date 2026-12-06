@@ -105,7 +105,7 @@ export function renderList(spec: ListSpec, rows: Record<string, string>[], vars:
     if (cardBytes > LIST_CARD_BYTES || rowBytes > LIST_ROW_BYTES) break;
     out.cards.push(card);
     out.rows.push(row);
-    out.names.push((row[spec.echoField] || row[spec.fields[0]?.key ?? ''] || row.no || '').slice(0, 120));
+    out.names.push((row[spec.echoField] || row[spec.fields[0]?.key ?? ''] || row._id || row.no || '').slice(0, 120));
     const link = spec.pick === 'link' ? row[spec.linkField] ?? '' : '';
     out.links.push(safeLink(link) ? link : '');
   }

@@ -1372,7 +1372,7 @@ export async function pickItem(s: Session, mi: number, j: number) {
   // 고른 것을 「나」의 말풍선으로 남긴다(끌 수 있다) — 옛 설정의 예약 목록은 지점 · 회의실 · 일시, 그 밖은 말풍선에 쓸 칸(기본 첫 칸)
   if (spec.echo) {
     const legacyReservation = spec.legacy && n.cfg.source === 'reservations';
-    say(s, 'me', legacyReservation ? `${row.branch} ${row.room} · ${row.when}` : String(row[spec.echoField] || row.no || j + 1));
+    say(s, 'me', legacyReservation ? `${row.branch} ${row.room} · ${row.when}` : String(row[spec.echoField] || row._id || row.no || j + 1));
   }
   s.wait = null;
   await follow(s, m.flow!, m.node!, '고름');

@@ -203,7 +203,8 @@ export function mapValue(m: CodeMap, raw: string): string {
 }
 
 /**
- * 받은 항목을 그릴 행으로 — 칸 값(글자), 순번(_no 는 1부터), 고른 번호(no: 원본의 no, 없으면 순번), 바꾼 글자({칸}_label).
+ * 받은 항목을 그릴 행으로 — 칸 값(글자), 순번(_no 는 1부터), 고른 값(_id: 원본의 _id, 없으면 옛 항목의 no, 없으면 순번), 바꾼 글자({칸}_label).
+ * 칸에 no 가 없으면 no 에도 고른 값을 둔다(옛 틀의 {no} 자리). 칸 no 가 있으면 그 칸 값이 그대로 보인다.
  * 보여 줄 개수(max, 0 이면 전부)와 20개 상한에서 자른다.
  */
 export function listRows(spec: ListSpec, data: unknown[]): Record<string, string>[] {
@@ -212,7 +213,8 @@ export function listRows(spec: ListSpec, data: unknown[]): Record<string, string
     const it = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
     const row: Record<string, string> = {};
     for (const f of spec.fields) row[f.key] = str(it[f.from ?? f.key] ?? it[f.key]);
-    row.no = str(it.no) || String(i + 1);
+    row._id = str(it._id) || str(it.no) || String(i + 1);
+    if (!spec.fields.some((f) => f.key === 'no')) row.no = row._id;
     row._no = String(i + 1);
     for (const m of spec.maps) row[`${m.field}_label`] = mapValue(m, row[m.field] ?? '');
     return row;
@@ -225,7 +227,8 @@ export function listVars(spec: ListSpec): { key: string; label: string; type: 't
   if (spec.pick !== 'next') return out;
   if (spec.saveTo) out.push({ key: spec.saveTo, label: '고른 항목', type: 'text' });
   if (spec.as) {
-    out.push({ key: `${spec.as}_no`, label: '고른 항목 · 번호', type: 'text' });
+    // 칸에 no 가 있으면 {as}_no 는 그 칸 값이다(아래 칸 줄이 만든다)
+    if (!spec.fields.some((f) => f.key === 'no')) out.push({ key: `${spec.as}_no`, label: '고른 항목 · 번호', type: 'text' });
     for (const f of spec.fields) out.push({ key: `${spec.as}_${f.key}`, label: `고른 항목 · ${f.label}`, type: f.type === 'number' ? 'number' : 'text' });
     for (const m of spec.maps) out.push({ key: `${spec.as}_${m.field}_label`, label: `고른 항목 · ${spec.fields.find((f) => f.key === m.field)?.label ?? m.field}(바꾼 글자)`, type: 'text' });
   }
@@ -236,9 +239,10 @@ export function listVars(spec: ListSpec): { key: string; label: string; type: 't
 /** 누른 항목의 값을 변수로 — 다시 고르면 모든 칸을 다시 쓴다(없는 값은 빈 값). 앞에서 고른 항목의 값이 남지 않는다 */
 export function pickValues(spec: ListSpec, row: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
-  if (spec.saveTo) out[spec.saveTo] = row.no ?? '';
+  const id = row._id ?? row.no ?? '';
+  if (spec.saveTo) out[spec.saveTo] = id;
   if (spec.as) {
-    out[`${spec.as}_no`] = row.no ?? '';
+    out[`${spec.as}_no`] = id;
     for (const f of spec.fields) out[`${spec.as}_${f.key}`] = row[f.key] ?? '';
     for (const m of spec.maps) out[`${spec.as}_${m.field}_label`] = row[`${m.field}_label`] ?? '';
   }
@@ -462,7 +466,7 @@ export function listCfgErrors(c: Cfg, T: string): string[] {
     const o = (m ?? {}) as Record<string, unknown>;
     const field = str(o.field), to = str(o.to);
     if (!VAR_KEY.test(to)) out.push(`${T}: 매핑의 변수 이름 「${to}」는 영문 소문자로 시작해야 합니다`);
-    if (keys.length && !keys.includes(field) && !mapFields.some((f) => `${f}_label` === field) && field !== 'no') out.push(`${T}: 매핑의 항목 값 「${field}」가 없습니다`);
+    if (keys.length && !keys.includes(field) && !mapFields.some((f) => `${f}_label` === field) && field !== 'no' && field !== '_id') out.push(`${T}: 매핑의 항목 값 「${field}」가 없습니다`);
   });
   if (str(c.echoField) && keys.length && !keys.includes(str(c.echoField)) && !mapFields.some((f) => `${f}_label` === str(c.echoField))) out.push(`${T}: 말풍선에 쓸 항목 값 「${str(c.echoField)}」가 없습니다`);
   if (new TextEncoder().encode(JSON.stringify(c)).length > L.cfgBytes) out.push(`${T}: 목록 설정이 ${L.cfgBytes / 1024}KB 를 넘습니다`);
