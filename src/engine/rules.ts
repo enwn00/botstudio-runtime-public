@@ -45,7 +45,7 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
       }), ...checkVars(spec).map((d): Produced => ({ key: d.key, label: d.label, type: 'text' }))];
     }
     case 'choice': return c.saveTo ? [{ key: c.saveTo, label: '고른 보기', type: 'choice', options: (c.options || []).map((o: { label: string }) => o.label) }] : [];
-    case 'tool': { const p = partById(c.part); return p ? p.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })) : []; }
+    case 'tool': { const p = partById(c.part, bot?.tools); return p ? p.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })) : []; }
     case 'list': return listVars(listSpec(c, listColumnsOf));
     case 'set': return c.key ? [{ key: c.key, label: '설정한 값', type: 'text' }] : [];
     case 'doc': return [{ key: 'rag_answer', label: '문서 답변', type: 'text' }];
@@ -96,8 +96,37 @@ export function allVars(flow: Flow, bot: Bot | undefined = currentBot()): Record
     if (!map[v.key]) map[v.key] = { ...v, from: [] };
     map[v.key].from.push(n.id);
   }));
+  if (flow.kind === '모듈' && bot) Object.entries(outerVars(flow, bot)).forEach(([k, v]) => { if (!map[k]) map[k] = v; });
   return map;
 }
+
+/**
+ * 모듈 바깥 변수 — 이 모듈을 부르는 자리(모듈 호출 노드)마다 그 노드보다 앞에서 만든 변수. 부르는 흐름도 모듈이면 그 바깥 변수까지(겹쳐 부르기 상한까지).
+ * 어떤 부르는 흐름이 만들지 않으면 missing 에 그 흐름 이름이 들어간다(문제 탭이 경고로 알린다)
+ */
+function outerVars(flow: Flow, bot: Bot, seen: Set<string> = new Set([flow.id])): Record<string, VarInfo> {
+  const sites: { name: string; vars: Map<string, Produced> }[] = [];
+  bot.flows.forEach((f) => f.graph.nodes.filter((n) => n.type === 'module' && n.cfg?.module === flow.id).forEach((call) => {
+    const vars = new Map<string, Produced>();
+    const anc = ancestors(f.graph, call.id);
+    f.graph.nodes.filter((n) => anc.has(n.id)).forEach((n) => varsProduced(n, bot).forEach((v) => { if (!vars.has(v.key)) vars.set(v.key, v); }));
+    if (f.kind === '모듈' && !seen.has(f.id) && seen.size < MAX_OUTER_DEPTH) {
+      Object.values(outerVars(f, bot, new Set([...seen, f.id]))).forEach((v) => { if (!vars.has(v.key)) vars.set(v.key, { key: v.key, label: v.label, type: v.type, options: v.options }); });
+    }
+    sites.push({ name: f.name, vars });
+  }));
+  const out: Record<string, VarInfo> = {};
+  sites.forEach(({ vars }) => vars.forEach((v, k) => {
+    if (out[k] || SYS_VARS.some((s) => s.key === k)) return;
+    const have = sites.filter((x) => x.vars.has(k)).map((x) => x.name), missing = sites.filter((x) => !x.vars.has(k)).map((x) => x.name);
+    out[k] = { ...v, from: [], outer: { flows: [...new Set(have)], missing: [...new Set(missing)] } };
+  }));
+  return out;
+}
+/** 모듈 바깥 변수를 거슬러 찾는 깊이 — 엔진이 겹쳐 부르는 상한(5)과 같다 */
+const MAX_OUTER_DEPTH = 5;
+/** 일부 부르는 흐름만 만드는 바깥 변수의 경고 문장 */
+const outerGap = (v: VarInfo | undefined, where: string) => (v?.outer?.missing.length ? `${where}: 「${v.key}」는 「${v.outer.missing.join('」 · 「')}」에서 부르면 없습니다` : '');
 
 export function botVarUsage(bot: Bot): Record<string, { label: string; made: string[]; used: string[] }> {
   const out: Record<string, { label: string; made: string[]; used: string[] }> = {};
@@ -215,23 +244,26 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
   const reach = reachable(g), vars = allVars(flow, bot);
   if (flow.kind === '모듈' && !g.nodes.some((n) => n.type === 'end')) out.push({ level: 'err', text: '모듈에는 종료 노드가 하나 이상 있어야 부른 곳으로 돌아갑니다' });
   const flowById = (id: string) => bot.flows.find((f) => f.id === id);
+  // 부르는 곳이 없는 모듈은 바깥 변수를 알 수 없다 — 없는 변수 문장 끝에 까닭을 붙인다
+  const noCaller = flow.kind === '모듈' && !bot.flows.some((f) => moduleCalls(f).includes(flow.id)) ? ' (이 모듈을 부르는 시나리오가 없습니다)' : '';
   g.nodes.forEach((n) => {
     const c = n.cfg || {}, T = `「${n.title}」`;
     if (starts.length && !reach.has(n.id)) out.push({ level: 'warn', node: n.id, text: `${T}에 들어오는 길이 없습니다` });
-    const ports = portsOf(n, bot.flows);
+    const ports = portsOf(n, bot.flows, bot.tools ?? []);
     const dup = ports.filter((p, i) => ports.indexOf(p) !== i);
     if (dup.length) out.push({ level: 'err', node: n.id, text: `${T}의 출구 이름 「${dup[0]}」${iga(dup[0])} 겹칩니다` });
     ports.forEach((p) => { if (!edgeFrom(g, n.id, p) && !(ENDABLE[n.type] || []).includes(p)) out.push({ level: 'warn', node: n.id, port: p, text: `${T}의 「${p}」 출구가 비어 있습니다. 이 경우 대화가 끝납니다` }); });
     const anc = ancestors(g, n.id);
     switch (n.type) {
       case 'tool': {
-        const part = partById(c.part);
+        const part = partById(c.part, bot.tools ?? []);
         if (!part) { out.push({ level: 'err', node: n.id, text: n.missing ? `${T}: 「${n.missing}」 도구가 없습니다. 개발자에게 등록을 요청하거나 상담사 연결로 바꾸세요` : `${T}: 도구를 고르지 않았습니다` }); break; }
         part.inputs.forEach((i) => {
           const key = (c.inputs || {})[i.label];
           if (!key) { if (i.req) out.push({ level: 'err', node: n.id, text: `${T}의 필수 입력 「${i.label}」${iga(i.label)} 연결되지 않았습니다` }); return; }
           const v = vars[key];
-          if (!v) out.push({ level: 'err', node: n.id, text: `${T}의 입력 「${i.label}」: 변수 「${key}」가 이 흐름에 없습니다` });
+          if (!v) out.push({ level: 'err', node: n.id, text: `${T}의 입력 「${i.label}」: 변수 「${key}」가 이 흐름에 없습니다${noCaller}` });
+          else if (v.outer) { const gap = outerGap(v, `${T}의 입력 「${i.label}」`); if (gap) out.push({ level: 'warn', node: n.id, text: gap }); }
           else if (!v.sys && !v.from.some((id) => anc.has(id))) out.push({ level: 'warn', node: n.id, text: `${T}의 입력 「${i.label}」: 「${key}」는 이 노드보다 앞에서 만들어지지 않습니다` });
         });
         break;
@@ -240,7 +272,8 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         if (!(c.branches || []).length) out.push({ level: 'warn', node: n.id, text: `${T}에 분기가 없습니다. 모두 「그 외」로 갑니다` });
         (c.branches || []).forEach((b: Branch) => b.rows.forEach((r, i) => {
           if (!r.target) out.push({ level: 'err', node: n.id, text: `${T} 「${b.name}」 ${i + 1}번째 조건의 대상을 고르세요` });
-          else if (!vars[r.target]) out.push({ level: 'err', node: n.id, text: `${T} 「${b.name}」: 변수 「${r.target}」가 없습니다` });
+          else if (!vars[r.target]) out.push({ level: 'err', node: n.id, text: `${T} 「${b.name}」: 변수 「${r.target}」가 없습니다${noCaller}` });
+          else { const gap = outerGap(vars[r.target], `${T} 「${b.name}」`); if (gap) out.push({ level: 'warn', node: n.id, text: gap }); }
           if (!noValue(r.op) && String(r.value).trim() === '') out.push({ level: 'err', node: n.id, text: `${T} 「${b.name}」 ${i + 1}번째 조건의 값이 비어 있습니다` });
           else if (vars[r.target] && vars[r.target].type === 'number' && !noValue(r.op) && !/^-?\d+(\.\d+)?$/.test(String(r.value).trim())) out.push({ level: 'err', node: n.id, text: `${T} 「${b.name}」 ${i + 1}번째 조건은 숫자를 넣어야 합니다` });
         }));
@@ -320,9 +353,13 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         }
         break;
     }
-    varsUsed(n).forEach((u) => { if (!vars[u.key] && !['tool', 'condition'].includes(n.type)) out.push({ level: 'warn', node: n.id, text: `${T} ${u.where}: 변수 「${u.key}」가 이 흐름에 없습니다` }); });
+    varsUsed(n).forEach((u) => {
+      if (['tool', 'condition'].includes(n.type)) return;
+      if (!vars[u.key]) out.push({ level: 'warn', node: n.id, text: `${T} ${u.where}: 변수 「${u.key}」가 이 흐름에 없습니다${noCaller}` });
+      else { const gap = outerGap(vars[u.key], `${T} ${u.where}`); if (gap) out.push({ level: 'warn', node: n.id, text: gap }); }
+    });
   });
-  Object.values(vars).filter((v) => !v.sys && !isRegistered(bot, v.key)).forEach((v) => out.push({ level: 'info', node: v.from[0], text: `「${v.key}」(${v.label})는 변수 목록에 아직 없습니다. 저장할 때 함께 등록합니다`, ctx: v.key }));
+  Object.values(vars).filter((v) => !v.sys && !v.outer && !isRegistered(bot, v.key)).forEach((v) => out.push({ level: 'info', node: v.from[0], text: `「${v.key}」(${v.label})는 변수 목록에 아직 없습니다. 저장할 때 함께 등록합니다`, ctx: v.key }));
   return out;
 }
 

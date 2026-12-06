@@ -59,6 +59,14 @@ test('채팅창용 봇 정보에는 이름 · 스킨 · 인트로만 있고 그�
   assert.equal(response.json().name, '공유오피스 고객센터');
 });
 
+test('채팅창용 봇 정보의 인트로에 첫 화면 안내 카드(guide)가 그대로 나간다', async () => {
+  const { app, put } = await serve();
+  const guide = { use: false, title: '이렇게 써 보세요', flow: '단계별로 조회해 드려요.', ask: '', resume: '' };
+  await put({ ...fixture(), release: 8, intro: { ...fixture().intro, guide } }, SECRET, '/internal/bots/b1/releases/8');
+
+  assert.deepEqual((await app.inject({ method: 'GET', url: '/v1/bots/b1' })).json().intro.guide, guide);
+});
+
 test('봇 목록에는 지금 릴리스에 흐름이 있는 봇만 나온다', async () => {
   const { app, put } = await serve();
   const empty = { ...fixture(), botId: 'b_empty', name: '빈 봇', flows: [] };
