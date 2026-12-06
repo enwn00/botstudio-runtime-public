@@ -5,14 +5,14 @@ import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { apply, classifyTexts, handedOff, NotApplicable, previewNode, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
 import { maskForModel } from './knowledge/text.ts';
 import { sampleHttp, withBot, toolHttp } from './engine/context.ts';
-import { partById } from './engine/catalog.ts';
+import { apiToolOf, mapOutputs, partById, requestTool } from './engine/catalog.ts';
 import { FORM_LIMITS, formSpec } from './engine/form.ts';
 import type { GNode } from './engine/types.ts';
 import { CODE_DELIVERY, CODE_TTL_MS, setHashKey, setToolHosts } from './engine/context.ts';
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
-import { probeOptions, takeRanNodes, type Session } from './engine/engine.ts';
+import { bodyShown, probeOptions, takeRanNodes, type Session } from './engine/engine.ts';
 import { mediaTarget, openMedia, setMediaKey } from './fetch/media.ts';
 import { FetchError, setPrivateHosts } from './fetch/safe-fetch.ts';
 import { setWebHosts } from './fetch/page.ts';
@@ -368,6 +368,13 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
         const miss = part.inputs.find((i) => i.req && !given[i.label]);
         if (miss) return fail(reply, 422, `필수 입력 「${miss.label}」에 시험 값을 넣어 주세요.`);
         try {
+          // 등록 도구 · 예시 API 도구는 받은 응답도 함께(가린 값, 8KB — 관리자가 경로를 눌러 넣는다)
+          const api = apiToolOf(part.id);
+          if (api) {
+            const res = await requestTool(api.tool, given, api.sample ? sampleHttp : toolHttp);
+            const out = mapOutputs(api.tool, res);
+            return { result: out.result, vars: out.vars, ...bodyShown(res) };
+          }
           const out = await part.call(given, part.sample ? sampleHttp : toolHttp);
           return { result: out.result, vars: out.vars };
         } catch (error) {
