@@ -134,8 +134,11 @@ function notifyEvents(env: NodeJS.ProcessEnv): NotifyEvent[] {
 /** 쉼표로 이은 호스트 목록 */
 const hostList = (raw: string | undefined): string[] => (raw ?? '').split(',').map((h) => h.trim()).filter(Boolean);
 
-/** 버튼 보기 유사도 기준의 기본값 — 4-8-c 평가로 정함(docker docs 평가 문서) */
-export const CHOICE_EMBED = { ok: 0.8, ask: 0.65, gap: 0.05 } as const;
+/**
+ * 버튼 보기 유사도 기준의 기본값(bge-m3) — 4-8-c 개발 세트(choice-eval-dev, 80문장)로 정함. 보기 이름이 짧아 점수가 인텐트 예시보다 낮다:
+ * 고르면 안 되는 말의 가장 높은 점수가 0.682 라 바로 고르는 기준을 그 위 0.70 에 두고, 되물음은 그 말에 되묻는 것이 하나뿐인 0.62(docker 평가 문서 4-8-c)
+ */
+export const CHOICE_EMBED = { ok: 0.7, ask: 0.62, gap: 0.05 } as const;
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const internalSecret = env.INTERNAL_SECRET ?? '';
