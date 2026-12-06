@@ -43,6 +43,11 @@ export interface Knowledge {
    * 모델 답 없이 임베딩 한 번이라 빨라, 시나리오 중간에도 쓴다. confident 는 기준(INTENT_EMBED_MIN) 이상인지
    */
   matchIntent?(utterance: string, intents: { name: string; examples: string[] }[]): Promise<{ intent: string | null; score: number; example: string; confident: boolean; notes: string[] }>;
+  /**
+   * 버튼 보기 유사도(4단계) — 말과 보기 글(이름 · 동의어 · 설명) 중 가장 가까운 것으로 보기마다 점수를 매겨, 바로 고를 보기(pick) 또는 되물을 보기(ask)를 돌려준다.
+   * 임베딩이 Ollama 일 때만 있다(고객의 말이 보기 비교 때문에 바깥으로 가지 않게). 보기 벡터가 준비되지 않았거나 실패하면 둘 다 비어 있다
+   */
+  matchChoice?(utterance: string, options: { label: string; texts: string[] }[]): Promise<{ pick: string | null; ask: string[]; notes: string[] }>;
 }
 
 interface Scope { bot: Bot; knowledge?: Knowledge }

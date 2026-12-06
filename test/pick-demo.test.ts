@@ -84,3 +84,90 @@ for (const c of CASES) {
     assert.ok(texts.slice(-3).includes(c.expect), `${c.id}: 「${c.expect}」 기대 · 마지막 답 ${JSON.stringify(texts.slice(-3))}`);
   });
 }
+
+/**
+ * 흐름 안 구조(시연 봇 A+) — 분야 · 목표 질문이 상담 시나리오 안에 있고, 보기에는 엔터티를 잇지 않았다.
+ * 인텐트 「광고 대행 상담」의 슬롯 이름이 버튼의 저장 이름(ad_field · ad_goal)과 같다 — 같은 시나리오 인텐트로 나뉜 말을 슬롯 값으로 답한다(명세 9-3)
+ */
+function insideBot(): Snapshot {
+  const base = demoBot();
+  const welcome = base.flows.find((f) => f.id === 'f_welcome')!;
+  const plain = (n: { id: string; type: string; cfg: Record<string, unknown> }) => (n.type === 'choice' ? { ...n, cfg: { ...n.cfg, elseFirst: false, options: (n.cfg.options as { label: string }[]).map(({ label }) => ({ label })) } } : n);
+  const nodes = welcome.graph.nodes.filter((n) => n.id !== 'w0').map((n) => plain(n as never));
+  const consult = {
+    id: 'f_consult', name: '광고 대행 상담', kind: '일반', active: true, ver: 1,
+    graph: { nodes: [{ id: 'c0', type: 'start', title: '시작', cfg: { intent: '광고 대행 상담' } }, msg('c1', '광고 대행 상담을 시작할게요.'), ...nodes], edges: [e('c01', 'c0', '다음', 'c1'), e('c1f', 'c1', '다음', 'wf'), ...welcome.graph.edges.filter((x) => x.from !== 'w0')] },
+  };
+  const menu = { id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1, graph: { nodes: [{ id: 'w0', type: 'start', title: '대화 시작', cfg: {} }, msg('w1', '무엇을 도와드릴까요?'), { id: 'w9', type: 'end', title: '끝', cfg: { text: '' } }], edges: [e('a0', 'w0', '다음', 'w1'), e('a1', 'w1', '다음', 'w9')] } };
+  const intents = [{ name: '광고 대행 상담', examples: ['광고 대행 상담', '광고 대행 맡기고 싶어요', '해외 광고 맡기고 싶어요', '매출 올리는 광고 대행', '국내 광고 대행 문의'], slots: [{ name: 'ad_field', entity: 'ad_field_e' }, { name: 'ad_goal', entity: 'ad_goal_e' }], answer: '' }];
+  return { ...base, flows: [menu, consult, ...base.flows.filter((f) => f.kind === '폴백' || f.kind === '상담사')], intents } as unknown as Snapshot;
+}
+
+const INSIDE: { id: string; turns: Turn[]; expect: string }[] = [
+  { id: 'A+ 분야', turns: ['광고 대행 상담', '글로벌이요'], expect: ASK_GOAL },
+  { id: 'A+ 목표', turns: ['광고 대행 상담', { choice: '국내' }, '매출이요'], expect: ASK_COND },
+  { id: 'A+ 둘 다', turns: ['광고 대행 상담', '해외고 매출 올리는 광고요'], expect: ASK_GOAL },
+];
+for (const c of INSIDE) {
+  test(`흐름 안 구조 ${c.id} — ${c.turns.map((t) => (typeof t === 'string' ? t : `[${t.choice}]`)).join(' → ')}`, async () => {
+    const { app } = await serve(insideBot());
+    const t = await talk(app);
+    for (const turn of c.turns) await (typeof turn === 'string' ? t.say(turn) : t.choose(turn.choice));
+    const texts = t.botTexts();
+    assert.ok(texts.slice(-3).includes(c.expect), `${c.id}: 「${c.expect}」 기대 · 마지막 답 ${JSON.stringify(texts.slice(-3))}`);
+    assert.ok(!texts.some((x) => x.startsWith('지금 「')), t.raw());
+  });
+}
+
+// 9-5 — 입력 폼을 기다리는 중 같은 시나리오의 인텐트로 나뉜 말로 빈 칸을 채운다(제출은 고객이)
+function formBot(): Snapshot {
+  const base = insideBot();
+  const consult = base.flows.find((f) => f.id === 'f_consult')!;
+  const field = (f: Record<string, unknown>) => ({ required: true, visible: null, ...f });
+  const form = { id: 'mc', type: 'form', title: '조건', cfg: { fields: [
+    field({ key: 'industry', label: '업종', type: 'radio', choices: [['beauty', '뷰티'], ['food', '식품'], ['fashion', '패션']].map(([value, label]) => ({ value, label })) }),
+    field({ key: 'budget', label: '월 예산', type: 'text' }),
+    field({ key: 'phone', label: '휴대폰', type: 'phone_verify' }),
+  ] } };
+  const graph = consult.graph as { nodes: { id: string }[]; edges: { id: string; from: string; port: string; to: string }[] };
+  graph.nodes = graph.nodes.map((n) => (n.id === 'mc' ? form : n));
+  graph.edges = graph.edges.map((x) => (x.from === 'mc' ? { ...x, port: '완료' } : x));
+  const entities = [...(base.entities as unknown[]), ent('industry_e', '업종', { beauty: ['뷰티', '화장품'], food: ['식품', '먹거리'], fashion: ['패션', '의류'] }), ent('budget_e', '월 예산', { '월 1,000만 원': ['월 천만 원', '천만 원'] })];
+  const intents = (base.intents as { name: string; examples: string[]; slots: { name: string; entity: string }[] }[]).map((it) => ({
+    ...it,
+    examples: [...it.examples, '뷰티 광고 대행 맡기고 싶어요', '월 천만 원 광고 대행', '식품 광고 대행이요'],
+    slots: [...it.slots, { name: 'industry', entity: 'industry_e' }, { name: 'budget', entity: 'budget_e' }, { name: 'phone', entity: 'sys.phone' }],
+  }));
+  return { ...base, entities, intents } as unknown as Snapshot;
+}
+
+async function atForm() {
+  const { app, store } = await serve(formBot());
+  const t = await talk(app);
+  await t.say('광고 대행 상담');
+  await t.choose('국내');
+  await t.choose('매출(구매)');
+  assert.equal(t.last().type, 'form', t.raw());
+  return { t, store };
+}
+
+test('폼 칸 채우기 — 기다리는 중 「뷰티고 월 천만 원이요」 → 업종 · 예산이 채워진 폼이 다시 나오고 제출은 고객이 한다', async () => {
+  const { t, store } = await atForm();
+  await t.say('뷰티 광고 대행이고 월 천만 원이요');
+  const form = t.last();
+  assert.ok(form.type === 'form' && !form.done, t.raw());
+  assert.deepEqual(form.type === 'form' && form.values, { industry: 'beauty', budget: '월 1,000만 원' });
+  assert.ok(t.botTexts().includes('말씀하신 「뷰티」 · 「월 1,000만 원」을 채웠어요. 확인하고 보내 주세요.'), t.raw());
+  const trace = (await store.session(t.id))!.state.trace;
+  assert.ok(trace.some((x) => x.kind === '나누기' && x.text.includes('폼 칸 industry=beauty, budget=월 1,000만 원')));
+});
+
+test('폼 칸 채우기 — 이미 든 칸은 덮어쓰지 않고, 휴대폰 인증 칸은 채우지 않는다', async () => {
+  const { t } = await atForm();
+  await t.say('뷰티 광고 대행 맡기고 싶어요');
+  await t.say('식품 광고 대행이요 010-1234-5678');
+  const form = t.last();
+  assert.ok(form.type === 'form' && !form.done, t.raw());
+  assert.deepEqual(form.type === 'form' && form.values, { industry: 'beauty' }, '업종은 그대로 · 휴대폰은 비어 있음');
+  assert.ok(!t.botTexts().at(-1)?.startsWith('말씀하신 「식품」'), t.raw());
+});

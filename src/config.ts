@@ -32,6 +32,8 @@ export interface Config {
   knowledgeMinScore?: number;
   /** 임베딩 인텐트 맞추기의 확신 기준(코사인, INTENT_EMBED_MIN). 기본 0.8 */
   intentEmbedMin: number;
+  /** 버튼 보기 유사도 기준(코사인) — 바로 고름 · 되물음 · 1 · 2위 차이(CHOICE_EMBED_OK · ASK · GAP). 임베딩이 Ollama 일 때만 쓴다 */
+  choiceEmbed: { ok: number; ask: number; gap: number };
   /** 비용 상한 — 언어 모델(하루 · 대화당), 고객 말 임베딩(하루). 0 이면 제한 없음 */
   usage: { llmDaily: number; llmPerSession: number; embeddingDaily: number; timeZone: string };
   /** 챗봇 화면 위에 띄우는 안내(공개 데모용). 비어 있으면 띄우지 않는다 */
@@ -132,6 +134,12 @@ function notifyEvents(env: NodeJS.ProcessEnv): NotifyEvent[] {
 /** 쉼표로 이은 호스트 목록 */
 const hostList = (raw: string | undefined): string[] => (raw ?? '').split(',').map((h) => h.trim()).filter(Boolean);
 
+/**
+ * 버튼 보기 유사도 기준의 기본값(bge-m3) — 4-8-c 개발 세트(choice-eval-dev, 80문장)로 정함. 보기 이름이 짧아 점수가 인텐트 예시보다 낮다:
+ * 고르면 안 되는 말의 가장 높은 점수가 0.682 라 바로 고르는 기준을 그 위 0.70 에 두고, 되물음은 그 말에 되묻는 것이 하나뿐인 0.62(docker 평가 문서 4-8-c)
+ */
+export const CHOICE_EMBED = { ok: 0.7, ask: 0.62, gap: 0.05 } as const;
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const internalSecret = env.INTERNAL_SECRET ?? '';
   if (internalSecret.length < 16) throw new Error('INTERNAL_SECRET 을 16자 이상으로 넣어 주세요(설계 서비스와 같은 값).');
@@ -187,6 +195,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     knowledgeMinScore: minScore(env),
     intentEmbedMin: unitScore(env, 'INTENT_EMBED_MIN', 0.8),
+    choiceEmbed: { ok: unitScore(env, 'CHOICE_EMBED_OK', CHOICE_EMBED.ok), ask: unitScore(env, 'CHOICE_EMBED_ASK', CHOICE_EMBED.ask), gap: unitScore(env, 'CHOICE_EMBED_GAP', CHOICE_EMBED.gap) },
     usage: {
       // 공개 데모를 생각한 기본값 — 언어 모델은 하루 300번 · 대화당 20번, 고객 말 임베딩은 하루 3000번
       llmDaily: wholeNumber(env, 'LLM_DAILY_LIMIT', 300),
