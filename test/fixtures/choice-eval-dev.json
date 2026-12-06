@@ -1,0 +1,503 @@
+{
+ "note": "4-8-c 버튼 보기 유사도 개발 세트 — 기준값을 고를 때 쓴다. 봉인 세트와 다른 봇(시연 봇 둘)의 버튼 노드",
+ "nodes": [
+  {
+   "bot": "b1fxliwaj0x",
+   "node": "광고 분야",
+   "question": "어떤 광고를 맡기고 싶으세요?",
+   "options": [
+    "국내",
+    "해외",
+    "재대행",
+    "매체&제휴",
+    "리테일(쿠팡애즈)"
+   ],
+   "items": [
+    {
+     "text": "한국 시장 대상이에요",
+     "expect": "국내",
+     "kind": "right"
+    },
+    {
+     "text": "미국 소비자 상대로요",
+     "expect": "해외",
+     "kind": "right"
+    },
+    {
+     "text": "동남아 진출용이요",
+     "expect": "해외",
+     "kind": "right"
+    },
+    {
+     "text": "저희도 대행사예요",
+     "expect": "재대행",
+     "kind": "right"
+    },
+    {
+     "text": "매체사랑 제휴하고 싶어요",
+     "expect": "매체&제휴",
+     "kind": "right"
+    },
+    {
+     "text": "쿠팡 광고 돌리려고요",
+     "expect": "리테일(쿠팡애즈)",
+     "kind": "right"
+    },
+    {
+     "text": "스마트스토어 광고요",
+     "expect": "리테일(쿠팡애즈)",
+     "kind": "right"
+    },
+    {
+     "text": "수수료가 얼마예요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "포트폴리오 보여 주세요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "점심 뭐 먹지",
+     "expect": "none",
+     "kind": "new"
+    }
+   ]
+  },
+  {
+   "bot": "b1fxliwaj0x",
+   "node": "광고 목표",
+   "question": "광고로 가장 먼저 얻고 싶은 게 뭔가요?",
+   "options": [
+    "인지도",
+    "앱 설치",
+    "매출(구매)",
+    "리드(문의 · 가입)"
+   ],
+   "items": [
+    {
+     "text": "브랜드 알리고 싶어요",
+     "expect": "인지도",
+     "kind": "right"
+    },
+    {
+     "text": "앱 다운로드 늘리기",
+     "expect": "앱 설치",
+     "kind": "right"
+    },
+    {
+     "text": "앱 깔게 하는 거요",
+     "expect": "앱 설치",
+     "kind": "right"
+    },
+    {
+     "text": "판매 늘리는 거요",
+     "expect": "매출(구매)",
+     "kind": "right"
+    },
+    {
+     "text": "구매 전환이요",
+     "expect": "매출(구매)",
+     "kind": "right"
+    },
+    {
+     "text": "회원가입 많이 받기",
+     "expect": "리드(문의 · 가입)",
+     "kind": "right"
+    },
+    {
+     "text": "상담 신청 늘리고 싶어요",
+     "expect": "리드(문의 · 가입)",
+     "kind": "right"
+    },
+    {
+     "text": "예산이 얼마 필요해요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "대표님 연락처요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "그냥 다요",
+     "expect": "none",
+     "kind": "near"
+    }
+   ]
+  },
+  {
+   "bot": "b1fxliwaj0x",
+   "node": "신청할지",
+   "question": "이 조건으로 상담을 신청할까요?",
+   "options": [
+    "상담 신청",
+    "조건 바꾸기",
+    "여기까지"
+   ],
+   "items": [
+    {
+     "text": "네 신청할게요",
+     "expect": "상담 신청",
+     "kind": "right"
+    },
+    {
+     "text": "담당자 연결해 주세요",
+     "expect": "상담 신청",
+     "kind": "right"
+    },
+    {
+     "text": "조건 다시 고를래요",
+     "expect": "조건 바꾸기",
+     "kind": "right"
+    },
+    {
+     "text": "목표를 수정하고 싶어요",
+     "expect": "조건 바꾸기",
+     "kind": "right"
+    },
+    {
+     "text": "이만 마칠게요",
+     "expect": "여기까지",
+     "kind": "right"
+    },
+    {
+     "text": "생각해 보고 올게요",
+     "expect": "여기까지",
+     "kind": "right"
+    },
+    {
+     "text": "비용은 언제 정해져요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "사례 더 보여 주세요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "고마워요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "주소 어디예요",
+     "expect": "none",
+     "kind": "new"
+    }
+   ]
+  },
+  {
+   "bot": "b1fxliwaj0x",
+   "node": "모름 안내",
+   "question": "아래에서 이어 갈 길을 골라 주세요.",
+   "options": [
+    "광고 대행 상담",
+    "공개 사례 보기",
+    "문의 연락처"
+   ],
+   "items": [
+    {
+     "text": "광고 맡기고 싶어요",
+     "expect": "광고 대행 상담",
+     "kind": "right"
+    },
+    {
+     "text": "견적 상담 받을래요",
+     "expect": "광고 대행 상담",
+     "kind": "right"
+    },
+    {
+     "text": "다른 회사 성공 사례 보고 싶어요",
+     "expect": "공개 사례 보기",
+     "kind": "right"
+    },
+    {
+     "text": "레퍼런스 보여 주세요",
+     "expect": "공개 사례 보기",
+     "kind": "right"
+    },
+    {
+     "text": "이메일 주소 알려 주세요",
+     "expect": "문의 연락처",
+     "kind": "right"
+    },
+    {
+     "text": "전화번호요",
+     "expect": "문의 연락처",
+     "kind": "right"
+    },
+    {
+     "text": "채용 공고 있어요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "주가가 어때요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "안녕",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "회사 몇 년 됐어요",
+     "expect": "none",
+     "kind": "near"
+    }
+   ]
+  },
+  {
+   "bot": "bacvwj1lwpi",
+   "node": "광고주 고르기",
+   "question": "어느 광고주를 볼까요?",
+   "options": [
+    "패션몰 A(가상)",
+    "금융 앱 B(가상)",
+    "쿠팡 셀러 C(가상)"
+   ],
+   "items": [
+    {
+     "text": "옷 파는 데요",
+     "expect": "패션몰 A(가상)",
+     "kind": "right"
+    },
+    {
+     "text": "의류 쇼핑몰",
+     "expect": "패션몰 A(가상)",
+     "kind": "right"
+    },
+    {
+     "text": "금융 쪽이요",
+     "expect": "금융 앱 B(가상)",
+     "kind": "right"
+    },
+    {
+     "text": "핀테크 앱",
+     "expect": "금융 앱 B(가상)",
+     "kind": "right"
+    },
+    {
+     "text": "쿠팡에서 파는 셀러",
+     "expect": "쿠팡 셀러 C(가상)",
+     "kind": "right"
+    },
+    {
+     "text": "오픈마켓 판매자요",
+     "expect": "쿠팡 셀러 C(가상)",
+     "kind": "right"
+    },
+    {
+     "text": "전체 다 보여 줘",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "광고비 얼마 썼어",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "새 광고주 등록",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "ㅎㅎ",
+     "expect": "none",
+     "kind": "new"
+    }
+   ]
+  },
+  {
+   "bot": "bacvwj1lwpi",
+   "node": "기간 고르기",
+   "question": "어느 기간을 볼까요?",
+   "options": [
+    "어제",
+    "최근 7일",
+    "지난주",
+    "이번 달"
+   ],
+   "items": [
+    {
+     "text": "하루 전",
+     "expect": "어제",
+     "kind": "right"
+    },
+    {
+     "text": "일주일치요",
+     "expect": "최근 7일",
+     "kind": "right"
+    },
+    {
+     "text": "지난 한 주",
+     "expect": "지난주",
+     "kind": "right"
+    },
+    {
+     "text": "저번 주 거",
+     "expect": "지난주",
+     "kind": "right"
+    },
+    {
+     "text": "이달 누적",
+     "expect": "이번 달",
+     "kind": "right"
+    },
+    {
+     "text": "이번 월",
+     "expect": "이번 달",
+     "kind": "right"
+    },
+    {
+     "text": "작년 거요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "분기별로요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "시간대별로",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "몰라요",
+     "expect": "none",
+     "kind": "new"
+    }
+   ]
+  },
+  {
+   "bot": "bacvwj1lwpi",
+   "node": "추이 볼까요",
+   "question": "추이를 볼까요?",
+   "options": [
+    "추이 보기",
+    "괜찮아요"
+   ],
+   "items": [
+    {
+     "text": "흐름 보여 줘",
+     "expect": "추이 보기",
+     "kind": "right"
+    },
+    {
+     "text": "그래프로 볼래요",
+     "expect": "추이 보기",
+     "kind": "right"
+    },
+    {
+     "text": "변화 보고 싶어",
+     "expect": "추이 보기",
+     "kind": "right"
+    },
+    {
+     "text": "아니 됐어",
+     "expect": "괜찮아요",
+     "kind": "right"
+    },
+    {
+     "text": "안 봐도 돼요",
+     "expect": "괜찮아요",
+     "kind": "right"
+    },
+    {
+     "text": "패스",
+     "expect": "괜찮아요",
+     "kind": "right"
+    },
+    {
+     "text": "원인이 뭐야",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "다른 광고주 볼래",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "엑셀로 줘",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "배고파",
+     "expect": "none",
+     "kind": "new"
+    }
+   ]
+  },
+  {
+   "bot": "bacvwj1lwpi",
+   "node": "할 수 있는 일",
+   "question": "무엇을 할까요?",
+   "options": [
+    "어제 이상 점검",
+    "성과 조회"
+   ],
+   "items": [
+    {
+     "text": "어제 이상한 거 있나 봐 줘",
+     "expect": "어제 이상 점검",
+     "kind": "right"
+    },
+    {
+     "text": "이상 징후 체크",
+     "expect": "어제 이상 점검",
+     "kind": "right"
+    },
+    {
+     "text": "성과 확인할래",
+     "expect": "성과 조회",
+     "kind": "right"
+    },
+    {
+     "text": "실적 보여 줘",
+     "expect": "성과 조회",
+     "kind": "right"
+    },
+    {
+     "text": "ROAS 조회",
+     "expect": "성과 조회",
+     "kind": "right"
+    },
+    {
+     "text": "광고비 확인",
+     "expect": "성과 조회",
+     "kind": "right"
+    },
+    {
+     "text": "보고서 메일로 보내 줘",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "날씨",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "로그아웃",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "새 캠페인 만들어 줘",
+     "expect": "none",
+     "kind": "near"
+    }
+   ]
+  }
+ ]
+}

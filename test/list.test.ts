@@ -430,3 +430,31 @@ test('CSS 의 url (공백) https 도 대신 받기 주소로 바꾼다(검사와
   assert.match(signCss('.a { background: url (https://img.example.test/a.png) }', false), /url\("\/runtime\/v1\/media\?u=/);
   assert.equal(signCss('.a { background: url(https://img.example.test/a.png) }', true), '.a { background: none }');
 });
+
+test('말로 고르기(4-8-a) — 항목 이름 · 순서 말이면 누른 것과 같은 값 · 출구, 말풍선은 다시 남기지 않는다', async () => {
+  const after = '{picked_name} · {selected_branch}';
+  const byName = await talk((await serve(snapWith(BRANCHES, after))).app);
+  await byName.say('판교점이요');
+  assert.equal(byName.botTexts().at(-1), '판교점 · 2', byName.raw());
+  assert.equal(byName.view().messages.filter((m) => m.type === 'user').length, 1, '고객 말풍선은 친 말 하나뿐');
+  assert.equal(listOf(byName.view())!.chosen, 1);
+  const byOrder = await talk((await serve(snapWith(BRANCHES, after))).app);
+  await byOrder.say('세 번째 거요');
+  assert.equal(byOrder.botTexts().at(-1), '성수점 · 3');
+  const last = await talk((await serve(snapWith(BRANCHES, after))).app);
+  await last.say('마지막 거');
+  assert.equal(last.botTexts().at(-1), '을지로점 · 4');
+  const out = await talk((await serve(snapWith(BRANCHES, after))).app);
+  const v = await out.say('7번');
+  assert.equal(out.botTexts().at(-1), '1번부터 4번까지 있어요. 몇 번째를 고르실까요?');
+  assert.equal(v.wait?.type, 'list', '그대로 기다린다');
+  const many = await talk((await serve(snapWith(BRANCHES, after))).app);
+  await many.say('점');
+  assert.equal(many.view().wait?.type, 'list', '여러 항목이 맞으면 고르지 않는다');
+});
+
+test('말로 고르기 — 누르지 않는 목록은 순서 말을 쓰지 않는다', async () => {
+  const t = await talk((await serve(snapWith({ ...BRANCHES, pick: 'link' }, '다음'))).app);
+  await t.say('첫 번째');
+  assert.ok(!t.botTexts().includes('강남점 · 1'));
+});

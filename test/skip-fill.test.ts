@@ -1,0 +1,97 @@
+// 값이 있으면 건너뛰기(skipIfSet) · 한 말의 여러 값으로 함께 채우기 — 명세 2-4 · 2-5
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture, serve, talk } from './helpers.ts';
+import type { Snapshot } from '../src/snapshot.ts';
+
+const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
+const ent = (id: string, name: string, values: Record<string, string[]>) => ({ id, name, desc: '', type: 'list', pattern: '', values: Object.entries(values).map(([value, synonyms]) => ({ value, synonyms })) });
+const ASK_COLOR = '어떤 색으로 할까요?', ASK_SIZE = '사이즈는요?', DONE = '주문을 받았어요.';
+
+function coatBot({ skip = { color: true, size: true }, sizeFirst = false } = {}): Snapshot {
+  const base = fixture();
+  const colors = ['빨강', '파랑'], sizes = ['S', 'M', 'L'];
+  const color = { id: 'nc', type: 'choice', title: '색', cfg: { text: ASK_COLOR, saveTo: 'color', skipIfSet: skip.color, options: colors.map((v) => ({ label: v, entity: { id: 'color_e', value: v } })) } };
+  const size = { id: 'ns', type: 'choice', title: '사이즈', cfg: { text: ASK_SIZE, saveTo: 'size', skipIfSet: skip.size, options: sizes.map((v) => ({ label: v, entity: { id: 'size_e', value: v } })) } };
+  const [first, second] = sizeFirst ? [size, color] : [color, size];
+  const portsOf = (n: typeof color) => n.cfg.options.map((o) => o.label);
+  const flow = {
+    id: 'f_coat', name: '코트 주문', kind: '일반', active: true, ver: 1,
+    graph: {
+      nodes: [{ id: 'n0', type: 'start', title: '시작', cfg: { intent: '코트 주문' } }, first, second, { id: 'nd', type: 'message', title: '끝 말', cfg: { text: DONE } }],
+      edges: [e('x0', 'n0', '다음', first.id), ...portsOf(first).map((p, i) => e(`x1${i}`, first.id, p, second.id)), ...portsOf(second).map((p, i) => e(`x2${i}`, second.id, p, 'nd'))],
+    },
+  };
+  const entities = [ent('color_e', '색상', { 빨강: ['레드', '빨간'], 파랑: ['블루'], 초록: ['그린'] }), ent('size_e', '사이즈', { S: ['스몰'], M: ['미디엄'], L: ['라지', 'L 사이즈'] })];
+  const intents = [{ name: '코트 주문', examples: ['코트 주문할래요', '코트 사고 싶어요', '빨강 코트 주문', '코트 L 사이즈 주문'], slots: [{ name: 'color', entity: 'color_e' }, { name: 'size', entity: 'size_e' }], answer: '' }];
+  return { ...base, flows: [...base.flows.filter((f) => f.kind !== '일반'), flow], entities, intents } as unknown as Snapshot;
+}
+
+async function run(snap: Snapshot, turns: string[]) {
+  const { app, store } = await serve(snap);
+  const t = await talk(app);
+  for (const x of turns) await t.say(x);
+  return { t, trace: (await store.session(t.id))!.state.trace, vars: (await store.session(t.id))!.state.vars };
+}
+
+test('건너뛰기 — 슬롯으로 색이 들어온 채 시작하면 색 노드는 묻지 않고 확인 문구만 말하고 빨강 출구로 간다', async () => {
+  const { t } = await run(coatBot(), ['레드 코트 주문할래요']);
+  const texts = t.botTexts();
+  assert.ok(texts.includes('「빨강」으로 진행할게요.'), t.raw());
+  assert.ok(!texts.includes(ASK_COLOR), t.raw());
+  assert.equal(texts.at(-1), ASK_SIZE);
+});
+
+test('건너뛰기 — 값이 없으면 묻고, 값이 보기 밖이면 묻고, 스위치를 끈 노드는 값이 있어도 묻는다', async () => {
+  assert.equal((await run(coatBot(), ['코트 주문할래요'])).t.botTexts().at(-1), ASK_COLOR);
+  const out = await run(coatBot(), ['그린 코트 주문할래요']);
+  assert.equal(out.t.botTexts().at(-1), ASK_COLOR);
+  assert.ok(out.trace.some((x) => x.kind === '건너뛰기' && x.text === '건너뛰지 않음 · 값 「초록」이 보기에 없음'));
+  assert.equal((await run(coatBot({ skip: { color: false, size: true } }), ['레드 코트 주문할래요'])).t.botTexts().at(-1), ASK_COLOR);
+});
+
+test('건너뛰기 — 확인 문구를 적어 두면 그 문구(변수 넣기 가능)를 말한다', async () => {
+  const snap = coatBot();
+  const n = (snap.flows.find((f) => f.id === 'f_coat')!.graph.nodes as { id: string; cfg: Record<string, unknown> }[]).find((x) => x.id === 'nc')!;
+  n.cfg.skipText = '{color} 색으로 준비할게요.';
+  assert.ok((await run(snap, ['레드 코트 주문할래요'])).t.botTexts().includes('빨강 색으로 준비할게요.'));
+});
+
+test('함께 채우기 — 색 노드에서 「빨강 L로 주세요」 → 색은 빨강, 사이즈 노드는 「「L」로 진행할게요.」로 지나간다', async () => {
+  const { t, trace, vars } = await run(coatBot(), ['코트 주문할래요', '빨강 L로 주세요']);
+  assert.equal(vars.color, '빨강');
+  assert.equal(vars.size, 'L');
+  assert.ok(t.botTexts().includes('「L」로 진행할게요.'), t.raw());
+  assert.equal(t.botTexts().at(-1), DONE);
+  assert.ok(trace.some((x) => x.kind === '함께 채움' && x.text === 'size=L(사이즈) · 같은 말에서'));
+});
+
+test('함께 채우기 — 시작 말에 두 값이 다 있으면 두 노드 모두 묻지 않는다', async () => {
+  const { t } = await run(coatBot(), ['빨강 L 사이즈 코트 주문']);
+  assert.ok(!t.botTexts().includes(ASK_COLOR) && !t.botTexts().includes(ASK_SIZE), t.raw());
+  assert.equal(t.botTexts().at(-1), DONE);
+});
+
+test('함께 채우기 — 먼저 고른 값은 뒤 말이 덮어쓰지 않고, 스위치를 끈 노드는 채우지 않는다', async () => {
+  const kept = await run(coatBot({ sizeFirst: true }), ['코트 주문할래요', 'M', '빨강이고 L로요']);
+  assert.equal(kept.vars.size, 'M');
+  assert.equal(kept.vars.color, '빨강');
+  const off = await run(coatBot({ skip: { color: true, size: false } }), ['코트 주문할래요', '빨강 L로 주세요']);
+  assert.equal(off.t.botTexts().at(-1), ASK_SIZE);
+});
+
+test('검사 — 건너뛰기 설정 값 · 문구 길이는 저장을 막고, 채우는 곳이 없거나 슬롯 이름이 다르면 경고한다', async () => {
+  const { choiceCfgErrors, problems } = await import('../src/engine/rules.ts');
+  assert.deepEqual(choiceCfgErrors({ options: [{ label: 'A' }], skipIfSet: 'yes', skipText: 'ㄱ'.repeat(201) }, '「색」'), [
+    '「색」: 「이미 값이 있으면 묻지 않기」 설정은 켜기 · 끄기만 됩니다',
+    '「색」: 건너뛸 때 문구는 200자까지입니다',
+  ]);
+  const warns = (snap: Snapshot) => problems(snap.flows.find((f) => f.id === 'f_coat') as never, { contexts: [], tools: [], ...snap } as never).filter((p) => p.level === 'warn').map((p) => p.text);
+  assert.deepEqual(warns(coatBot()).filter((x) => x.includes('미리')), [], '슬롯 이름 = 저장 이름이면 경고 없음');
+  const renamed = coatBot();
+  (renamed.intents[0] as { slots: { name: string }[] }).slots[0].name = 'colour';
+  assert.deepEqual(warns(renamed).filter((x) => x.includes('미리')), [
+    '「색」: 이 값을 미리 채우는 곳이 없어 늘 묻게 됩니다',
+    '「색」: 슬롯 「colour」와 저장 이름 「color」가 달라 미리 채워지지 않습니다',
+  ]);
+});
