@@ -112,6 +112,18 @@ export const openapi = {
           highlight: text,
           sub: text,
           menus: { type: 'array', items: { type: 'object', required: ['label', 'say'], properties: { icon: text, label: text, say: { ...text, description: '이 메뉴를 누르면 고객이 한 말로 보낼 문장' } } } },
+          guide: {
+            type: 'object',
+            description: '첫 화면 안내 카드. 비운 줄은 숨기고, use 가 거짓이면 카드를 숨긴다. 이 칸이 없는 옛 릴리스는 화면의 기본 문구를 쓴다',
+            required: ['use', 'title', 'flow', 'ask', 'resume'],
+            properties: {
+              use: { type: 'boolean' },
+              title: { ...text, maxLength: 30 },
+              flow: { ...text, maxLength: 60, description: '메뉴로 시작하기 줄' },
+              ask: { ...text, maxLength: 60, description: '그냥 물어보기 줄' },
+              resume: { ...text, maxLength: 60, description: '입력하다가 딴 질문하기 줄' },
+            },
+          },
         },
       },
       Input: {
