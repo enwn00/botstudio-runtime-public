@@ -1,0 +1,450 @@
+{
+ "note": "4-8-c 버튼 보기 유사도 기준값 봉인 세트 — 구현 전(2026-12-06)에 썼고, 기준값을 정한 뒤 한 번만 잰다. 예시 봇 둘(회의실 예약 b1 · 상품 안내)의 버튼 노드마다 20문장. expect 는 보기 이름 또는 none(고르면 안 됨). kind: right 맞는 말 · near 비슷한 다른 말 · new 새 문의",
+ "nodes": [
+  {
+   "bot": "b1",
+   "node": "메뉴",
+   "question": "무엇을 도와드릴까요?",
+   "options": [
+    "예약 변경",
+    "환불 문의",
+    "이용 안내"
+   ],
+   "items": [
+    {
+     "text": "예약한 날짜를 옮기고 싶어요",
+     "expect": "예약 변경",
+     "kind": "right"
+    },
+    {
+     "text": "회의실 시간대를 다른 때로 바꿔야 해요",
+     "expect": "예약 변경",
+     "kind": "right"
+    },
+    {
+     "text": "잡아 둔 일정 수정하려고요",
+     "expect": "예약 변경",
+     "kind": "right"
+    },
+    {
+     "text": "예약 바꾸는 거요",
+     "expect": "예약 변경",
+     "kind": "right"
+    },
+    {
+     "text": "돈 돌려받을 수 있나 궁금해서요",
+     "expect": "환불 문의",
+     "kind": "right"
+    },
+    {
+     "text": "결제한 거 취소하고 환불받고 싶어요",
+     "expect": "환불 문의",
+     "kind": "right"
+    },
+    {
+     "text": "이용권 값 돌려받는 거요",
+     "expect": "환불 문의",
+     "kind": "right"
+    },
+    {
+     "text": "처음이라 어떻게 쓰는지 알려 주세요",
+     "expect": "이용 안내",
+     "kind": "right"
+    },
+    {
+     "text": "센터 이용 방법이요",
+     "expect": "이용 안내",
+     "kind": "right"
+    },
+    {
+     "text": "운영 시간이랑 시설 소개요",
+     "expect": "이용 안내",
+     "kind": "right"
+    },
+    {
+     "text": "새로 회의실 예약하고 싶어요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "예약 내역 확인만 하고 싶어요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "영수증 발급받고 싶어요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "주차 등록은 어떻게 해요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "멤버십 연장할래요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "오늘 날씨 어때요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "상담사랑 이야기할래요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "와이파이 비밀번호 뭐예요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "고마워요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "택배 받아 줄 수 있어요?",
+     "expect": "none",
+     "kind": "new"
+    }
+   ]
+  },
+  {
+   "bot": "b1",
+   "node": "환불 접수",
+   "question": "이 예약의 환불을 접수할까요? 접수하면 상담사가 이어서 도와드려요.",
+   "options": [
+    "접수할게요",
+    "그만둘게요"
+   ],
+   "items": [
+    {
+     "text": "네 접수 부탁드려요",
+     "expect": "접수할게요",
+     "kind": "right"
+    },
+    {
+     "text": "그렇게 진행해 주세요",
+     "expect": "접수할게요",
+     "kind": "right"
+    },
+    {
+     "text": "환불 신청해 주세요",
+     "expect": "접수할게요",
+     "kind": "right"
+    },
+    {
+     "text": "처리해 주세요",
+     "expect": "접수할게요",
+     "kind": "right"
+    },
+    {
+     "text": "바로 넣어 주세요",
+     "expect": "접수할게요",
+     "kind": "right"
+    },
+    {
+     "text": "아니요 안 할래요",
+     "expect": "그만둘게요",
+     "kind": "right"
+    },
+    {
+     "text": "취소할게요 환불 안 받을래요",
+     "expect": "그만둘게요",
+     "kind": "right"
+    },
+    {
+     "text": "다시 생각해 볼게요",
+     "expect": "그만둘게요",
+     "kind": "right"
+    },
+    {
+     "text": "됐어요 그냥 쓸게요",
+     "expect": "그만둘게요",
+     "kind": "right"
+    },
+    {
+     "text": "나중에 할게요",
+     "expect": "그만둘게요",
+     "kind": "right"
+    },
+    {
+     "text": "환불 금액이 얼마나 돼요?",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "부분 환불도 되나요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "언제 돈 들어와요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "예약 날짜를 바꾸는 게 나을까요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "환불 규정 먼저 보여 주세요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "점심 메뉴 추천해 줘",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "상담사 연결해 주세요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "판교점 주소 알려 주세요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "회원가입은 어떻게 해요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "음...",
+     "expect": "none",
+     "kind": "new"
+    }
+   ]
+  },
+  {
+   "bot": "b1",
+   "node": "다음 할 일",
+   "question": "{picked_name}에서 회의실을 예약할까요?",
+   "options": [
+    "회의실 예약하기",
+    "괜찮아요"
+   ],
+   "items": [
+    {
+     "text": "예약 진행할게요",
+     "expect": "회의실 예약하기",
+     "kind": "right"
+    },
+    {
+     "text": "여기서 회의실 잡아 주세요",
+     "expect": "회의실 예약하기",
+     "kind": "right"
+    },
+    {
+     "text": "네 예약해 주세요",
+     "expect": "회의실 예약하기",
+     "kind": "right"
+    },
+    {
+     "text": "방 하나 빌릴게요",
+     "expect": "회의실 예약하기",
+     "kind": "right"
+    },
+    {
+     "text": "좋아요 잡아 주세요",
+     "expect": "회의실 예약하기",
+     "kind": "right"
+    },
+    {
+     "text": "아뇨 구경만 할게요",
+     "expect": "괜찮아요",
+     "kind": "right"
+    },
+    {
+     "text": "예약은 안 해도 돼요",
+     "expect": "괜찮아요",
+     "kind": "right"
+    },
+    {
+     "text": "필요 없어요",
+     "expect": "괜찮아요",
+     "kind": "right"
+    },
+    {
+     "text": "다음에 할게요",
+     "expect": "괜찮아요",
+     "kind": "right"
+    },
+    {
+     "text": "그냥 둘러본 거예요",
+     "expect": "괜찮아요",
+     "kind": "right"
+    },
+    {
+     "text": "다른 지점도 보여 주세요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "회의실 요금은 얼마예요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "라운지 자리 있나요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "몇 명까지 들어가요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "예약 변경하고 싶어요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "환불받고 싶어요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "고객센터 전화번호요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "ㅋㅋ",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "주말에도 열어요?",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "커피 무료예요?",
+     "expect": "none",
+     "kind": "new"
+    }
+   ]
+  },
+  {
+   "bot": "bkycc6w945c",
+   "node": "상품 찾기 제안",
+   "question": "죄송해요, 그 부분은 제가 정확히 안내해 드리기 어려워요. 찾으시는 상품이 있다면 [상품 찾기]를 눌러 주시거나 「블랙 코트」처럼 말씀해 주세요.",
+   "options": [
+    "상품 찾기",
+    "상담사 연결"
+   ],
+   "items": [
+    {
+     "text": "블랙 코트 보여 주세요",
+     "expect": "상품 찾기",
+     "kind": "right"
+    },
+    {
+     "text": "옷 좀 찾아볼래요",
+     "expect": "상품 찾기",
+     "kind": "right"
+    },
+    {
+     "text": "니트 있는지 검색해 주세요",
+     "expect": "상품 찾기",
+     "kind": "right"
+    },
+    {
+     "text": "제품 둘러보고 싶어요",
+     "expect": "상품 찾기",
+     "kind": "right"
+    },
+    {
+     "text": "후드티 찾고 있어요",
+     "expect": "상품 찾기",
+     "kind": "right"
+    },
+    {
+     "text": "직원분이랑 얘기하고 싶어요",
+     "expect": "상담사 연결",
+     "kind": "right"
+    },
+    {
+     "text": "사람한테 물어볼게요",
+     "expect": "상담사 연결",
+     "kind": "right"
+    },
+    {
+     "text": "담당자 바꿔 주세요",
+     "expect": "상담사 연결",
+     "kind": "right"
+    },
+    {
+     "text": "상담 원해요",
+     "expect": "상담사 연결",
+     "kind": "right"
+    },
+    {
+     "text": "직접 문의할게요",
+     "expect": "상담사 연결",
+     "kind": "right"
+    },
+    {
+     "text": "배송 언제 와요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "교환하고 싶어요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "사이즈 표 보여 주세요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "매장 위치 알려 주세요",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "쿠폰 있어요?",
+     "expect": "none",
+     "kind": "near"
+    },
+    {
+     "text": "안녕하세요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "오늘 몇 시까지 해요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "회원 탈퇴할래요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "날씨 좋네요",
+     "expect": "none",
+     "kind": "new"
+    },
+    {
+     "text": "포인트 얼마 남았어요",
+     "expect": "none",
+     "kind": "new"
+    }
+   ]
+  }
+ ]
+}
