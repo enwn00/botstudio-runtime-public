@@ -185,3 +185,8 @@ test('그 외 먼저 — 켜졌는데 「그 외」 선이 없으면 경고(공�
   assert.equal(of(snapWith({ options: OPTS, elseFirst: true }, true)).length, 0);
   assert.equal(of(snapWith({ options: OPTS })).length, 0);
 });
+
+test('새 버튼 노드는 그 외 먼저를 켠 채 만든다', async () => {
+  const { defaultCfg } = await import('../src/engine/catalog.ts');
+  assert.equal((defaultCfg('choice') as { elseFirst?: boolean }).elseFirst, true);
+});
