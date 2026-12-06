@@ -13,6 +13,7 @@ export function finalOf(word: string | number): string {
 export const iga = (w: string | number) => (finalOf(w) ? '이' : '가');
 export const eunneun = (w: string | number) => (finalOf(w) ? '은' : '는');
 export const eulreul = (w: string | number) => (finalOf(w) ? '을' : '를');
+export const wagwa = (w: string | number) => (finalOf(w) ? '과' : '와');
 export const euro = (w: string | number) => {
   const f = finalOf(w);
   return !f || f === 'ㄹ' ? '로' : '으로';
