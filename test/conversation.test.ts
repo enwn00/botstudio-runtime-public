@@ -87,7 +87,11 @@ test('짧게 「네」 · 「넵 맞아요」라고 쳐도 맞다는 답으로 �
 });
 
 test('되물은 뒤 시작한 시나리오에도 처음 한 말에서 뽑은 값이 슬롯에 들어간다', async () => {
-  const { app, store } = await serve();
+  // 2위 인텐트와 확신도가 붙어 있으면 슬롯을 채워도 올리지 않고 되묻는다 — 같은 예시를 가진 인텐트를 하나 더 둔 봇
+  const snapshot = fixture();
+  const change = snapshot.intents.find((it) => it.name === '예약 변경')!;
+  snapshot.intents.push({ ...change, name: '예약 변경 문의' });
+  const { app, store } = await serve(snapshot);
   const t = await talk(app);
   const asked = await t.say('강남점 시간 좀 바꿀 수 있을까요');
   assert.equal(asked.wait?.type, 'confirm');
@@ -95,6 +99,16 @@ test('되물은 뒤 시작한 시나리오에도 처음 한 말에서 뽑은 값
   await t.choose('네, 맞아요');
 
   assert.equal((await store.session(t.id))!.state.vars.branch, '강남점');
+});
+
+test('슬롯으로 올리기 — 되묻기 구간이어도 봇이 만든 엔터티로 슬롯을 채운 말은 되묻지 않고 바로 시작한다', async () => {
+  const { app, store } = await serve();
+  const t = await talk(app);
+  const started = await t.say('강남점 시간 좀 바꿀 수 있을까요');
+  assert.notEqual(started.wait?.type, 'confirm', t.raw());
+  const state = (await store.session(t.id))!.state;
+  assert.equal(state.vars.branch, '강남점');
+  assert.ok(state.trace.some((x) => x.kind === '나누기' && /되묻기 구간 0\.\d+ · 슬롯 1개 채움 → 바로 시작/.test(x.text)), JSON.stringify(state.trace));
 });
 
 test('갈 곳(시나리오 · 간편 답변)이 없는 인텐트는 되묻지 않는다', async () => {

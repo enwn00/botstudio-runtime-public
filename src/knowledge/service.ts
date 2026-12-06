@@ -18,6 +18,8 @@ import type { IntentPicker } from '../llm/intent.ts';
 import type { QueryRewriter } from '../llm/rewrite.ts';
 import { knowledgeOf, toBot, type Snapshot, type SnapshotKnowledge } from '../snapshot.ts';
 import { intentShapes } from '../engine/rules.ts';
+import { optionTexts } from '../engine/pick.ts';
+import { CHOICE_EMBED } from '../config.ts';
 import type { Store } from '../store/store.ts';
 import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
@@ -25,6 +27,14 @@ import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './sea
 import { contentWords, maskForModel, predicateWords, wordSource, type WordSource } from './text.ts';
 import { timed } from '../timing.ts';
 import { absentQuestionWords, bestForCopy, COMMON_SYNONYMS, checkAnswer, docWordsFor, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
+
+/** 보기 글 벡터를 붙들어 둘 수 — 보기 하나에 글 몇 개, 봇 여럿의 버튼을 넉넉히 담는다 */
+const CHOICE_VECTOR_CAP = 5000;
+
+/** 봇의 모든 버튼 선택 보기 글(이름 · 동의어 · 설명) — 엔진(engine.ts choiceTextsOf)과 같은 글 */
+function choiceTexts(bot: ReturnType<typeof toBot>): string[] {
+  return bot.flows.flatMap((f) => f.graph.nodes.filter((n) => n.type === 'choice').flatMap((n) => (Array.isArray(n.cfg.options) ? n.cfg.options : []).flatMap(optionTexts)));
+}
 
 export interface KnowledgeServiceOptions {
   store: Store;
@@ -57,6 +67,10 @@ export interface KnowledgeServiceOptions {
    * 기본 0.80 은 bge-m3 로 쇼핑몰 말 168개를 잰 값이다 — 상품 찾기 104/110 이 넘고, 범위 밖 말은 가장 높은 것이 0.67(2026-11-29)
    */
   intentMinScore?: number;
+  /** 버튼 보기 유사도 기준 — 없으면 기본값(config CHOICE_EMBED). 임베딩이 Ollama 일 때만 쓴다(choiceEmbedOn 으로 시험에서 바꿀 수 있다) */
+  choiceEmbed?: { ok: number; ask: number; gap: number };
+  /** 보기 유사도를 켤지 — 없으면 임베딩이 Ollama 인지로 정한다 */
+  choiceEmbedOn?: boolean;
   /**
    * 모델 답의 근거 뒤 검사(ground.ts) — 인용한 조각이 질문의 근거인지, 답의 규격 · 수치가 조각에 글 그대로 있는지, 답 낱말의 근거 몫.
    * 작은 로컬 모델(Ollama)은 기본으로 켜고, 자체 인용이 있는 Claude 는 기본으로 끈다(LLM_GROUND_CHECK)
@@ -108,12 +122,18 @@ export class KnowledgeService {
   private readonly turnBudgetMs: number;
   private readonly groundCheck: boolean;
   private readonly intentMinScore: number;
+  private readonly choiceEmbed: { ok: number; ask: number; gap: number };
+  private readonly choiceEmbedOn: boolean;
+  /** 버튼 보기 글 → 벡터(만드는 중이면 null). 릴리스를 받을 때 미리 만든다 — 턴마다 새로 재는 것은 고객의 말 하나 */
+  private readonly choiceVectors = new Map<string, Float32Array | null>();
   /** 인텐트 예시 묶음 → 예시 벡터. 만드는 중이면 ready 가 거짓 — 고객의 턴은 기다리지 않고 건너뛴다(예시 수백 개는 수십 초 걸린다) */
   private readonly intentVectors = new Map<string, { ready: boolean; rows: { name: string; text: string; v: Float32Array }[] }>();
   /** 조각 hash 묶음 → 색인(만드는 중이면 Promise) */
   private readonly indexes = new Map<string, Promise<KnowledgeIndex>>();
 
-  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, budget, fallback, turnBudgetMs = TURN_BUDGET_MS, groundCheck = false, intentMinScore = 0.8 }: KnowledgeServiceOptions) {
+  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, budget, fallback, turnBudgetMs = TURN_BUDGET_MS, groundCheck = false, intentMinScore = 0.8, choiceEmbed = CHOICE_EMBED, choiceEmbedOn }: KnowledgeServiceOptions) {
+    this.choiceEmbed = choiceEmbed;
+    this.choiceEmbedOn = !!embedder && !embedder.fake && (choiceEmbedOn ?? embedder.key.startsWith('ollama:'));
     this.intentMinScore = intentMinScore;
     this.fallback = fallback;
     this.groundCheck = groundCheck;
@@ -154,9 +174,17 @@ export class KnowledgeService {
    * 릴리스를 받을 때 부른다. 처음 보는 조각만 임베딩해 저장하고, 몇 개를 새로 했는지 돌려준다.
    * 임베딩이 실패하면 EmbeddingError 를 던진다 — 받는 쪽(app.ts)이 503 으로 답하면 설계 서비스가 다시 보낸다.
    */
+  /** 인텐트 예시 · 버튼 보기 글의 벡터를 기다리지 않고 만들기 시작한다 — 릴리스 준비와 미리보기 세션을 열 때(관리자 시험 대화의 첫 턴부터 쓰게) */
+  warm(snapshot: Snapshot): void {
+    if (!this.embedder || this.embedder.fake) return;
+    const bot = toBot(snapshot);
+    this.intentIndex(intentShapes(bot));
+    if (this.choiceEmbedOn) this.choiceIndex(choiceTexts(bot));
+  }
+
   async prepare(snapshot: Snapshot): Promise<{ chunks: number; embedded: number }> {
-    // 인텐트 예시 벡터는 기다리지 않고 만들기 시작한다(다 되기 전의 턴은 임베딩 맞추기를 건너뛴다)
-    if (this.embedder && !this.embedder.fake) this.intentIndex(intentShapes(toBot(snapshot)));
+    // 인텐트 예시 · 보기 글 벡터는 기다리지 않고 만들기 시작한다(다 되기 전의 턴은 임베딩 비교를 건너뛴다)
+    this.warm(snapshot);
     const k = knowledgeOf(snapshot);
     const embedded = await this.ensureVectors(k);
     return { chunks: k.chunks.length, embedded };
@@ -181,6 +209,18 @@ export class KnowledgeService {
       .then((vs) => { made.rows = rows.map((r, i) => ({ ...r, v: vs[i] })); made.ready = true; })
       .catch(() => this.intentVectors.delete(key)); // 실패하면 다음 턴에 다시 만든다
     return entry;
+  }
+
+  /** 버튼 보기 글의 벡터 — 없는 글만 만들기 시작하고(기다리지 않음) 다 준비됐는지 돌려준다. 너무 많아지면 오래된 것부터 버린다 */
+  private choiceIndex(texts: string[]): boolean {
+    const missing = [...new Set(texts)].filter((x) => !this.choiceVectors.has(x));
+    if (!missing.length) return texts.every((x) => this.choiceVectors.get(x));
+    missing.forEach((x) => this.choiceVectors.set(x, null));
+    while (this.choiceVectors.size > CHOICE_VECTOR_CAP) this.choiceVectors.delete(this.choiceVectors.keys().next().value!);
+    this.embedder!.embed(missing, 'document')
+      .then((vs) => missing.forEach((x, i) => this.choiceVectors.set(x, vs[i])))
+      .catch(() => missing.forEach((x) => this.choiceVectors.delete(x))); // 실패하면 다음 턴에 다시 만든다
+    return false;
   }
 
   knowledgeFor(snapshot: Snapshot, { generate = true, session }: { generate?: boolean; session?: SessionUsage } = {}): Knowledge {
@@ -228,6 +268,26 @@ export class KnowledgeService {
           for (const row of entry.rows) { let s = 0; for (let d = 0; d < v.length; d++) s += v[d] * row.v[d]; if (s > score) { score = s; best = row; } }
           const rounded = Math.round(score * 1000) / 1000, confident = rounded >= this.intentMinScore;
           return { intent: best.name, score: rounded, example: best.text, confident, notes: [`임베딩 인텐트: ${best.name} ${rounded}(기준 ${this.intentMinScore}${confident ? ' 넘음' : ' 못 미침'}) ↔ 「${best.text}」`] };
+        },
+      } : {}),
+      ...(this.choiceEmbedOn ? {
+        matchChoice: async (utterance: string, options: { label: string; texts: string[] }[]) => {
+          const none = (why: string) => ({ pick: null, ask: [], notes: [`보기 유사도: ${why}`] });
+          if (!this.choiceIndex(options.flatMap((o) => o.texts))) return none('보기 벡터 준비 중이라 건너뜀');
+          if (this.budget && !(await this.budget.takeEmbedding())) return none('질문 임베딩 하루 상한에 닿아 건너뜀');
+          let v: Float32Array;
+          try { [v] = await timed('embed', () => this.embedder!.embed([maskForModel(utterance)], 'query')); } catch (error) { return none(`임베딩 실패(${error instanceof Error ? error.message : String(error)})`); }
+          const ranked = options.map((o) => {
+            let score = -1, by = '';
+            for (const x of o.texts) { const w = this.choiceVectors.get(x)!; let d = 0; for (let k = 0; k < v.length; k++) d += v[k] * w[k]; if (d > score) { score = d; by = x; } }
+            return { label: o.label, score: Math.round(score * 1000) / 1000, by };
+          }).sort((a, b) => b.score - a.score);
+          const [top, second] = ranked, gap = Math.round((top.score - (second?.score ?? 0)) * 1000) / 1000;
+          const { ok, ask } = this.choiceEmbed;
+          const note = `보기 유사도: 「${top.label}」 ${top.score}${top.by !== top.label ? `(「${top.by}」)` : ''} · 2위와 차이 ${gap}(바로 ${ok} · 되물음 ${ask} · 차이 ${this.choiceEmbed.gap})`;
+          if (top.score >= ok && gap >= this.choiceEmbed.gap) return { pick: top.label, ask: [], notes: [note] };
+          if (top.score >= ask) return { pick: null, ask: second && gap < this.choiceEmbed.gap ? [top.label, second.label] : [top.label], notes: [note] };
+          return { pick: null, ask: [], notes: [note] };
         },
       } : {}),
       find: async (query, { minScore, sources = null } = {}) => {

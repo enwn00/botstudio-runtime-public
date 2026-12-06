@@ -225,11 +225,12 @@ function botTools(): ApiTool[] {
   try { return curBot()?.tools || []; } catch { return []; }
 }
 export const partById = (id: string | undefined, tools?: ApiTool[]) => allParts(tools).find((p) => p.id === id);
-/** 목록 원본(변수 이름)의 칸 — 예시 목록이면 정해 둔 칸, 등록 도구의 목록 출력이면 그 정의의 칸 */
-export function listColumnsOf(source: string | undefined): [string, string][] {
+/** 목록 원본(변수 이름)의 칸 — 예시 목록이면 정해 둔 칸, 등록 도구의 목록 출력이면 그 정의의 칸.
+ * tools 를 주면 그 봇의 등록 도구로 본다(partById 와 같이 — 지금 고른 봇이 아닌 봇을 검사할 때) */
+export function listColumnsOf(source: string | undefined, tools: ApiTool[] = botTools()): [string, string][] {
   if (!source) return [];
   if (LIST_COLUMNS[source]) return LIST_COLUMNS[source];
-  for (const t of botTools()) {
+  for (const t of tools) {
     const o = t.outputs.find((x) => x.key === source && x.type === 'list');
     if (o) return (o.columns || []).map((c) => [c.key, c.label]);
   }
@@ -309,7 +310,8 @@ export function defaultCfg(type: NodeType): Cfg {
   switch (type) {
     case 'start': return { intent: '' };
     case 'message': return { text: '안내 문구를 적어 주세요.' };
-    case 'choice': return { text: '무엇을 도와드릴까요?', options: [{ label: '보기 1' }, { label: '보기 2' }], saveTo: newId('choice_') };
+    // 새 버튼은 「못 고른 말은 그 외로 먼저」를 켠 채 만든다(옛 노드는 설정이 없어 꺼진 채 — 지금 동작 그대로)
+    case 'choice': return { text: '무엇을 도와드릴까요?', options: [{ label: '보기 1' }, { label: '보기 2' }], saveTo: newId('choice_'), elseFirst: true };
     case 'form': return { title: '정보 입력', desc: '', fields: [{ key: newId('field_'), label: '항목', type: 'text', required: true, visible: null }] };
     // 새 목록은 틀(html)을 가진다 — 설정 창에서 원본을 고르면 기본 틀을 채운다. 누른 항목의 값은 picked_{칸} 으로 넘긴다
     case 'list': return { from: 'var', source: '', title: '골라 주세요', layout: 'vertical', cols: 2, max: 0, html: '', css: '', emptyText: '', failText: '', failExit: true, pick: 'next', saveTo: '', as: 'picked', map: [], echo: true };

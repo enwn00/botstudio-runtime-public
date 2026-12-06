@@ -10,9 +10,10 @@ import { RenderError, runRenderPage } from '../render/web-run.ts';
 import { fetchPage } from '../fetch/page.ts';
 import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startIntent, startOf } from './graph.ts';
-import { eulreul, eunneun, euro, iga } from './josa.ts';
+import { eulreul, eunneun, euro, iga, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
-import { branchTrue, classify, type Branch } from './rules.ts';
+import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
+import { flat, isQuestion, matchOption, optionTexts, ordinal, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
@@ -102,7 +103,8 @@ export interface Session {
    * 고객의 답을 기다리는 곳. confirm 은 「○○을 도와드릴까요?」 하고 되물은 상태다.
    * confirm 에 from 이 있으면 시나리오 도중 다른 시나리오의 말을 해서 「하던 것을 그만두고 넘어갈까요?」 하고 물은 것이고, from 은 그 하던 단계다.
    */
-  wait: StepWait | { type: 'confirm'; intent: string; text: string; m: number; from?: StepWait; go?: string } | null;
+  /** confirm 의 pick 은 보기 되묻기(유사도 · 여러 보기)의 후보 보기 이름 — 그때 from 은 버튼 선택 대기, intent 는 비어 있다 */
+  wait: StepWait | { type: 'confirm'; intent: string; text: string; m: number; from?: StepWait; go?: string; pick?: string[] } | null;
   at: { flow: string; node: string } | null;
   /** 모듈을 부른 자리들 — 모듈이 끝나면 맨 위 자리로 돌아간다 */
   stack: { flow: string; node: string }[];
@@ -124,6 +126,11 @@ export interface Session {
    * 웹 콘텐츠 노드는 안내 카드만 내고, 이미지 주소는 서명하지 않는다(서버가 방문자가 고른 주소를 가져오지 않게)
    */
   offline?: boolean;
+  /**
+   * 「시작」 흐름(인사 메뉴)으로 넘어오기 전에 고객이 하던 시나리오. 다른 시나리오에서 「시나리오 이동」으로 인사 메뉴에 왔으면
+   * 거기서 기다리는 것도 시나리오 중간으로 본다(4-8 y3 · y4 — 시작 흐름이라고 새 문의로 보면 같은 인텐트로 되묻는다)
+   */
+  from?: string;
 }
 
 export function newSession(id: Session['id'], version: Session['version'], toolResults: Record<string, string>): Session {
@@ -149,6 +156,7 @@ const fill = (s: Session, t: unknown) => String(t || '').replace(/\{([a-z_][a-z0
 
 /** 대화를 비운다(변수 · 기다리던 것 · 모듈 자리까지). 인사 흐름 없이 빈 대화로 시작할 때도 쓴다. */
 export function resetSession(s: Session) {
+  delete s.from;
   Object.assign(s, { msgs: [], vars: { sys_channel: '웹 채팅', sys_today: isoDay(kstDay()) }, wait: null, at: null, stack: [], trace: [], ended: false });
 }
 
@@ -188,6 +196,8 @@ async function run(s: Session, flowId: string, nodeId: string) {
   delete s.endedIn;
   s.handedOff = false;
   let flow = flowById(flowId)!;
+  // 흐름의 처음부터 달리면 새로 시작한 것이다 — 예전에 하던 시나리오는 잊는다
+  if (startOf(gOf(s, flow))?.id === nodeId) delete s.from;
   // 어느 흐름을 지나갔는지 남긴다(대화 기록의 「지나간 길」). 같은 흐름을 이어 가는 것이면 다시 적지 않는다.
   // 「못 알아들었을 때」 흐름은 적지 않는다 — 고객이 가려던 길이 아니라 갈 곳이 없어 들른 곳이고, 문서로 답했는지는 「문서」 줄에 남는다
   if (flow.kind !== '폴백' && lastFlowNoted(s) !== flow.name) tr(s, '흐름', `「${flow.name}」`);
@@ -199,7 +209,7 @@ async function run(s: Session, flowId: string, nodeId: string) {
     s.at = { flow: flow.id, node: node.id };
     const r: StepResult = await step(s, flow, node);
     if (r.wait) return;
-    if (r.end) { s.wait = null; s.ended = true; s.endedIn = flow.kind; return; }
+    if (r.end) { delete s.from; s.wait = null; s.ended = true; s.endedIn = flow.kind; return; }
     if (r.call) {
       const mf = flowById(r.call);
       if (!mf || mf.kind !== '모듈') { say(s, 'sys', '부를 모듈이 없어요.', { tone: 'err' }); s.ended = true; return; }
@@ -221,9 +231,14 @@ async function run(s: Session, flowId: string, nodeId: string) {
       node = g.nodes.find((n) => n.id === e2.to); continue;
     }
     if (r.jump) {
+      const outerId = s.stack[0]?.flow ?? flow.id;
       s.stack = []; // 다른 시나리오로 넘어가면 모듈로 돌아갈 자리는 버린다
       const f2 = flowById(r.jump);
       if (!f2) { say(s, 'sys', '넘어갈 시나리오가 없어요.', { tone: 'err' }); s.ended = true; return; }
+      // 시나리오에서 인사 메뉴(시작 흐름)로 넘어가면 하던 시나리오를 기억한다. 다른 시나리오로 넘어가면 잊는다
+      const outerFlow = flowById(outerId);
+      if (f2.kind === '시작' && outerFlow && outerFlow.kind !== '시작') s.from = s.from ?? outerFlow.id;
+      else if (f2.kind !== '시작') delete s.from;
       tr(s, '이동', `「${flow.name}」 → 「${f2.name}」`);
       flow = f2; g = gOf(s, flow); node = startOf(g); continue;
     }
@@ -268,9 +283,12 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
         .filter((l: { label: string; url: string }) => l.label && safeLink(l.url));
       say(s, 'bot', fill(s, c.text), { via, ...(links.length ? { links } : {}) }); return { port: '다음' };
     }
-    case 'choice':
+    case 'choice': {
+      const skip = skipBySet(s, n);
+      if (skip) return { port: skip };
       say(s, 'bot', fill(s, c.text), { via, replies: (c.options || []).map((o: { label: string }) => o.label) });
       s.wait = { type: 'choice', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
+    }
     case 'form': {
       const { values, filled } = prefilled(formSpec(c).fields, s.vars);
       if (filled.length) tr(s, '채움', `${filled.join(', ')} — 대화에서 이미 받은 값을 미리 채움`);
@@ -442,6 +460,7 @@ function resumePending(s: Session) {
 
 function abandon(s: Session) {
   s.stack = [];
+  delete s.from;
   const w = s.wait; if (!w) return;
   const m = s.msgs[w.m];
   if (m && (m.who === 'form' || m.who === 'list')) { m.done = true; m.abandoned = true; if (m.who === 'form') { m.closed = 'abandoned'; delete m.remote; } }
@@ -468,10 +487,11 @@ export const CONFIRM_REPLIES = ['네, 맞아요', '아니에요'];
 export const SWITCH_REPLIES = ['네, 넘어갈게요', '아니요, 하던 것 할게요'];
 
 /** 인텐트의 슬롯을 발화에서 뽑은 엔터티 값으로 채운다. 개인정보는 가려서 넣는다. */
-function fillSlots(s: Session, it: Intent, ents: Found[]) {
+function fillSlots(s: Session, it: Intent, ents: Found[], keep = false) {
   const got: string[] = [];
   it.slots.forEach((slot) => {
     const g = ents.find((x) => x.entity === slot.entity); if (!g) return;
+    if (keep && String(s.vars[slot.name] ?? '').trim()) return;
     s.vars[slot.name] = hideEntity(g.entity, g.value);
     got.push(`${slot.name}=${s.vars[slot.name]}`);
   });
@@ -569,6 +589,238 @@ async function followUpQuery(s: Session, text: string): Promise<string> {
  * 시나리오 중간(입력 폼 · 목록 · 보기에서 기다리는 중)에는 되묻지 않고, 문서로 답한 뒤 하던 단계로 돌아온다.
  * 갈 곳(시나리오 · 간편 답변)이 없는 인텐트는 알아들어도 도울 수 없으므로 되묻지 않고 문서 · 못 알아들음으로 넘긴다.
  */
+/** 보기 되묻기 버튼 — 하나면 맞다 · 아니다, 둘 이상이면 그 보기들과 「둘 다 아니에요」 */
+export const PICK_NONE = '둘 다 아니에요';
+/** 보기 되묻기의 문구 — 「혹시 「A」 말씀이세요?」 · 「「A」와 「B」 중 어느 것을 말씀하신 걸까요?」 */
+const whichOf = (labels: string[]) => {
+  if (labels.length === 1) return `혹시 「${labels[0]}」 말씀이세요?`;
+  const q = labels.map((l) => `「${l}」`);
+  return `${q.slice(0, -1).join(', ')}${wagwa(labels[labels.length - 2])} ${q[q.length - 1]} 중 어느 것을 말씀하신 걸까요?`;
+};
+
+/** 보기를 되묻는다 — 버튼 선택 대기를 from 에 두고 되물음으로 기다린다. 답을 보면 그 대기로 돌아간다 */
+function askPick(s: Session, w: StepWait, labels: string[], text: string) {
+  say(s, 'bot', whichOf(labels), { via: '보기 되물음', replies: labels.length === 1 ? CONFIRM_REPLIES : [...labels, PICK_NONE] });
+  s.wait = { type: 'confirm', intent: '', text, m: s.msgs.length - 1, from: w, pick: labels };
+}
+/** 순서 말이 보기 · 항목 수를 넘었을 때 */
+const rangeText = (n: number) => `1번부터 ${n}번까지 있어요. 몇 번째를 고르실까요?`;
+
+/**
+ * 버튼 · 목록 · 폼을 기다리는 중의 말을 규칙으로 본다(4-8 명세 9-1의 0 · 1 · 2 · 2-ㄱ · 3과 짧은 대답).
+ * 다 처리했으면 참 — 거짓이면 userText 가 지금처럼 새 문의로 나눈다(가로채기 · 그 외 먼저 · 문서)
+ */
+async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>, text: string): Promise<boolean> {
+  if (w.type === 'confirm') return false;
+  const said = tidy(text);
+  const short = shortAnswer(text);
+  if (w.type === 'choice') {
+    const g = gOf(s, flowById(w.flow)!), n = g.nodes.find((x) => x.id === w.node);
+    if (!n) return false;
+    const options: ChoiceOption[] = (n.cfg.options || []).filter((o: ChoiceOption) => o && String(o.label ?? '').trim());
+    if (!options.length) return false;
+    const labels = options.map((o) => o.label);
+    // 엔터티는 다듬은 말(부정으로 지운 쪽을 뺀 말)에서 뽑는다 — 「카드 말고 계좌이체」의 카드 값으로 고르지 않게
+    const ents = extractEntities(said.text, bot.entities);
+    const hit = matchOption(options, said.text, ents);
+    if (hit && hit.how !== 'many') {
+      const o = options[hit.index];
+      tr(s, '보기', hit.how === 'exact' ? `정확 일치 → ${o.label}` : hit.how === 'syn' ? `동의어 「${hit.by}」 → ${o.label}` : `엔터티 ${hit.by} → ${o.label}`);
+      if (hit.how !== 'exact') coFill(s, bot, w.flow, n.id, without(said.text, hit.how === 'entity' ? ents.filter((g) => `@${g.entity}=${g.value}` === hit.by).map((g) => g.text) : [hit.by]));
+      await choose(s, o.label, true); return true;
+    }
+    if (hit) {
+      const some = hit.indexes.map((i) => labels[i]);
+      tr(s, '보기', `여러 보기와 맞음(${some.join(' · ')}) → 되물음`);
+      askPick(s, w, some, text); return true;
+    }
+    if (short) {
+      const o = options.find((x) => x.answer === short);
+      if (o) { tr(s, '보기', `대답 말 「${text}」 → ${o.label}`); await choose(s, o.label, true); return true; }
+    }
+    const k = ordinal(said.text, labels.some((l) => /^\d+$/.test(flat(l))));
+    if (k != null) {
+      const j = k === 'last' ? options.length - 1 : k - 1;
+      if (j >= 0 && j < options.length) { tr(s, '보기', `순서 말 「${said.text}」 → ${options[j].label}`); await choose(s, options[j].label, true); return true; }
+      tr(s, '보기', `순서 말 「${said.text}」 · 보기 ${options.length}개를 넘음`);
+      say(s, 'bot', rangeText(options.length), { via: '순서 말 · 범위 밖', replies: labels });
+      w.m = s.msgs.length - 1; return true;
+    }
+    if (short) {
+      // 짧은 대답은 문서 · 인텐트로 보내지 않는다 — 「그 외」가 있으면 그리로, 없으면 보기를 다시
+      if (edgeFrom(g, w.node, '그 외')) { tr(s, '보기', `짧은 대답 「${text}」 → 그 외`); s.wait = null; await follow(s, w.flow, w.node, '그 외'); return true; }
+      tr(s, '보기', `짧은 대답 「${text}」 → 보기 다시`);
+      say(s, 'bot', '아래에서 골라 주세요.', { via: '짧은 대답 · 하던 단계로', replies: labels });
+      w.m = s.msgs.length - 1; return true;
+    }
+    return false;
+  }
+  if (w.type === 'list') {
+    const m = s.msgs[w.m];
+    if (!m || m.done || !m.items?.length || (m.list && m.list.pick !== 'next')) return false;
+    const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node);
+    if (!n) return false;
+    const spec = listSpec(n.cfg, listColumnsOf);
+    const rows = m.items as Record<string, unknown>[];
+    // 항목 이름 — 말풍선에 쓸 칸(echoField) 값. 정확 일치 · 품기(맞는 항목이 하나일 때만)
+    const names: ChoiceOption[] = rows.map((r) => ({ label: String(r?.[spec.echoField] ?? '') }));
+    const hit = matchOption(names, said.text);
+    if (hit && hit.how !== 'many') { tr(s, '목록', `항목 이름 「${names[hit.index].label}」 → ${hit.index + 1}번째`); await pickItem(s, w.m, hit.index, true); return true; }
+    const k = hit ? null : ordinal(said.text, names.some((x) => /^\d+$/.test(flat(x.label))));
+    if (k != null) {
+      const j = k === 'last' ? rows.length - 1 : k - 1;
+      if (j >= 0 && j < rows.length) { tr(s, '목록', `순서 말 「${said.text}」 → ${j + 1}번째`); await pickItem(s, w.m, j, true); return true; }
+      tr(s, '목록', `순서 말 「${said.text}」 · 항목 ${rows.length}개를 넘음`);
+      say(s, 'bot', rangeText(rows.length), { via: '순서 말 · 범위 밖' });
+      return true;
+    }
+    if (short) { tr(s, '목록', `짧은 대답 「${text}」 → 하던 단계로`); resumePending(s); return true; }
+    return false;
+  }
+  // 입력 폼 — 짧은 대답만 문서로 보내지 않고 하던 단계로(폼 칸 채우기는 4-8-b)
+  if (short) { tr(s, '폼', `짧은 대답 「${text}」 → 하던 단계로`); resumePending(s); return true; }
+  return false;
+}
+
+/**
+ * 같은 시나리오의 인텐트로 나뉜 말로 하던 질문에 답한다(명세 9-3). 기다리는 버튼의 저장 이름(saveTo)과 같은 이름의 슬롯이 있고,
+ * 이번 말에서 그 슬롯의 엔터티 값을 뽑았고, 그 값이 보기 이름 · 보기에 이은 엔터티 값과 하나로 맞으면 그 보기를 고른다.
+ * 같은 시나리오 = 기다리는 흐름 · 모듈을 부른 바깥 흐름 · 인사 메뉴로 넘어오기 전 시나리오(s.from) 중 하나. 답이 안 되면 거짓 — 지금처럼 처리한다
+ */
+async function answerBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<Classified, { kind: 'intent' }>, text: string): Promise<boolean> {
+  if ((w.type !== 'choice' && w.type !== 'form') || !c.flow) return false;
+  const outer = flowById(s.stack[0]?.flow ?? w.flow);
+  if (w.flow !== c.flow.id && outer?.id !== c.flow.id && s.from !== c.flow.id) return false;
+  // 폼은 흐름 안(또는 모듈을 부른 바깥 흐름)의 것만 — 인사 메뉴로 넘어온 시나리오(s.from)는 지금처럼 다시 돌려 그 시나리오가 말을 읽게 둔다
+  if (w.type === 'form') return s.from !== c.flow.id && fillFormBySlot(s, w, c, text);
+  const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node);
+  const saveTo = String(n?.cfg.saveTo ?? '');
+  const slot = saveTo ? c.it.slots.find((x) => x.name === saveTo) : undefined;
+  if (!n || !slot) return false;
+  const options: ChoiceOption[] = (n.cfg.options || []).filter((o: ChoiceOption) => o && String(o.label ?? '').trim());
+  const hits = new Map<number, string>();
+  for (const g of c.ents.filter((x) => x.entity === slot.entity)) {
+    options.forEach((o, i) => { if (flat(o.label) === flat(g.value) || (o.entity?.id === g.entity && o.entity.value === g.value)) hits.set(i, g.value); });
+  }
+  if (hits.size !== 1) return false;
+  const [[index, value]] = [...hits];
+  tr(s, '나누기', `「${text}」 → 같은 시나리오 #${c.intent} → 슬롯 ${saveTo}=${value} → 보기 「${options[index].label}」`);
+  fillSlots(s, c.it, c.ents, true);
+  coFill(s, curBot(), w.flow, n.id, without(text, c.ents.filter((g) => g.entity === slot.entity && g.value === value).map((g) => g.text)));
+  await choose(s, options[index].label, true);
+  return true;
+}
+
+/** 버튼 선택 노드의 보기(이름이 빈 것은 뺌) */
+const optionsOf = (n: GNode): ChoiceOption[] => (Array.isArray(n.cfg.options) ? n.cfg.options : []).filter((o: ChoiceOption) => o && String(o.label ?? '').trim());
+
+/**
+ * 변수 값을 보기 하나로 바꾼다 — 정확 일치 · 동의어 · 엔터티 값만(순서 말 · 유사도는 쓰지 않음). 슬롯은 엔터티 대표값을 넣으므로
+ * 엔터티를 이은 보기는 그 대표값과 같으면 맞다. 보기 하나로 안 바뀌면 null
+ */
+function optionOfValue(options: ChoiceOption[], value: string): number | null {
+  const v = String(value).trim();
+  if (!v) return null;
+  const ents: Found[] = options.filter((o) => o.entity && flat(o.entity.value) === flat(v)).map((o) => ({ s: 0, e: v.length, entity: o.entity!.id, value: o.entity!.value, text: v }));
+  const hit = matchOption(options, v, ents);
+  return hit && hit.how !== 'many' ? hit.index : null;
+}
+
+/**
+ * 값이 있으면 건너뛰기(skipIfSet) — 저장할 변수에 이미 값이 있고 그 값이 보기 하나로 바뀌면 묻지 않고 그 보기의 출구 이름을 돌려준다.
+ * 변수는 보기 이름으로 맞추고 확인 문구(skipText, 비면 「「L」으로 진행할게요.」)를 말한다. sys_ 변수 · 가린 값은 대상이 아니다(가린 값은 보기와 맞을 일이 없다)
+ */
+function skipBySet(s: Session, n: GNode): string | null {
+  const saveTo = String(n.cfg.saveTo ?? '');
+  if (!n.cfg.skipIfSet || !saveTo || saveTo.startsWith('sys_')) return null;
+  const held = s.vars[saveTo];
+  const v = typeof held === 'string' || typeof held === 'number' ? String(held).trim() : '';
+  if (!v) return null;
+  const options = optionsOf(n), i = optionOfValue(options, v);
+  if (i === null) { tr(s, '건너뛰기', `건너뛰지 않음 · 값 「${v}」${iga(v)} 보기에 없음`); return null; }
+  const label = options[i].label;
+  s.vars[saveTo] = label;
+  const custom = String(n.cfg.skipText ?? '').trim();
+  say(s, 'bot', custom ? fill(s, custom) : `「${label}」${euro(label)} 진행할게요.`, { via: `건너뛰기 · ${saveTo}=${label}` });
+  tr(s, '건너뛰기', `${saveTo}=${label} → 묻지 않음`);
+  return label;
+}
+
+/** 말에서 쓴 글자 자리를 지운 나머지 — 함께 채우기가 이미 쓴 말로 다른 노드를 채우지 않게 */
+function without(text: string, used: string[]): string {
+  let t = text;
+  for (const u of used) { const k = String(u).trim(); if (k) { const at = t.toLowerCase().indexOf(k.toLowerCase()); if (at >= 0) t = t.slice(0, at) + ' ' + t.slice(at + k.length); } }
+  return t.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 함께 채우기 — 한 노드에서 규칙으로 고른 뒤 남은 말로 같은 흐름의 다른 버튼 선택 노드(값이 있으면 건너뛰기가 켜져 있고 변수가 빈 것)를 채운다.
+ * 동의어 · 엔터티로 보기 하나가 맞을 때만, 이미 값이 있는 변수는 덮어쓰지 않는다. 흐름이 그 노드에 닿으면 건너뛰기로 지나간다
+ */
+function coFill(s: Session, bot: Bot, flowId: string, from: string, rest: string) {
+  if (!rest) return;
+  const f = flowById(flowId); if (!f) return;
+  const ents = extractEntities(rest, bot.entities);
+  for (const n of gOf(s, f).nodes) {
+    if (n.id === from || n.type !== 'choice' || !n.cfg.skipIfSet) continue;
+    const saveTo = String(n.cfg.saveTo ?? '');
+    if (!saveTo || saveTo.startsWith('sys_') || String(s.vars[saveTo] ?? '').trim()) continue;
+    const options = optionsOf(n), hit = matchOption(options, rest, ents);
+    if (!hit || hit.how === 'many') continue;
+    s.vars[saveTo] = options[hit.index].label;
+    tr(s, '함께 채움', `${saveTo}=${options[hit.index].label}(${n.title}) · 같은 말에서`);
+  }
+}
+
+/** 버튼 보기 유사도(4단계) — 바로 고를 보기 또는 되물을 보기. 없거나 꺼졌으면 null(실행 기록에 이유를 남긴다) */
+async function bySimilarity(s: Session, w: StepWait, text: string): Promise<{ pick: string | null; ask: string[] } | null> {
+  const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node);
+  if (!n) return null;
+  const kn = curKnowledge();
+  if (!kn.matchChoice) { tr(s, '보기', '유사도 꺼짐 · 임베딩이 Ollama 가 아님'); return null; }
+  const options = optionsOf(n).map((o) => ({ label: o.label, texts: optionTexts(o) }));
+  const said = tidy(text).text;
+  if (!options.length || !said) return null;
+  const r = await kn.matchChoice(said, options);
+  r.notes.forEach((x) => tr(s, '보기', x));
+  return r.pick || r.ask.length ? { pick: r.pick, ask: r.ask } : null;
+}
+
+/** 말로 채우는 폼 항목 종류 — 휴대폰 인증 · 사업자등록번호 · 동의 · 주소는 채우지 않는다(인증 · 동의는 고객이 직접, 주소는 세 칸이라 말 하나로 못 채움) */
+const SAY_FILL_TYPES: readonly string[] = [...PICK_TYPES, 'text', 'number', 'date', 'time'];
+
+/**
+ * 입력 폼을 기다리는 중 같은 시나리오의 인텐트로 나뉜 말 — 슬롯 이름과 같은 키의 빈 항목을 채워 폼을 맨 아래로 다시 붙인다(명세 9-5).
+ * 보이는 항목 · 지금 단계부터의 항목만, API 로 불러오는 항목은 빼고, 값 검사는 미리 채움(prefilled)과 같다. 제출은 고객이 한다.
+ * 채운 칸이 없으면 거짓 — 지금처럼(문서 답 → 「이어서 입력해 주세요」) 처리한다
+ */
+function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<Classified, { kind: 'intent' }>, text: string): boolean {
+  const m = s.msgs[w.m], n = m && formNodeOf(s, m);
+  if (!m || m.who !== 'form' || m.done || !n) return false;
+  const spec = formSpec(n.cfg), at = stepOfKeys(spec), step = m.step ?? 0;
+  const said: Record<string, string> = {};
+  for (const slot of c.it.slots) {
+    const g = c.ents.find((x) => x.entity === slot.entity);
+    if (g) said[slot.name] = hideEntity(g.entity, g.value);
+  }
+  const values = (m.values ??= {}) as Record<string, string>;
+  const open = spec.fields.filter((f) => SAY_FILL_TYPES.includes(f.type) && !f.source && said[f.key] !== undefined
+    && !String(values[f.key] ?? '').trim() && (at.get(f.key) ?? 0) >= step && fieldVisible(f, values, s));
+  const { values: got } = prefilled(open, said);
+  const keys = Object.keys(got);
+  if (!keys.length) return false;
+  keys.forEach((k) => { values[k] = got[k]; });
+  tr(s, '나누기', `「${text}」 → 같은 시나리오 #${c.intent} → 폼 칸 ${keys.map((k) => `${k}=${got[k]}`).join(', ')}`);
+  fillSlots(s, c.it, c.ents, true);
+  // 고르는 항목은 저장값 대신 보기 표시명으로 말한다
+  const shown = keys.map((k) => { const f = open.find((x) => x.key === k)!; return PICK_TYPES.includes(f.type) ? choicesFor(f, values).find((x) => x.value === got[k])?.label ?? got[k] : got[k]; });
+  s.msgs.splice(w.m, 1);
+  say(s, 'bot', `말씀하신 ${shown.map((x) => `「${x}」`).join(' · ')}${eulreul(shown[shown.length - 1])} 채웠어요. 확인하고 보내 주세요.`, { via: '폼 칸 채움' });
+  s.msgs.push(m);
+  w.m = s.msgs.length - 1;
+  return true;
+}
+
 export async function userText(s: Session, raw: string) {
   const text = String(raw).trim(); if (!text) return;
   say(s, 'me', text);
@@ -576,7 +828,28 @@ export async function userText(s: Session, raw: string) {
   delete s.vars.sys_doc_query; // 지난 입력에서 다시 쓴 검색어는 버린다
   const bot = curBot();
   let w = s.wait;
-  if (w && w.type === 'confirm' && w.from) {
+  if (w && w.type === 'confirm' && w.pick && w.from) {
+    // 보기 되묻기에 대한 답 — 맞다 · 후보 보기 → 그 보기, 아니다 → 보기 전체 다시. 다른 말이면 버튼 대기로 돌아가 처음부터 다시 본다
+    const from = w.from, pick = w.pick, first = w.text;
+    const yes = pick.length === 1 && (text === CONFIRM_REPLIES[0] || confirmAnswer(text) === 'yes');
+    const named = pick.find((l) => flat(l) === flat(tidy(text).text));
+    const no = text === CONFIRM_REPLIES[1] || text === PICK_NONE || (!named && confirmAnswer(text) === 'no');
+    s.wait = from;
+    if (yes || named) {
+      const label = named ?? pick[0];
+      tr(s, '되물음', `보기 「${label}」${eulreul(label)} 고름`);
+      coFill(s, bot, from.flow, from.node, first); // 되묻기를 거쳐도 처음 한 말로 함께 채운다
+      await choose(s, label, true); return;
+    }
+    if (no) {
+      tr(s, '되물음', '보기 되묻기에 아니라고 답함 → 보기 다시');
+      const m = s.msgs[from.m];
+      say(s, 'bot', '아래에서 골라 주세요.', { via: '하던 단계로', replies: m?.replies });
+      from.m = s.msgs.length - 1; return;
+    }
+    tr(s, '되물음', '답 대신 다른 말을 함 → 버튼 대기에서 다시 봄');
+    w = from;
+  } else if (w && w.type === 'confirm' && w.from) {
     // 「하던 것을 그만두고 넘어갈까요?」에 대한 답 — 넘어가면 하던 단계를 접고, 아니면 하던 단계로 돌아온다
     const from = w.from, answer = text === SWITCH_REPLIES[0] ? 'yes' : text === SWITCH_REPLIES[1] ? 'no' : confirmAnswer(text);
     s.wait = from;
@@ -590,18 +863,36 @@ export async function userText(s: Session, raw: string) {
     tr(s, '되물음', '답 대신 다른 말을 함 → 새 문의로 처리');
     s.wait = null; w = null;
   }
-  if (w && w.type === 'choice') {
-    const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node)!;
-    const opt = (n.cfg.options || []).find((o: { label: string }) => o.label === text || text.includes(o.label));
-    if (opt) { await choose(s, opt.label, true); return; }
+  // 버튼 · 목록을 기다리는 중이면 먼저 규칙으로 고른다(다듬기 · 정확 일치 · 동의어 · 엔터티 · 대답 말 · 순서 말). 짧은 대답은 문서로 보내지 않는다
+  if (w && await pickByRule(s, bot, w, text)) return;
+  // 시작 인사의 메뉴에서 기다리는 것은 「시나리오 중간」으로 보지 않는다 — 거기서 한 말은 새 문의다.
+  // 단 다른 시나리오에서 인사 메뉴로 넘어온 것이면(s.from) 하던 시나리오의 중간이다
+  const midScenario = !!w && (flowById(w.flow)?.kind !== '시작' || !!s.from);
+  // 4단계 유사도 — 규칙으로 못 고른 버튼 대기의 말(물음꼴 제외)을 보기 글과 견준다. 가로채기(상담사 · 시나리오 확신)는 문서를 찾지 않고 먼저 본다
+  if (w && w.type === 'choice' && !isQuestion(text)) {
+    const sim = await bySimilarity(s, w, text);
+    if (sim) {
+      const q = await classify(text, bot, { docs: false });
+      if (!(q.kind === 'handoff' || (q.kind === 'intent' && q.band === 'ok' && q.flow))) {
+        if (q.kind === 'intent' && q.flow && await answerBySlot(s, w, q, text)) return;
+        if (sim.pick) {
+          tr(s, '보기', `유사도 → ${sim.pick}`);
+          coFill(s, bot, w.flow, w.node, text);
+          await choose(s, sim.pick, true); return;
+        }
+        tr(s, '보기', `유사도 되묻기 구간 → ${sim.ask.join(' · ')}`);
+        askPick(s, w, sim.ask, text); return;
+      }
+      tr(s, '보기', '유사도보다 가로채기가 먼저(상담사 · 시나리오 확신)');
+    }
   }
-  // 시작 인사의 메뉴에서 기다리는 것은 「시나리오 중간」으로 보지 않는다 — 거기서 한 말은 새 문의다
-  const midScenario = !!w && flowById(w.flow)?.kind !== '시작';
   // 이어지는 질문이면 문서를 찾을 검색어를 다시 쓴다 — 이번 입력 동안 문서 검색 노드도 이 검색어를 쓴다
   const docQuery = await followUpQuery(s, text);
   if (docQuery !== text) s.vars.sys_doc_query = docQuery;
   // 시나리오 중간에는 언어 모델의 인텐트 보조를 쓰지 않는다(하던 일을 짐작으로 바꾸지 않는다)
-  let c = await classify(text, bot, { assist: !midScenario, docQuery });
+  let c = await classify(text, bot, { assist: !midScenario, docQuery, lift: !midScenario });
+  // 같은 시나리오의 인텐트로 나뉜 말이 기다리던 질문의 답(슬롯 값)을 담고 있으면 그 답으로 넘어간다(명세 9-3 · 확신 · 되묻기 구간 모두)
+  if (w && c.kind === 'intent' && c.flow && !c.label.includes('언어 모델 보조') && await answerBySlot(s, w, c, text)) return;
   if (c.kind === 'intent') {
     const noWay = !c.flow && !c.it.answer;
     if (noWay || (c.band === 'ask' && midScenario)) {
@@ -614,6 +905,14 @@ export async function userText(s: Session, raw: string) {
   (c.notes || []).forEach((note) => tr(s, '검색', note));
   tr(s, '나누기', `「${text}」 → ${c.label}`);
   if (c.ents.length) tr(s, '엔터티', c.ents.map((g) => `@${entityName(bot.entities, g.entity)}=${hideEntity(g.entity, g.value)}`).join(', '));
+  // 「그 외 먼저」 — 버튼에서 못 고른 말이 물음꼴이 아니면 문서 · 인텐트 되묻기 대신 「그 외」 출구로. 상담사 · 다른 시나리오 확신은 가로챈다
+  if (w && w.type === 'choice' && c.kind !== 'handoff' && !(c.kind === 'intent' && c.band !== 'ask' && c.flow)) {
+    const g = gOf(s, flowById(w.flow)!), n = g.nodes.find((x) => x.id === w.node);
+    if (n?.cfg.elseFirst && !isQuestion(text) && edgeFrom(g, w.node, '그 외')) {
+      tr(s, '보기', '못 고름 · 물음꼴 아님 → 그 외 먼저');
+      s.wait = null; await follow(s, w.flow, w.node, '그 외'); return;
+    }
+  }
   if (c.kind === 'intent' && c.band === 'ask') {
     say(s, 'bot', `혹시 「${c.intent}」${eulreul(c.intent)} 도와드릴까요?`, { via: `되물음 · 확신도 ${c.conf.toFixed(2)}`, replies: CONFIRM_REPLIES });
     s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1 }; return;
@@ -632,7 +931,14 @@ export async function userText(s: Session, raw: string) {
   }
   if (c.kind === 'intent' && c.flow) {
     // 모듈 안에서 기다리는 중이면 고객이 시작한 맨 바깥 시나리오를 「하던 것」으로 본다(모듈 이름은 고객이 모른다)
-    const outer = w ? flowById(s.stack[0]?.flow ?? w.flow) : undefined;
+    // 인사 메뉴로 넘어오기 전의 시나리오를 다시 말한 것(확신) — 뽑은 값을 채운 채 그 시나리오를 처음부터 다시 돈다(채운 질문은 건너뜀).
+    // 기다리던 보기 · 폼에 값을 바로 넣는 것은 4-8-b(같은 시나리오 슬롯)에서 바꾼다 — 그 전까지는 지금까지의 동작을 그대로 둔다
+    if (w && s.from === c.flow.id && w.flow !== c.flow.id) {
+      tr(s, '나누기', `하던 시나리오 「${c.flow.name}」 · 인사 메뉴에서 다시 말함 → 채운 값으로 다시 시작`);
+      abandon(s);
+      await run(s, c.flow.id, startOfFlow(s, c.flow)); return;
+    }
+    const outer = w ? flowById(s.stack[0]?.flow ?? s.from ?? w.flow) : undefined;
     if (w && (w.flow === c.flow.id || outer?.id === c.flow.id)) { say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return; }
     // 시나리오 도중 다른 시나리오의 말 — 하던 것(입력한 값 · 모듈 안의 자리)을 말없이 버리지 않고, 넘어갈지 먼저 묻는다
     if (w && midScenario) {
@@ -1360,7 +1666,7 @@ export async function checkCode(s: Session, mi: number, key: string, code: strin
   else m.errors![key] = `인증번호가 맞지 않아요. ${f.verify.tries - vs.tries}번 더 시도할 수 있어요.`;
 }
 
-export async function pickItem(s: Session, mi: number, j: number) {
+export async function pickItem(s: Session, mi: number, j: number, typed = false) {
   const m = s.msgs[mi], row = m.items![j] as Record<string, string>;
   const n = gOf(s, flowById(m.flow!)!).nodes.find((x) => x.id === m.node)!;
   const spec = listSpec(n.cfg, listColumnsOf);
@@ -1370,7 +1676,7 @@ export async function pickItem(s: Session, mi: number, j: number) {
   Object.assign(s.vars, picked);
   if (Object.keys(picked).length) tr(s, '고름', Object.entries(picked).map(([k, v]) => `${k}=${v}`).join(', ').slice(0, 300));
   // 고른 것을 「나」의 말풍선으로 남긴다(끌 수 있다) — 옛 설정의 예약 목록은 지점 · 회의실 · 일시, 그 밖은 말풍선에 쓸 칸(기본 첫 칸)
-  if (spec.echo) {
+  if (spec.echo && !typed) {
     const legacyReservation = spec.legacy && n.cfg.source === 'reservations';
     say(s, 'me', legacyReservation ? `${row.branch} ${row.room} · ${row.when}` : String(row[spec.echoField] || row._id || row.no || j + 1));
   }
