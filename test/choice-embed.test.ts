@@ -130,3 +130,11 @@ test('유사도 — 보기 되묻기에 「네」로 답한 뒤에도 처음 한
   await t.choose('네, 맞아요');
   assert.deepEqual(t.botTexts().slice(-2), ['→ 반품 신청', '「L」로 진행할게요.']);
 });
+
+test('유사도 — 미리보기 세션을 열 때도 보기 벡터를 미리 만들기 시작한다(관리자 시험 대화의 첫 턴부터)', async () => {
+  const service = new KnowledgeService({ store: new MemoryStore(), embedder: new TableEmbedder(), answerer: new ExtractiveAnswerer() });
+  service.warm(snap());
+  await new Promise((r) => setTimeout(r, 10));
+  const k = service.knowledgeFor(snap());
+  assert.equal((await k.matchChoice!('물건 어디쯤 왔어', LABELS.map((label) => ({ label, texts: [label] })))).pick, '배송 조회');
+});

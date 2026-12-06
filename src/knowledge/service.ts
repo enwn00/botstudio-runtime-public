@@ -174,10 +174,17 @@ export class KnowledgeService {
    * 릴리스를 받을 때 부른다. 처음 보는 조각만 임베딩해 저장하고, 몇 개를 새로 했는지 돌려준다.
    * 임베딩이 실패하면 EmbeddingError 를 던진다 — 받는 쪽(app.ts)이 503 으로 답하면 설계 서비스가 다시 보낸다.
    */
+  /** 인텐트 예시 · 버튼 보기 글의 벡터를 기다리지 않고 만들기 시작한다 — 릴리스 준비와 미리보기 세션을 열 때(관리자 시험 대화의 첫 턴부터 쓰게) */
+  warm(snapshot: Snapshot): void {
+    if (!this.embedder || this.embedder.fake) return;
+    const bot = toBot(snapshot);
+    this.intentIndex(intentShapes(bot));
+    if (this.choiceEmbedOn) this.choiceIndex(choiceTexts(bot));
+  }
+
   async prepare(snapshot: Snapshot): Promise<{ chunks: number; embedded: number }> {
-    // 인텐트 예시 벡터는 기다리지 않고 만들기 시작한다(다 되기 전의 턴은 임베딩 맞추기를 건너뛴다)
-    if (this.embedder && !this.embedder.fake) this.intentIndex(intentShapes(toBot(snapshot)));
-    if (this.choiceEmbedOn) this.choiceIndex(choiceTexts(toBot(snapshot)));
+    // 인텐트 예시 · 보기 글 벡터는 기다리지 않고 만들기 시작한다(다 되기 전의 턴은 임베딩 비교를 건너뛴다)
+    this.warm(snapshot);
     const k = knowledgeOf(snapshot);
     const embedded = await this.ensureVectors(k);
     return { chunks: k.chunks.length, embedded };
