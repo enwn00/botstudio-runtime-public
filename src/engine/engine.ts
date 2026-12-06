@@ -282,9 +282,12 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
         .filter((l: { label: string; url: string }) => l.label && safeLink(l.url));
       say(s, 'bot', fill(s, c.text), { via, ...(links.length ? { links } : {}) }); return { port: '다음' };
     }
-    case 'choice':
+    case 'choice': {
+      const skip = skipBySet(s, n);
+      if (skip) return { port: skip };
       say(s, 'bot', fill(s, c.text), { via, replies: (c.options || []).map((o: { label: string }) => o.label) });
       s.wait = { type: 'choice', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
+    }
     case 'form': {
       const { values, filled } = prefilled(formSpec(c).fields, s.vars);
       if (filled.length) tr(s, '채움', `${filled.join(', ')} — 대화에서 이미 받은 값을 미리 채움`);
@@ -605,10 +608,12 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
     if (!options.length) return false;
     const labels = options.map((o) => o.label);
     // 엔터티는 다듬은 말(부정으로 지운 쪽을 뺀 말)에서 뽑는다 — 「카드 말고 계좌이체」의 카드 값으로 고르지 않게
-    const hit = matchOption(options, said.text, extractEntities(said.text, bot.entities));
+    const ents = extractEntities(said.text, bot.entities);
+    const hit = matchOption(options, said.text, ents);
     if (hit && hit.how !== 'many') {
       const o = options[hit.index];
       tr(s, '보기', hit.how === 'exact' ? `정확 일치 → ${o.label}` : hit.how === 'syn' ? `동의어 「${hit.by}」 → ${o.label}` : `엔터티 ${hit.by} → ${o.label}`);
+      if (hit.how !== 'exact') coFill(s, bot, w.flow, n.id, without(said.text, hit.how === 'entity' ? ents.filter((g) => `@${g.entity}=${g.value}` === hit.by).map((g) => g.text) : [hit.by]));
       await choose(s, o.label, true); return true;
     }
     if (hit) {
@@ -688,8 +693,70 @@ async function answerBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extr
   const [[index, value]] = [...hits];
   tr(s, '나누기', `「${text}」 → 같은 시나리오 #${c.intent} → 슬롯 ${saveTo}=${value} → 보기 「${options[index].label}」`);
   fillSlots(s, c.it, c.ents, true);
+  coFill(s, curBot(), w.flow, n.id, without(text, c.ents.filter((g) => g.entity === slot.entity && g.value === value).map((g) => g.text)));
   await choose(s, options[index].label, true);
   return true;
+}
+
+/** 버튼 선택 노드의 보기(이름이 빈 것은 뺌) */
+const optionsOf = (n: GNode): ChoiceOption[] => (Array.isArray(n.cfg.options) ? n.cfg.options : []).filter((o: ChoiceOption) => o && String(o.label ?? '').trim());
+
+/**
+ * 변수 값을 보기 하나로 바꾼다 — 정확 일치 · 동의어 · 엔터티 값만(순서 말 · 유사도는 쓰지 않음). 슬롯은 엔터티 대표값을 넣으므로
+ * 엔터티를 이은 보기는 그 대표값과 같으면 맞다. 보기 하나로 안 바뀌면 null
+ */
+function optionOfValue(options: ChoiceOption[], value: string): number | null {
+  const v = String(value).trim();
+  if (!v) return null;
+  const ents: Found[] = options.filter((o) => o.entity && flat(o.entity.value) === flat(v)).map((o) => ({ s: 0, e: v.length, entity: o.entity!.id, value: o.entity!.value, text: v }));
+  const hit = matchOption(options, v, ents);
+  return hit && hit.how !== 'many' ? hit.index : null;
+}
+
+/**
+ * 값이 있으면 건너뛰기(skipIfSet) — 저장할 변수에 이미 값이 있고 그 값이 보기 하나로 바뀌면 묻지 않고 그 보기의 출구 이름을 돌려준다.
+ * 변수는 보기 이름으로 맞추고 확인 문구(skipText, 비면 「「L」으로 진행할게요.」)를 말한다. sys_ 변수 · 가린 값은 대상이 아니다(가린 값은 보기와 맞을 일이 없다)
+ */
+function skipBySet(s: Session, n: GNode): string | null {
+  const saveTo = String(n.cfg.saveTo ?? '');
+  if (!n.cfg.skipIfSet || !saveTo || saveTo.startsWith('sys_')) return null;
+  const held = s.vars[saveTo];
+  const v = typeof held === 'string' || typeof held === 'number' ? String(held).trim() : '';
+  if (!v) return null;
+  const options = optionsOf(n), i = optionOfValue(options, v);
+  if (i === null) { tr(s, '건너뛰기', `건너뛰지 않음 · 값 「${v}」${iga(v)} 보기에 없음`); return null; }
+  const label = options[i].label;
+  s.vars[saveTo] = label;
+  const custom = String(n.cfg.skipText ?? '').trim();
+  say(s, 'bot', custom ? fill(s, custom) : `「${label}」${euro(label)} 진행할게요.`, { via: `건너뛰기 · ${saveTo}=${label}` });
+  tr(s, '건너뛰기', `${saveTo}=${label} → 묻지 않음`);
+  return label;
+}
+
+/** 말에서 쓴 글자 자리를 지운 나머지 — 함께 채우기가 이미 쓴 말로 다른 노드를 채우지 않게 */
+function without(text: string, used: string[]): string {
+  let t = text;
+  for (const u of used) { const k = String(u).trim(); if (k) { const at = t.toLowerCase().indexOf(k.toLowerCase()); if (at >= 0) t = t.slice(0, at) + ' ' + t.slice(at + k.length); } }
+  return t.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 함께 채우기 — 한 노드에서 규칙으로 고른 뒤 남은 말로 같은 흐름의 다른 버튼 선택 노드(값이 있으면 건너뛰기가 켜져 있고 변수가 빈 것)를 채운다.
+ * 동의어 · 엔터티로 보기 하나가 맞을 때만, 이미 값이 있는 변수는 덮어쓰지 않는다. 흐름이 그 노드에 닿으면 건너뛰기로 지나간다
+ */
+function coFill(s: Session, bot: Bot, flowId: string, from: string, rest: string) {
+  if (!rest) return;
+  const f = flowById(flowId); if (!f) return;
+  const ents = extractEntities(rest, bot.entities);
+  for (const n of gOf(s, f).nodes) {
+    if (n.id === from || n.type !== 'choice' || !n.cfg.skipIfSet) continue;
+    const saveTo = String(n.cfg.saveTo ?? '');
+    if (!saveTo || saveTo.startsWith('sys_') || String(s.vars[saveTo] ?? '').trim()) continue;
+    const options = optionsOf(n), hit = matchOption(options, rest, ents);
+    if (!hit || hit.how === 'many') continue;
+    s.vars[saveTo] = options[hit.index].label;
+    tr(s, '함께 채움', `${saveTo}=${options[hit.index].label}(${n.title}) · 같은 말에서`);
+  }
 }
 
 /** 말로 채우는 폼 항목 종류 — 휴대폰 인증 · 사업자등록번호 · 동의 · 주소는 채우지 않는다(인증 · 동의는 고객이 직접, 주소는 세 칸이라 말 하나로 못 채움) */
