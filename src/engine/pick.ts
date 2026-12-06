@@ -1,0 +1,128 @@
+// 자유 발화로 분기 고르기(4-8-a) — 버튼 선택 · 목록을 기다리는 중에 고객이 친 말에서 보기를 규칙으로 고른다.
+// 같은 말에는 늘 같은 결과가 나오는 규칙만 둔다(언어 모델 · 임베딩을 쓰지 않는다). 유사도(4-8-c)는 이 뒤에 붙는다.
+// 차례: 다듬기 → 정확 일치 → 동의어 · 엔터티 → 대답 말 → 순서 말. 엔진(engine.ts userText)이 차례대로 부른다.
+import type { Found } from './nlu.ts';
+
+/** 버튼 선택 노드의 보기 — label 은 버튼 글자이자 출구 이름. 나머지 칸은 없어도 된다(옛 설정) */
+export interface ChoiceOption {
+  label: string;
+  /** 같은 뜻 말 — 10개 · 각 30자 */
+  syn?: string[];
+  /** 봇 목록 엔터티의 대표값 — 말에서 이 값을 뽑으면 이 보기 */
+  entity?: { id: string; value: string };
+  /** 유사도 비교에만 쓰는 설명(4-8-c) — 고객에게 보이지 않는다 */
+  desc?: string;
+  /** 짧은 대답(「네 진행해 주세요」 · 「다음에 할게요」)을 이 보기로 받는다 */
+  answer?: 'yes' | 'no';
+}
+
+/** 견줄 꼴 — 띄어쓰기 · 문장부호를 빼고 소문자로(보기 이름 「리드(문의 · 가입)」과 「리드 문의 가입」이 같게) */
+export const flat = (t: string): string => String(t).replace(/[\s.,!~…·"'「」()?？]+/g, '').toLowerCase();
+
+/** 말끝 — 길게 붙는 것부터. 뗀 뒤 남은 말이 비면 떼지 않는다 */
+const ENDINGS = [
+  '으로할게요', '로할게요', '으로해주세요', '로해주세요', '으로해요', '로해요', '으로요', '로요',
+  '할게요', '해주세요', '주세요', '할래요', '이에요', '예요', '이요', '입니다', '요',
+];
+
+/**
+ * 다듬기 — 앞뒤 공백 · 문장부호를 덜고, 말끝(「요」 · 「으로 할게요」 · 「주세요」)을 뗀다.
+ * 「A 말고 B」 · 「A 아니고 B」 · 「A 빼고 B」면 A 쪽을 지운다(정해진 꼴만 — 「A는 싫어요」 같은 꼴은 보지 않는다).
+ * dropped 는 지운 A 쪽(동의어 · 엔터티를 볼 때 그 보기를 빼려고)
+ */
+export function tidy(text: string): { text: string; dropped: string } {
+  let t = String(text).trim().replace(/[.,!~…·"'「」()]+/g, ' ').replace(/\s+/g, ' ').trim();
+  let dropped = '';
+  const neg = /^(.+?)\s*(말고|아니고|빼고)\s*(.*)$/.exec(t);
+  if (neg) { dropped = neg[1].trim(); t = neg[3].trim(); }
+  t = t.replace(/[?？]+$/, '').trim();
+  const f = flat(t);
+  for (const e of ENDINGS) {
+    if (f.endsWith(e) && f.length > e.length) {
+      // 원문에서 같은 글자 수를 뒤에서 덜어 낸다(띄어쓰기는 세지 않음)
+      let left = e.length, i = t.length;
+      while (left > 0 && i > 0) { i--; if (!/\s/.test(t[i])) left--; }
+      t = t.slice(0, i).trim();
+      break;
+    }
+  }
+  return { text: t, dropped };
+}
+
+/** 이름 · 동의어 — 같은 보기를 가리키는 말들 */
+const namesOf = (o: ChoiceOption): string[] => [o.label, ...(o.syn ?? [])].map((x) => String(x).trim()).filter(Boolean);
+
+export type OptionHit =
+  | { how: 'exact' | 'syn' | 'entity'; index: number; by: string }
+  | { how: 'many'; indexes: number[] };
+
+/**
+ * 1단계 정확 일치 · 2단계 동의어 · 엔터티. 맞는 보기가 둘 이상이면 고르지 않고 many 를 돌려준다(엔진이 그 보기들만 되묻는다).
+ * ents 는 원래 말에서 뽑은 엔터티 — 부정으로 지운 쪽(dropped)에서 나온 값은 엔진이 미리 뺀다
+ */
+export function matchOption(options: ChoiceOption[], said: string, ents: Found[] = []): OptionHit | null {
+  const f = flat(said);
+  if (!f) return null;
+  // 1. 다듬은 말이 이름 또는 동의어 하나와 글자 그대로 같다
+  for (const [i, o] of options.entries()) {
+    const hit = namesOf(o).find((n) => flat(n) === f);
+    if (hit) return { how: hit === o.label.trim() ? 'exact' : 'syn', index: i, by: hit };
+  }
+  // 2. 말 안에 이름 · 동의어가 들어 있거나, 뽑은 엔터티 값이 보기에 이은 값과 같다
+  const hits = new Map<number, { how: 'syn' | 'entity'; by: string }>();
+  for (const [i, o] of options.entries()) {
+    // 긴 이름부터 — 「신용카드」와 「카드」가 둘 다 있으면 긴 쪽이 이긴다(아래에서 품는 쪽을 지움)
+    const n = namesOf(o).find((x) => flat(x).length > 0 && f.includes(flat(x)));
+    if (n) { hits.set(i, { how: 'syn', by: n }); continue; }
+    const e = o.entity && ents.find((g) => g.entity === o.entity!.id && g.value === o.entity!.value);
+    if (e) hits.set(i, { how: 'entity', by: `@${e.entity}=${e.value}` });
+  }
+  // 한 보기의 이름이 다른 보기의 이름을 품으면(「카드」 ⊂ 「신용카드」) 품긴 쪽은 뺀다
+  for (const [i, h] of [...hits]) {
+    if (h.how !== 'syn') continue;
+    if ([...hits].some(([j, x]) => j !== i && x.how === 'syn' && flat(x.by).length > flat(h.by).length && flat(x.by).includes(flat(h.by)))) hits.delete(i);
+  }
+  if (hits.size === 1) { const [[index, h]] = [...hits]; return { how: h.how, index, by: h.by }; }
+  if (hits.size > 1) return { how: 'many', indexes: [...hits.keys()].sort((a, b) => a - b) };
+  return null;
+}
+
+const KOR_NUM: Record<string, number> = {
+  첫: 1, 한: 1, 두: 2, 둘: 2, 세: 3, 셋: 3, 네: 4, 넷: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10,
+  열한: 11, 열두: 12, 열세: 13, 열네: 14, 열다섯: 15, 열여섯: 16, 열일곱: 17, 열여덟: 18, 열아홉: 19, 스무: 20,
+};
+
+/**
+ * 순서 말 — 다듬은 말 전체가 이 꼴일 때만(뒤에 다른 말이 붙으면 순서 말이 아님). 1부터 센 자리, 마지막은 'last'.
+ * numericLabels 가 참이면(보기 이름에 숫자뿐인 것이 있으면) 숫자만 친 말은 순서로 보지 않는다(정확 일치가 먼저)
+ */
+export function ordinal(said: string, numericLabels = false): number | 'last' | null {
+  const f = flat(said).replace(/(거|것|꺼|걸로|걸|으로|로)$/, '');
+  if (!f) return null;
+  if (/^(맨앞|처음|맨위|맨처음)(에|의)?$/.test(f)) return 1;
+  if (/^(마지막|맨끝|맨아래|맨마지막|끝에|끝)(에|의)?$/.test(f)) return 'last';
+  let m = /^(\d{1,2})(번째|번|째)$/.exec(f);
+  if (m) return Number(m[1]) || null;
+  m = /^(.+?)(번째|째)$/.exec(f);
+  if (m && KOR_NUM[m[1]]) return KOR_NUM[m[1]];
+  if (!numericLabels && /^\d{1,2}$/.test(f)) return Number(f) || null;
+  return null;
+}
+
+/**
+ * 짧은 대답 — 버튼 · 목록 · 폼을 기다리는 중의 「네」 · 「아니요」 · 「네 진행해 주세요」 · 「다음에 할게요」.
+ * 이런 말은 문서 검색 · 인텐트 보조로 보내지 않는다(문서와 낱말이 겹쳐 엉뚱한 답이 나온다)
+ */
+export function shortAnswer(text: string): 'yes' | 'no' | null {
+  const f = flat(String(text).replace(/[.,!?~…]/g, ''));
+  if (!f || f.length > 16) return null;
+  if (/^(네|넵|넹|예|응|좋아요|좋습니다|그래요|맞아요)+(진행|신청|그렇게)?(해|하겠|할게|해주세요|해주시면|부탁)?(주세요|요|습니다|드려요|드립니다)?$/.test(f) || /^(이대로|그대로)?(진행|신청)(해|할게|하겠)(주세요|요|습니다)?$/.test(f)) return 'yes';
+  if (/^(아니(요|에요|예요)?|아뇨|괜찮아요|괜찮습니다|됐어요|됐습니다|그만(할게요|둘게요|요)?|다음에(할게요|요)?|나중에(할게요|요)?)$/.test(f)) return 'no';
+  return null;
+}
+
+/** 물음꼴 — 물음표, 또는 「나요 · 까요 · 인가요 · 뭐예요 · 얼마」로 끝남. 「그 외 먼저」가 켜져 있어도 물음꼴은 지금처럼 답한다 */
+export const isQuestion = (text: string): boolean => {
+  const t = String(text).trim();
+  return /[?？]\s*$/.test(t) || /(나요|까요|가요|인가요|뭐예요|뭔가요|얼마(예요|에요|인가요|죠)?|어때요|있어요|되나요|돼요)$/.test(t.replace(/[.!~\s]+$/, ''));
+};
