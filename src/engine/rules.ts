@@ -447,7 +447,7 @@ const vocabs = new WeakMap<Bot, { source: WordSource; groups: string[][] }>();
 /** 슬롯으로 올리기 — 2위 인텐트와 이만큼 벌어져야 한다 */
 export const LIFT_GAP = 0.1;
 
-export async function classify(text: string, bot: Bot, { assist = false, docQuery, lift = false }: { assist?: boolean; docQuery?: string; lift?: boolean } = {}): Promise<Classified> {
+export async function classify(text: string, bot: Bot, { assist = false, docQuery, lift = false, docs = true }: { assist?: boolean; docQuery?: string; lift?: boolean; docs?: boolean } = {}): Promise<Classified> {
   const t = String(text).trim();
   if (!t) return { kind: 'none', conf: 0, near: '', label: '빈 발화', ents: [] };
   const ents = extractEntities(t, bot.entities);
@@ -488,7 +488,8 @@ export async function classify(text: string, bot: Bot, { assist = false, docQuer
     }
   }
   // 이어지는 질문이면 다시 쓴 검색어로 찾는다(인텐트는 고객이 한 말 그대로 견준다)
-  const { reply: doc, notes: found, limited, covered } = await kn.find(docQuery ?? t);
+  // docs 가 거짓이면 문서를 찾지 않는다 — 버튼 보기 유사도가 가로채기(상담사 · 다른 시나리오 확신)만 볼 때(문서 답 만들기는 오래 걸린다)
+  const { reply: doc, notes: found, limited, covered } = docs ? await kn.find(docQuery ?? t) : { reply: null, notes: [], limited: undefined, covered: false };
   const notes = [...embedNotes, ...found];
   if (doc) return { kind: 'doc', doc, conf, label: '문서 · ' + doc.label, ents, notes };
   if (top && band === 'ask') return { ...asIntent('ask'), notes, limited };
