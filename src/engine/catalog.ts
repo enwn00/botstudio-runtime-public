@@ -225,11 +225,12 @@ function botTools(): ApiTool[] {
   try { return curBot()?.tools || []; } catch { return []; }
 }
 export const partById = (id: string | undefined, tools?: ApiTool[]) => allParts(tools).find((p) => p.id === id);
-/** 목록 원본(변수 이름)의 칸 — 예시 목록이면 정해 둔 칸, 등록 도구의 목록 출력이면 그 정의의 칸 */
-export function listColumnsOf(source: string | undefined): [string, string][] {
+/** 목록 원본(변수 이름)의 칸 — 예시 목록이면 정해 둔 칸, 등록 도구의 목록 출력이면 그 정의의 칸.
+ * tools 를 주면 그 봇의 등록 도구로 본다(partById 와 같이 — 지금 고른 봇이 아닌 봇을 검사할 때) */
+export function listColumnsOf(source: string | undefined, tools: ApiTool[] = botTools()): [string, string][] {
   if (!source) return [];
   if (LIST_COLUMNS[source]) return LIST_COLUMNS[source];
-  for (const t of botTools()) {
+  for (const t of tools) {
     const o = t.outputs.find((x) => x.key === source && x.type === 'list');
     if (o) return (o.columns || []).map((c) => [c.key, c.label]);
   }
