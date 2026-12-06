@@ -1,9 +1,10 @@
 // 입력 폼의 바탕 — 설정을 한 모양으로 읽기(옛 그래프 그대로), 저장 · 공개 규칙(설계 서비스 FormRules.php 와 같은 문장), 보이는 조건을 화면과 서버가 같은 함수로,
 // 폼 밖 변수를 보는 조건은 서버가 판정해 보냄(fixed), 낸 값의 상한.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { evalRow, visibleOf } from '../src/engine/cond.ts';
-import { FORM_FIELD_TYPES, FORM_LIMITS, formCfgErrors, formPublishErrors, formSpec } from '../src/engine/form.ts';
+import { FORM_FIELD_TYPES, FORM_LIMITS, formCfgErrors, formPublishErrors, formSpec, stepOfKeys } from '../src/engine/form.ts';
 import { FIELD_TYPES } from '../src/engine/catalog.ts';
 import { parseInput } from '../src/app.ts';
 import type { Snapshot } from '../src/snapshot.ts';
@@ -241,4 +242,51 @@ test('노드 미리보기가 입력 폼도 그린다(설정 창의 고객 화면
   assert.equal(res.statusCode, 200, res.body);
   const form = (res.json().messages as ViewMessage[]).find((m) => m.type === 'form') as Extract<ViewMessage, { type: 'form' }>;
   assert.deepEqual(form.fields[0].choices, CATS);
+});
+
+test('표시 방식 · 열리는 방식 — 시트만 메시지에 싣고(바로 열기는 시트일 때만), 다른 값은 저장 규칙이 막고 읽을 때는 카드 · 버튼', async () => {
+  const T = '「정보」';
+  const errs = (cfg: Record<string, unknown>) => formCfgErrors({ fields: [field({})], ...cfg }, T);
+  assert.deepEqual(errs({ display: 'sheet', open: 'auto' }), []);
+  assert.deepEqual(errs({ display: 'card', open: 'button' }), []);
+  assert.deepEqual(errs({ display: 'popup', open: 'later' }), [`${T}: 표시 방식은 「카드」 · 「전체 화면 시트」 중 하나여야 합니다`, `${T}: 열리는 방식은 「버튼을 누르면」 · 「바로」 중 하나여야 합니다`]);
+  assert.deepEqual(errs({ display: 1 }), [`${T}: 표시 방식은 「카드」 · 「전체 화면 시트」 중 하나여야 합니다`]);
+  const read = (cfg: Record<string, unknown>) => { const s = formSpec({ fields: [], ...cfg }); return [s.display, s.open]; };
+  assert.deepEqual(read({}), ['card', 'button']);
+  assert.deepEqual(read({ display: 'popup', open: 'later' }), ['card', 'button'], '다른 값은 카드 · 버튼으로 읽음');
+
+  const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
+  const formView = async (cfg: Record<string, unknown>) => {
+    const snap = fixture();
+    const flow = {
+      id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1,
+      graph: {
+        nodes: [
+          { id: 'a', type: 'start', title: '시작', cfg: {} },
+          { id: 'c', type: 'form', title: '정보', cfg: { title: '정보', desc: '', fields: [field({})], ...cfg } },
+          { id: 'z', type: 'end', title: '끝', cfg: { text: '' } },
+        ],
+        edges: [e('1', 'a', '다음', 'c'), e('2', 'c', '완료', 'z'), e('3', 'c', '나가기', 'z')],
+      },
+    };
+    const { app } = await serve({ ...snap, intro: { ...snap.intro, use: false }, flows: [flow] } as unknown as Snapshot);
+    const m = (await talk(app)).view().messages.find((x) => x.type === 'form') as Extract<ViewMessage, { type: 'form' }>;
+    return [m.display, m.open];
+  };
+  assert.deepEqual(await formView({ display: 'sheet', open: 'auto' }), ['sheet', 'auto']);
+  assert.deepEqual(await formView({ display: 'sheet' }), ['sheet', undefined]);
+  assert.deepEqual(await formView({ open: 'auto' }), [undefined, undefined], '카드에는 열리는 방식을 싣지 않음');
+  assert.deepEqual(await formView({ display: 'popup', open: 'auto' }), [undefined, undefined], '이상한 값은 카드');
+});
+
+/** 단계 정의 검사 — 같은 사례 파일을 설계 서비스(tests/Unit/Support/form-steps-rules.json)도 읽는다. 「T」는 노드 이름, 「@DESC201」은 201자 안내 */
+test('단계 정의 검사 — 저장 · 공개 규칙이 설계 서비스와 같은 사례 · 같은 문장', () => {
+  const cases = JSON.parse(readFileSync(new URL('./fixtures/form-steps-rules.json', import.meta.url), 'utf8')) as { fields: unknown[]; save: { name: string; cfg: Record<string, unknown>; errors: string[] }[]; publish: { name: string; cfg: Record<string, unknown>; errors: string[] }[] };
+  const fill = (cfg: Record<string, unknown>) => JSON.parse(JSON.stringify({ fields: cases.fields, ...cfg }).replace('"@DESC201"', JSON.stringify('나'.repeat(201))));
+  for (const c of cases.save) assert.deepEqual(formCfgErrors(fill(c.cfg), 'T'), c.errors, c.name);
+  for (const c of cases.publish) assert.deepEqual(formPublishErrors(fill(c.cfg), 'T'), c.errors, c.name);
+  const spec = formSpec(fill(cases.save[0].cfg));
+  assert.deepEqual(spec.steps.map((st) => st.keys), [['company', 'size'], ['memo', 'when']]);
+  assert.deepEqual(formSpec(fill({ steps: cases.save[0].cfg.steps })).steps, [], '카드면 단계를 읽지 않음');
+  assert.deepEqual([...stepOfKeys({ fields: spec.fields, steps: [{ ...spec.steps[0] }] })], [['company', 0], ['size', 0], ['memo', 0], ['when', 0]], '단계에 없는 항목은 마지막 단계');
 });

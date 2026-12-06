@@ -5,7 +5,7 @@
 // PrototypeSeeder 를 돌린 뒤 ReleaseSnapshot::build($bot, 5, 'demo_reset', ReleaseSnapshot::content($bot)) 를 JSON 으로 적는다. 다 쓰면 임시 테스트는 지운다.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { snapshotErrors, type Snapshot } from '../src/snapshot.ts';
 import { SECRET, cardTexts, dayAfter, passBookingForm, passMemberForm, serve, talk } from './helpers.ts';
 
@@ -69,7 +69,10 @@ test('공개 전인 시나리오의 인텐트는 간편 답변으로 답하고, 
   assert.equal(t.view().wait, null, '시나리오를 시작하지 않았다');
 });
 
-test('설계 서비스가 만든 스냅샷으로 새 예약을 끝까지 한다 — 말한 값이 폼에 채워지고 도구의 입력으로 간다', async () => {
+test('설계 서비스가 만든 스냅샷으로 새 예약을 끝까지 한다 — 말한 값이 폼에 채워지고 도구의 입력으로 간다', async (c) => {
+  // 이용일은 예약 가능 날짜 API(일요일 쉼)로 받는다. 「내일」이 일요일이면 목록 밖이라 한국 시각 월요일로 둔다
+  mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-04T01:00:00Z') });
+  c.after(() => mock.timers.reset());
   const { app } = await serve(fromDesignService());
   const t = await talk(app);
 
@@ -163,13 +166,24 @@ test('입주 상담 신청: 새 폼 기능을 한 폼에 — 상위값 연동 ·
   const form = opened.messages.at(-1)!;
   assert.ok(form.type === 'form' && form.title === '입주 상담 신청', t.raw());
   assert.equal(form.type === 'form' && form.submitLabel, '신청하기');
-  const raw = { applicant: '홍길동', contact: '01098765432', contact_email: 'gildong@example.test', mail_addr: '서울시 강남구 테헤란로 123', mail_addr_detail: '7층 701호', mail_addr_zip: '06234' };
+  // 3단계 전체 화면 시트 — [다음](form_step)은 그 단계 항목만 검사한다
+  assert.ok(form.type === 'form' && form.display === 'sheet' && form.step === 0, t.raw());
+  assert.deepEqual(form.type === 'form' && form.steps?.map((s) => [s.title, s.keys]), [
+    ['공간 고르기', ['space', 'space_size']],
+    ['신청자 정보', ['company', 'applicant', 'contact', 'contact_email']],
+    ['방문 · 동의', ['branch', 'visit_date', 'mail_addr', 'agree', 'news']],
+  ]);
+  const stepOf = (v: Awaited<ReturnType<typeof t.send>>) => { const m = v.messages.at(-1)!; return m.type === 'form' ? { step: m.step, errors: Object.keys(m.errors) } : null; };
+  assert.deepEqual(stepOf(await t.send({ type: 'form_step', step: 0, values: { space: 'hot', space_size: 'room_4' } })), { step: 0, errors: ['space_size'] }, '1단계 항목만 검사한다');
+  assert.deepEqual(stepOf(await t.send({ type: 'form_step', step: 0, values: { space: 'room', space_size: 'room_4' } })), { step: 1, errors: [] });
+  const raw ={ applicant: '홍길동', contact: '01098765432', contact_email: 'gildong@example.test', mail_addr: '서울시 강남구 테헤란로 123', mail_addr_detail: '7층 701호', mail_addr_zip: '06234' };
   const visit = dayAfter(3);
   const iso = (() => { const d = new Date(Date.now() + 3 * 86_400_000 + 9 * 3_600_000); return d.toISOString().slice(0, 10); })();
   // 상위값(hot)에 맞지 않는 규모(room_4)는 고르지 않은 것 · 자유석이면 회사명은 숨는다 · 동의하지 않으면 막힌다
   const first = await t.send({ type: 'form', values: { space: 'hot', space_size: 'room_4', company: '숨는 회사', ...raw, branch: '판교점', visit_date: iso } });
   const errs = first.messages.at(-1)!.type === 'form' ? (first.messages.at(-1) as { errors: Record<string, string> }).errors : {};
   assert.deepEqual(Object.keys(errs).sort(), ['agree', 'space_size']);
+  assert.equal(stepOf(first)?.step, 0, '저장 오류는 가장 앞 오류 항목의 단계로 돌아간다');
   const done = await t.send({ type: 'form', values: { space: 'room', space_size: 'room_4', company: '한빛랩', ...raw, branch: '판교점', visit_date: iso, agree: '예' } });
   assert.match(t.botTexts().at(-1)!, new RegExp(`^홍\\*동님, ${visit.replace(/[()]/g, '\\$&')} 판교점 방문 상담을 신청했어요\\.\\n공간: 전용 사무실 · 4인실\\n담당자가 010-\\*\\*\\*\\*-5432\\(으\\)로 연락드릴게요\\.$`));
   assert.equal(done.closed, true);
@@ -206,7 +220,7 @@ test('쿠폰 등록: 지역 · 지점은 예시 API 로 불러오고(상위값 �
   const shop = other.messages.at(-1)!;
   assert.equal(shop.type === 'form' && shop.errors.coupon_code, '강남점에서만 쓸 수 있는 쿠폰이에요. (1번 더 시도할 수 있어요)', '도구에는 지점 코드(SS)가 간다');
   const done = await t.send({ type: 'form', values: { coupon_code: 'gangnam10', coupon_region: 'SEOUL', coupon_branch: 'GN' } });
-  assert.equal(t.botTexts().at(-1), '「강남점 10% 할인」 쿠폰을 강남점에 등록했어요. 2027-03-31까지 쓸 수 있어요.', '끝 노드는 맺음말을 붙이지 않는다');
+  assert.equal(t.botTexts().at(-1), '「강남점 10% 할인」 쿠폰을 강남점에 등록했어요. 2027-03-31까지 쓸 수 있어요. 지점 문의는 02-555-0101로 해 주세요.', '끝 노드는 맺음말을 붙이지 않는다. 지점 전화는 함께 저장할 값(서버가 고른 줄에서 꺼냄)');
   assert.equal(done.closed, true);
   const card = done.messages.find((m) => m.type === 'form')!;
   assert.ok(card.type === 'form' && card.closedBy === 'done' && card.remote === undefined);
