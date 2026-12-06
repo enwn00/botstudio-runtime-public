@@ -185,6 +185,57 @@ export function visibleSentence(label: string, op: string, value: string): strin
 /* ── 검사 ── */
 const KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;
 
+/** 버튼 선택 보기의 말로 고르기 칸 상한 — 동의어 개수 · 동의어 글자 수 · 설명 글자 수(서버 GraphValidator 와 같은 수) */
+export const CHOICE_LIMITS = { syn: 10, synText: 30, desc: 100 } as const;
+
+/**
+ * 버튼 선택 보기의 말로 고르기 칸(동의어 · 엔터티 값 · 설명 · 대답 표시) 검사. 서버(GraphValidator::choiceErrors)와 같은 문장 — 저장을 막는다.
+ * 견줄 때는 띄어쓰기 · 문장부호 · 대소문자를 보지 않는다(실행 서비스가 말과 견주는 꼴과 같게)
+ */
+export function choiceCfgErrors(c: { options?: unknown }, T: string, entities: Bot['entities'] = []): string[] {
+  const out: string[] = [];
+  const opts = (Array.isArray(c.options) ? c.options : []).filter((o): o is Record<string, unknown> => !!o && typeof o === 'object');
+  const flat = (t: unknown) => String(t ?? '').replace(/[\s.,!~…·"'「」()?？]+/g, '').toLowerCase();
+  const owner = new Map<string, number>(), clash = new Map<string, Set<number>>();
+  const seenEnt = new Map<string, number>(), answers: Record<string, number> = {};
+  opts.forEach((o, i) => {
+    const label = String(o.label ?? '');
+    const at = `${T} 보기 「${label}」`;
+    const syn = o.syn === undefined ? [] : Array.isArray(o.syn) ? o.syn : null;
+    if (!syn) out.push(`${at}의 동의어는 목록이어야 합니다`);
+    else {
+      if (syn.length > CHOICE_LIMITS.syn) out.push(`${at}의 동의어는 ${CHOICE_LIMITS.syn}개까지입니다`);
+      syn.forEach((w) => { const t = String(w ?? '').trim(); if (typeof w !== 'string' || !t || t.length > CHOICE_LIMITS.synText) out.push(`${at}의 동의어 「${t}」: 1~${CHOICE_LIMITS.synText}자로 적어 주세요`); });
+    }
+    // 이름 · 동의어가 두 보기에 들어 있으면 그 말로는 고를 수 없다
+    new Set([label, ...(syn ?? [])].map(flat).filter(Boolean)).forEach((w) => {
+      const j = owner.get(w);
+      if (j === undefined) owner.set(w, i);
+      else if (j !== i) clash.set(w, new Set([...(clash.get(w) ?? [j]), i]));
+    });
+    if (o.entity !== undefined && o.entity !== null) {
+      const ent = o.entity as { id?: unknown; value?: unknown };
+      const id = String(ent.id ?? ''), value = String(ent.value ?? '');
+      const def = entities.find((x) => x.id === id && x.type === 'list');
+      const tag = `@${def?.name ?? id}=${value}`;
+      if (!def || !def.values.some((v) => v.value === value)) out.push(`${at}: 봇에 없는 엔터티 값(${tag})을 이었습니다`);
+      else if (seenEnt.has(`${id}\u0000${value}`)) out.push(`${T}: 두 보기에 같은 엔터티 값(${tag})을 이었습니다`);
+      else seenEnt.set(`${id}\u0000${value}`, i);
+    }
+    if (o.desc !== undefined && String(o.desc).length > CHOICE_LIMITS.desc) out.push(`${at}의 설명은 ${CHOICE_LIMITS.desc}자까지입니다`);
+    if (o.answer !== undefined && o.answer !== null && o.answer !== '') {
+      if (o.answer !== 'yes' && o.answer !== 'no') out.push(`${at}의 대답 표시는 「네」 · 「아니요」 중 하나만 고를 수 있습니다`);
+      else if ((answers[o.answer] = (answers[o.answer] ?? 0) + 1) === 2) out.push(`${T}: 「${o.answer === 'yes' ? '네' : '아니요'}」로 받는 보기는 하나만 둘 수 있습니다`);
+    }
+  });
+  clash.forEach((who, w) => {
+    const names = [...who].map((i) => `「${String(opts[i].label ?? '')}」`).join(' · ');
+    const word = [opts[[...who][0]].label, ...((opts[[...who][0]].syn as unknown[]) ?? [])].map(String).find((x) => flat(x) === w) ?? w;
+    out.push(`${T}: ${names} 보기에 같은 말(「${word}」)이 들어 있습니다`);
+  });
+  return out;
+}
+
 export function problems(flow: Flow, bot: Bot): Problem[] {
   const g = flow.graph, out: Problem[] = [];
   const starts = g.nodes.filter((n) => n.type === 'start');
@@ -267,7 +318,11 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         listCfgErrors(c, T).forEach((text) => out.push({ level: 'err', node: n.id, text }));
         break;
       }
-      case 'choice': if (!(c.options || []).length) out.push({ level: 'err', node: n.id, text: `${T}에 보기가 없습니다` }); break;
+      case 'choice':
+        if (!(c.options || []).length) out.push({ level: 'err', node: n.id, text: `${T}에 보기가 없습니다` });
+        choiceCfgErrors(c, T, bot.entities).forEach((text) => out.push({ level: 'err', node: n.id, text }));
+        if (c.elseFirst === true && !edgeFrom(g, n.id, '그 외')) out.push({ level: 'warn', node: n.id, port: '그 외', text: `${T}: 「그 외」 출구가 비어 있어 「못 고른 말은 그 외로」 설정이 쓰이지 않습니다` });
+        break;
       case 'web': webCfgErrors(c, T).forEach((text) => out.push({ level: 'err', node: n.id, text })); break;
       case 'jump': {
         const target = c.flow ? flowById(c.flow) : undefined;

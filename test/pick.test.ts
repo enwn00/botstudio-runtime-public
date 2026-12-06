@@ -1,0 +1,192 @@
+// 자유 발화로 분기 고르기(4-8-a) — 규칙(다듬기 · 정확 일치 · 동의어 · 엔터티 · 부정 · 순서 말 · 짧은 대답 · 물음꼴)과,
+// 버튼을 기다리는 중의 말이 그 규칙으로 보기를 고르는지 · 「그 외 먼저」 · 인사 메뉴로 넘어온 시나리오(y3 · y4)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture, serve, talk } from './helpers.ts';
+import { isQuestion, matchOption, ordinal, shortAnswer, tidy, type ChoiceOption } from '../src/engine/pick.ts';
+import type { Snapshot } from '../src/snapshot.ts';
+
+const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
+
+test('다듬기 — 문장부호 · 말끝을 떼고, 「A 말고 B」는 A 를 지운다', () => {
+  assert.equal(tidy('카드로 할게요!').text, '카드');
+  assert.equal(tidy('  계좌이체요. ').text, '계좌이체');
+  assert.equal(tidy('판매량이요').text, '판매량');
+  assert.equal(tidy('요').text, '요', '말끝만 남으면 떼지 않는다');
+  assert.deepEqual(tidy('카드 말고 계좌이체요'), { text: '계좌이체', dropped: '카드' });
+  assert.deepEqual(tidy('카드 아니고 이체로 해 주세요'), { text: '이체', dropped: '카드' });
+});
+
+const PAY: ChoiceOption[] = [
+  { label: '신용카드', syn: ['카드', '신카'] },
+  { label: '체크카드' },
+  { label: '계좌이체', syn: ['이체'] },
+];
+
+test('정확 일치 · 동의어 · 품기 — 긴 이름이 이기고, 맞는 보기가 둘이면 고르지 않는다', () => {
+  assert.deepEqual(matchOption(PAY, '계좌 이체'), { how: 'exact', index: 2, by: '계좌이체' });
+  assert.deepEqual(matchOption(PAY, '신카'), { how: 'syn', index: 0, by: '신카' });
+  assert.deepEqual(matchOption(PAY, '체크카드로 결제'), { how: 'syn', index: 1, by: '체크카드' }, '「카드」는 「체크카드」에 품기므로 체크카드');
+  assert.deepEqual(matchOption(PAY, '카드랑 계좌이체 중에 뭐가 빨라'), { how: 'many', indexes: [0, 2] });
+  assert.equal(matchOption(PAY, '현금'), null);
+  const ents = [{ s: 0, e: 3, entity: 'branch', value: '강남점', text: '강남역' }];
+  assert.deepEqual(matchOption([{ label: '서울 남쪽', entity: { id: 'branch', value: '강남점' } }, { label: '경기' }], '강남역이요', ents), { how: 'entity', index: 0, by: '@branch=강남점' });
+});
+
+test('순서 말 — 말 전체가 그 꼴일 때만, 숫자만 친 말은 숫자 이름 보기가 없을 때만', () => {
+  for (const [said, n] of [['두 번째', 2], ['2번째', 2], ['3번', 3], ['1번 거', 1], ['첫째', 1], ['셋째 거', 3], ['열 번째', 10], ['맨 위에 거', 1], ['처음 거', 1], ['2', 2]] as const) assert.equal(ordinal(tidy(said).text), n, said);
+  assert.equal(ordinal(tidy('마지막 거요').text), 'last');
+  assert.equal(ordinal('2', true), null, '보기 이름에 숫자뿐인 것이 있으면 순서가 아니다');
+  assert.equal(ordinal(tidy('두 번째 상품 환불돼요?').text), null);
+});
+
+test('짧은 대답 · 물음꼴', () => {
+  for (const t of ['네', '넵', '네 진행해 주세요', '이대로 신청해 주세요', '좋아요']) assert.equal(shortAnswer(t), 'yes', t);
+  for (const t of ['아니요', '다음에 할게요', '나중에요', '괜찮아요', '됐어요']) assert.equal(shortAnswer(t), 'no', t);
+  for (const t of ['판매량이요', '네 그런데 수수료는 얼마나 드나요 알려 주세요']) assert.equal(shortAnswer(t), null, t);
+  for (const t of ['수수료는 얼마예요?', '주차 되나요', '어떻게 하나요', '얼마']) assert.ok(isQuestion(t), t);
+  for (const t of ['판매량이요', '우선 브랜드를 알리고 싶어요', '이대로 신청해 주세요']) assert.ok(!isQuestion(t), t);
+});
+
+/**
+ * 시작 인사 = 버튼 하나(cfg) → 보기마다 「→ 보기」 안내 → 끝. withElse 면 「그 외」 출구도 잇는다.
+ * 「회의실 예약」 시나리오는 시작하자마자 인사 메뉴로 넘어간다(y3 · y4 — 다른 시나리오에서 이동해 온 시작 흐름)
+ */
+function snapWith(cfg: { options: ChoiceOption[]; elseFirst?: boolean }, withElse = false): Snapshot {
+  const snap = fixture();
+  const nodes: Record<string, unknown>[] = [{ id: 'w1', type: 'start', title: '대화 시작', cfg: {} }, { id: 'w2', type: 'choice', title: '고르기', cfg: { text: '무엇으로 하실까요?', saveTo: 'picked', ...cfg } }, { id: 'w9', type: 'end', title: '끝', cfg: { text: '' } }];
+  const edges = [e('we1', 'w1', '다음', 'w2')];
+  cfg.options.forEach((o, i) => { nodes.push({ id: `m${i}`, type: 'message', title: o.label, cfg: { text: `→ ${o.label}` } }); edges.push(e(`eo${i}`, 'w2', o.label, `m${i}`), e(`ee${i}`, `m${i}`, '다음', 'w9')); });
+  if (withElse) { nodes.push({ id: 'mx', type: 'message', title: '그 외', cfg: { text: '그 외로 왔어요' } }); edges.push(e('eox', 'w2', '그 외', 'mx'), e('eex', 'mx', '다음', 'w9')); }
+  const welcome = { id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1, graph: { nodes, edges } };
+  const booking = {
+    id: 'f_booking', name: '회의실 예약', kind: '일반', active: true, ver: 1,
+    graph: { nodes: [{ id: 'b1', type: 'start', title: '시작', cfg: { intent: '회의실 예약' } }, { id: 'b2', type: 'jump', title: '메뉴로', cfg: { flow: 'f_welcome' } }], edges: [e('be1', 'b1', '다음', 'b2')] },
+  };
+  const flows = snap.flows.filter((f) => f.id !== 'f_welcome' && f.id !== 'f_booking');
+  return { ...snap, intro: { ...snap.intro, use: false }, flows: [welcome, booking, ...flows] } as unknown as Snapshot;
+}
+
+const OPTS: ChoiceOption[] = [
+  { label: '신용카드', syn: ['카드'] },
+  { label: '계좌이체' },
+  { label: '서울 남쪽', entity: { id: 'branch', value: '강남점' } },
+  { label: '경기' },
+];
+
+async function asked(cfg: Parameters<typeof snapWith>[0], said: string, withElse = false) {
+  const { app } = await serve(snapWith(cfg, withElse));
+  const t = await talk(app);
+  assert.equal(t.view().wait?.type, 'choice', t.raw());
+  const v = await t.say(said);
+  return { t, v, last: t.botTexts().at(-1) };
+}
+
+test('버튼 대기 — 정확 일치 · 동의어 · 부정 · 엔터티로 고른다', async () => {
+  assert.equal((await asked({ options: OPTS }, '계좌 이체요')).last, '→ 계좌이체');
+  assert.equal((await asked({ options: OPTS }, '카드로 할게요')).last, '→ 신용카드');
+  assert.equal((await asked({ options: OPTS }, '카드 말고 계좌이체요')).last, '→ 계좌이체', '지금까지는 먼저 든 「카드」를 골랐다');
+  const { t, last } = await asked({ options: OPTS }, '테헤란로점이요');
+  assert.equal(last, '→ 서울 남쪽', '엔터티 동의어(테헤란로점 → 강남점)로 고른다');
+  assert.ok(t.view().messages.filter((m) => m.type === 'user').length === 1, '고객 말풍선은 친 말 하나뿐이다(보기 이름을 다시 남기지 않음)');
+});
+
+test('버튼 대기 — 맞는 보기가 둘이면 그 둘만 되묻는다', async () => {
+  const { v, last } = await asked({ options: OPTS }, '카드랑 계좌이체 중에 뭐가 빨라요?');
+  assert.equal(last, '「신용카드」 · 「계좌이체」 중 어느 것인가요?');
+  assert.equal(v.wait?.type, 'choice');
+  const m = v.messages.at(-1);
+  assert.ok(m?.type === 'bot' && JSON.stringify(m).includes('"계좌이체"') && !JSON.stringify(m).includes('"경기"'), JSON.stringify(m));
+});
+
+test('버튼 대기 — 순서 말 · 범위 밖 · 숫자 이름', async () => {
+  assert.equal((await asked({ options: OPTS }, '두 번째요')).last, '→ 계좌이체');
+  assert.equal((await asked({ options: OPTS }, '마지막 거')).last, '→ 경기');
+  const out = await asked({ options: OPTS }, '5번');
+  assert.equal(out.last, '1번부터 4번까지 있어요. 몇 번째를 고르실까요?');
+  assert.equal(out.v.wait?.type, 'choice', '새 문의로 보내지 않고 그대로 기다린다');
+  assert.equal((await asked({ options: [{ label: '1' }, { label: '2' }, { label: '3' }] }, '2')).last, '→ 2');
+  assert.equal((await asked({ options: [{ label: '10' }, { label: '20' }, { label: '30' }] }, '2')).v.wait?.type, 'choice', '숫자 이름 보기가 있으면 「2」는 두 번째가 아니다');
+  assert.notEqual((await asked({ options: OPTS }, '두 번째 상품 환불돼요?')).last, '→ 계좌이체', '뒤에 다른 말이 붙으면 순서 말이 아니다');
+});
+
+test('버튼 대기 — 짧은 대답은 대답 표시 보기로, 없으면 문서 대신 보기를 다시', async () => {
+  const yn: ChoiceOption[] = [{ label: '신청하기', answer: 'yes' }, { label: '조건 바꾸기' }, { label: '다음에 할게요', answer: 'no' }];
+  assert.equal((await asked({ options: yn }, '네 진행해 주세요')).last, '→ 신청하기');
+  assert.equal((await asked({ options: yn }, '나중에요')).last, '→ 다음에 할게요');
+  const plain = await asked({ options: OPTS }, '네');
+  assert.equal(plain.last, '아래에서 골라 주세요.');
+  assert.equal(plain.v.wait?.type, 'choice');
+  assert.equal((await asked({ options: OPTS }, '네', true)).last, '그 외로 왔어요', '「그 외」가 있으면 그리로');
+});
+
+test('그 외 먼저 — 물음꼴이 아닌 못 고른 말은 「그 외」로, 물음꼴 · 상담사는 지금처럼', async () => {
+  assert.equal((await asked({ options: OPTS, elseFirst: true }, '판매량이요', true)).last, '그 외로 왔어요');
+  assert.notEqual((await asked({ options: OPTS, elseFirst: true }, '주차 되나요?', true)).last, '그 외로 왔어요');
+  const h = await asked({ options: OPTS, elseFirst: true }, '상담사 연결해 주세요', true);
+  assert.notEqual(h.last, '그 외로 왔어요', h.t.raw());
+  assert.equal((await asked({ options: OPTS, elseFirst: true }, '판매량이요')).v.wait?.type, 'choice', '「그 외」 선이 없으면 쓰이지 않는다');
+});
+
+test('y3 · y4 — 다른 시나리오에서 넘어온 인사 메뉴는 시나리오 중간이다(되묻지 않고, 같은 시나리오는 채운 값으로 다시 시작)', async () => {
+  const { app } = await serve(snapWith({ options: OPTS }));
+  const t = await talk(app);
+  await t.say('회의실 예약하고 싶어요');
+  assert.equal(t.view().wait?.type, 'choice', t.raw());
+  // 확신 구간의 같은 시나리오 — 지금까지처럼 그 시나리오를 다시 시작한다(값을 채운 질문은 건너뛰는 봇이 이 길로 다음 질문에 간다)
+  await t.say('회의실 예약하고 싶어요');
+  assert.equal(t.view().wait?.type, 'choice');
+  assert.ok(!t.botTexts().some((x) => x.startsWith('혹시 「')), t.raw());
+  // 되묻기 구간의 말(인사 메뉴에서 바로 하면 「혹시 「예약 변경」을 도와드릴까요?」) — 시나리오 중간이므로 되묻지 않는다
+  await t.say('시간 좀 바꿀 수 있을까요');
+  assert.ok(!t.botTexts().some((x) => x.startsWith('혹시 「')), t.raw());
+  assert.equal(t.view().wait?.type, 'choice');
+});
+
+test('인사 메뉴에서 바로 기다리는 것은 지금처럼 새 문의다(되묻기 구간이면 되묻는다)', async () => {
+  const { app } = await serve(snapWith({ options: OPTS }));
+  const t = await talk(app);
+  await t.say('시간 좀 바꿀 수 있을까요');
+  assert.equal(t.botTexts().at(-1), '혹시 「예약 변경」을 도와드릴까요?', t.raw());
+});
+
+test('보기 칸 검사 — 동의어 개수 · 글자 수 · 겹침, 없는 엔터티 값 · 같은 값 두 번, 설명 길이, 대답 표시', async () => {
+  const { choiceCfgErrors } = await import('../src/engine/rules.ts');
+  const ents = fixture().entities;
+  const T = '버튼 선택 「결제」';
+  assert.deepEqual(choiceCfgErrors({ options: OPTS }, T, ents), []);
+  assert.deepEqual(choiceCfgErrors({ options: [{ label: 'a' }] }, T, ents), [], '옛 설정(칸 없음)은 그대로');
+  const errs = choiceCfgErrors({
+    options: [
+      { label: '신용카드', syn: ['카드', ...Array.from({ length: 10 }, (_, i) => `말${i}`)] },
+      { label: '체크카드', syn: ['카 드', 'x'.repeat(31)], answer: 'yes' },
+      { label: '강남', entity: { id: 'branch', value: '강남점' }, answer: 'yes' },
+      { label: '강남2', entity: { id: 'branch', value: '강남점' }, desc: 'ㄱ'.repeat(101) },
+      { label: '없는 값', entity: { id: 'branch', value: '부산점' }, answer: 'maybe' },
+    ],
+  }, T, ents);
+  assert.deepEqual(errs, [
+    `${T} 보기 「신용카드」의 동의어는 10개까지입니다`,
+    `${T} 보기 「체크카드」의 동의어 「${'x'.repeat(31)}」: 1~30자로 적어 주세요`,
+    `${T}: 「네」로 받는 보기는 하나만 둘 수 있습니다`,
+    `${T}: 두 보기에 같은 엔터티 값(@지점=강남점)을 이었습니다`,
+    `${T} 보기 「강남2」의 설명은 100자까지입니다`,
+    `${T} 보기 「없는 값」: 봇에 없는 엔터티 값(@지점=부산점)을 이었습니다`,
+    `${T} 보기 「없는 값」의 대답 표시는 「네」 · 「아니요」 중 하나만 고를 수 있습니다`,
+    `${T}: 「신용카드」 · 「체크카드」 보기에 같은 말(「카드」)이 들어 있습니다`,
+  ]);
+});
+
+test('그 외 먼저 — 켜졌는데 「그 외」 선이 없으면 경고(공개는 막지 않음)', async () => {
+  const { problems } = await import('../src/engine/rules.ts');
+  const T = '「고르기」: 「그 외」 출구가 비어 있어 「못 고른 말은 그 외로」 설정이 쓰이지 않습니다';
+  const of = (snap: Snapshot) => problems(snap.flows[0] as never, { contexts: [], tools: [], ...snap } as never).filter((p) => p.text === T);
+  assert.deepEqual(of(snapWith({ options: OPTS, elseFirst: true })).map((p) => p.level), ['warn']);
+  assert.equal(of(snapWith({ options: OPTS, elseFirst: true }, true)).length, 0);
+  assert.equal(of(snapWith({ options: OPTS })).length, 0);
+});
+
+test('새 버튼 노드는 그 외 먼저를 켠 채 만든다', async () => {
+  const { defaultCfg } = await import('../src/engine/catalog.ts');
+  assert.equal((defaultCfg('choice') as { elseFirst?: boolean }).elseFirst, true);
+});
