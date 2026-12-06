@@ -2,7 +2,7 @@
 // 엔진은 문서 검색 · 언어 모델처럼 기다려야 하는 일을 하므로 입력 하나를 처리하는 중간에 await 가 있다.
 // 그래서 「지금 봇」을 모듈 전역 변수가 아니라 AsyncLocalStorage 에 둔다 — 동시에 들어온 다른 요청과 섞이지 않는다.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { ToolHttp } from './catalog.ts';
 import type { Bot } from './types.ts';
 import { fetchSafe } from '../fetch/safe-fetch.ts';
@@ -132,5 +132,29 @@ export const codeKey = (to: string, code: string) => createHmac('sha256', hashKe
 /** 낸 인증번호가 맞는가 — 걸린 시간으로 값을 짐작할 수 없게 견준다 */
 export const codeMatches = (to: string, code: string, expected: string): boolean => {
   const given = Buffer.from(codeKey(to, code)), want = Buffer.from(expected);
+  return given.length === want.length && timingSafeEqual(given, want);
+};
+
+// ── 흉내 휴대폰 본인인증(입력 폼 idv 항목) ──
+// 실제 대행사 창 대신 실행 서비스의 흉내 페이지(/v1/idv/mock/:tx)를 연다. 대행사를 붙일 자리는 IDV_PROVIDER 하나다 — mock 이 아니면 항목은 「사용할 수 없음」.
+
+let idvProvider = 'mock';
+/** 본인인증 제공자 — 서버가 뜰 때 한 번 정한다(IDV_PROVIDER, 기본 mock) */
+export const setIdvProvider = (provider: string) => { idvProvider = provider || 'mock'; };
+/** 흉내 본인인증을 쓸 수 있는가 */
+export const idvMock = (): boolean => idvProvider === 'mock';
+/** 거래 하나가 살아 있는 시간 */
+export const IDV_TTL_MS = 10 * 60_000;
+/** 폼 하나에서 본인인증을 시작할 수 있는 횟수 */
+export const IDV_MAX_STARTS = 5;
+/** 새 거래 id — 128비트 무작위, base64url */
+export const newIdvTx = (): string => randomBytes(16).toString('base64url');
+/** 창 주소에 싣는 값 — 열쇠와 거래 id 로만 만들 수 있다(대화 상태에는 이 값 대신 idvKey 만 둔다) */
+export const idvUrlToken = (tx: string): string => createHmac('sha256', hashKey).update(`idv-url:${tx}`).digest('base64url').slice(0, 22);
+/** 창 주소 값의 대조 값 */
+export const idvKey = (token: string): string => createHmac('sha256', hashKey).update(`idv:${token}`).digest('hex').slice(0, 32);
+/** 창이 보낸 값이 맞는가 — 걸린 시간으로 값을 짐작할 수 없게 견준다 */
+export const idvMatches = (token: string, expected: string): boolean => {
+  const given = Buffer.from(idvKey(token)), want = Buffer.from(expected);
   return given.length === want.length && timingSafeEqual(given, want);
 };

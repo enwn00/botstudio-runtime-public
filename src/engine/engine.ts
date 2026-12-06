@@ -1,7 +1,7 @@
 // 대화 실행 엔진. botstudio-runtime(대화 실행 서비스)과 botstudio-admin(테스트 탭)에 같은 사본이 있다 — 고칠 때는 두 곳을 같이 고친다.
 // 시나리오 중간에 온 질문은 문서로 답하고 하던 단계로 돌아온다.
 import { ENDABLE, apiToolOf, listColumnsOf, partById, pathGet, requestTool, type ListItem, type ToolHttp } from './catalog.ts';
-import { foldOf, listRows, listSpec, pickValues, safeLink, type ListLayout, type ListPick } from './list.ts';
+import { foldOf, listRows, listSpec, pickValues, safeLink, type ListLayout, type ListPick, type ListSpec } from './list.ts';
 import { renderList, scopeCss } from '../render/list.ts';
 import { richBytes, type Rich } from '../render/rich.ts';
 import { DEFAULT_FAIL_TEXT, webSpec, webUrlError } from './web.ts';
@@ -15,9 +15,9 @@ import { entityName, extractEntities, isMasked, maskValue, type Found } from './
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
 import { flat, isQuestion, matchOption, optionTexts, ordinal, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
-import { DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormSpec } from './form.ts';
+import { DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
-import { CODE_DELIVERY, CODE_MAX_SENDS, codeKey, codeMatches, curBot, curKnowledge, flowById, newCode, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp } from './context.ts';
+import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
 import type { Bot, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
@@ -58,6 +58,10 @@ export interface Msg {
   remote?: { calls: number; by: Record<string, RemoteEntry>; addr?: Record<string, AddressEntry> };
   /** 입력 폼: 닫힌 까닭 — 옛 대화에는 없다 */
   closed?: FormClosedBy;
+  /** 입력 폼: 목록 항목마다 그린 줄과 고른 줄(4-6). 줄마다 저장값 · 표시값 · 함께 저장할 값만 둔다. 폼이 닫히면 지운다 */
+  lists?: Record<string, FormListState>;
+  /** 입력 폼: 흉내 본인인증 항목마다 거래 상태(4-6). 결과는 가린 값만. 폼이 닫히면 지운다 */
+  idv?: Record<string, IdvState>;
   /** 목록: 누를 때 쓸 행(그린 항목만). 옛 대화에는 받은 항목 그대로만 있다(cards 없음 — 볼 때 옛 모양으로 그린다) */
   items?: ListItem[] | Record<string, string>[];
   chosen?: number | null;
@@ -67,6 +71,29 @@ export interface Msg {
   list?: { title: string; layout: ListLayout; cols: number; fold: number; pick: ListPick; css: string; scope: string; cards: Rich[][]; names: string[]; links: string[]; compacted?: boolean };
   /** 웹 콘텐츠: 노드가 실행될 때 한 번 가져와 정리한 결과(캐시 없음). 이미지 주소는 원래 주소 — 볼 때 서명한다 */
   web?: WebShown;
+}
+
+/**
+ * 폼 안 목록 항목 하나 — 그린 카드(drawn)와 줄마다 저장값 · 표시값 · 함께 저장할 값(rows, 그린 줄만). 줄 원본은 두지 않는다.
+ * api 는 for(이 결과를 만든 이 폼 항목 값) · sig(쓴 입력의 대조 값) · at(불러온 시각) · final(한도에 걸려 다시 시도할 수 없음)
+ */
+export interface FormListState {
+  state: 'wait' | 'ok' | 'empty' | 'error';
+  rows: RemoteRow[];
+  chosen: number | null;
+  drawn: { layout: ListLayout; cols: number; fold: number; scope: string; css: string; cards: Rich[][]; names: string[] };
+  text?: string;
+  for?: Record<string, string>;
+  sig?: string;
+  at?: number;
+  final?: boolean;
+}
+/** 흉내 본인인증 한 항목 — tx 거래 id, token 창 주소 값의 대조 값, at 시작 시각, starts 이 폼에서 시작한 횟수. result 는 가린 값만 */
+export interface IdvState {
+  state: 'ready' | 'open' | 'cancel' | 'fail' | 'done' | 'expired';
+  tx?: string; token?: string; at?: number;
+  result?: { name: string; phone: string; birth: string };
+  starts: number;
 }
 
 /** 입력 폼이 닫힌 까닭 — 완료 · 나가기 · 검증 실패 · 인증 실패 · 다른 문의로 넘어감 */
@@ -293,6 +320,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       const { values, filled } = prefilled(formSpec(c).fields, s.vars);
       if (filled.length) tr(s, '채움', `${filled.join(', ')} — 대화에서 이미 받은 값을 미리 채움`);
       s.msgs.push({ who: 'form', flow: flow.id, node: n.id, values, errors: {}, verify: {}, done: false });
+      openLists(s, s.msgs.length - 1, formSpec(c).fields);
       s.wait = { type: 'form', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
     }
     case 'condition': {
@@ -463,7 +491,7 @@ function abandon(s: Session) {
   delete s.from;
   const w = s.wait; if (!w) return;
   const m = s.msgs[w.m];
-  if (m && (m.who === 'form' || m.who === 'list')) { m.done = true; m.abandoned = true; if (m.who === 'form') { m.closed = 'abandoned'; delete m.remote; } }
+  if (m && (m.who === 'form' || m.who === 'list')) { m.done = true; m.abandoned = true; if (m.who === 'form') { m.closed = 'abandoned'; delete m.remote; delete m.lists; delete m.idv; } }
   s.wait = null;
   tr(s, '중단', '다른 흐름으로 바뀜');
 }
@@ -990,6 +1018,8 @@ function acceptedValues(fields: FormField[], given: Record<string, string>): Rec
     const v = String(given[f.key] ?? '').trim();
     // API 로 불러오는 항목은 그대로 두고 제출할 때 보관한 목록으로 다시 본다(remoteChecked)
     if (PICK_TYPES.includes(f.type)) out[f.key] = f.source || choicesFor(f, out).some((c) => c.value === v) ? v : '';
+    // 목록 · 본인인증 값은 화면 값을 버린다 — 서버가 고른 줄 · 거래 상태로 채운다(serverValues)
+    else if (f.type === 'list' || f.type === 'idv') out[f.key] = '';
     else if (f.type === 'consent') out[f.key] = v === FORM_YES ? FORM_YES : '';
     else out[f.key] = v;
     if (f.type === 'address') for (const k of [`${f.key}_detail`, `${f.key}_zip`]) out[k] = String(given[k] ?? '').trim();
@@ -1005,7 +1035,7 @@ function acceptedValues(fields: FormField[], given: Record<string, string>): Rec
 function prefilled(fields: FormField[], vars: Record<string, unknown>): { values: Record<string, string>; filled: string[] } {
   const values: Record<string, string> = {}, filled: string[] = [];
   fields.forEach((f) => {
-    if (f.type === 'phone_verify' || f.type === 'bizno' || f.type === 'consent' || (f.mask && !f.keepRaw)) return;
+    if (f.type === 'phone_verify' || f.type === 'bizno' || f.type === 'consent' || f.type === 'list' || f.type === 'idv' || (f.mask && !f.keepRaw)) return;
     const held = vars[f.key];
     const v = typeof held === 'string' || typeof held === 'number' ? String(held).trim() : '';
     if (!v) return;
@@ -1021,6 +1051,7 @@ function prefilled(fields: FormField[], vars: Record<string, unknown>): { values
 function fieldError(f: FormField, values: Record<string, string>): string | null {
   const v = String(values[f.key] || '').trim();
   if (f.type === 'consent') return f.required && v !== FORM_YES ? '동의해 주세요.' : null;
+  if (f.type === 'list') return f.required && !v ? `${f.label}${eulreul(f.label)} 골라 주세요.` : null;
   if (f.required && !v) return PICK_TYPES.includes(f.type) ? '하나를 골라 주세요.' : `${f.label}${eulreul(f.label)} 입력해 주세요.`;
   if (!v) return null;
   if (f.type === 'text' && [...v].length > f.maxLength) return `${f.maxLength}자까지 입력할 수 있어요.`;
@@ -1050,6 +1081,10 @@ type Picked = { labels: Record<string, string>; keeps: Record<string, string> };
 async function fieldsChecked(s: Session, m: Msg, fields: FormField[], vis: FormField[]): Promise<Picked> {
   vis.forEach((f) => {
     const v = String(m.values![f.key] || '').trim();
+    if (f.type === 'idv') {
+      if (m.idv?.[f.key]?.state !== 'done') m.errors![f.key] = IDV_TEXT.need;
+      return;
+    }
     if (f.type === 'phone_verify') {
       const st = m.verify![f.key] || {};
       if (!st.ok) m.errors![f.key] = '휴대폰 인증을 마쳐 주세요.';
@@ -1063,6 +1098,8 @@ async function fieldsChecked(s: Session, m: Msg, fields: FormField[], vis: FormF
   // API 로 불러온 선택지 — 낸 값이 보관한 목록(없거나 낡았으면 다시 불러온 목록)에 있는지. 표시명은 그 목록에서 정한다
   const remote = await remoteChecked(s, m, fields, vis, m.values!);
   for (const [k, text] of Object.entries(remote.errors)) m.errors![k] ??= text;
+  // API 목록 항목 — 고른 줄이 지금 입력의 목록에 있는지(낡았으면 다시 불러 본다)
+  await listsChecked(s, m, fields, vis);
   return remote;
 }
 
@@ -1087,6 +1124,14 @@ function storedValues(m: Msg, vis: FormField[], { labels, keeps }: Picked) {
       // 표시명은 보기에 적힌 것으로 서버가 정한다(화면이 보낸 글을 쓰지 않는다)
       if (f.labeled) stored[f.key + '_label'] = raw[f.key + '_label'] = choice?.label ?? '';
     }
+    // 목록 항목 — 고른 줄의 저장값 · 표시값 · 함께 저장할 값(서버가 보관한 줄에서만). 말풍선 · 대화 기록에는 표시값
+    if (f.type === 'list') {
+      const row = chosenRow(m, f.key);
+      v = row?.value ?? ''; show = read[f.key] = row?.label ?? '';
+      stored[f.key + '_label'] = raw[f.key + '_label'] = row?.label ?? '';
+      for (const k of f.list?.keep ?? []) if (k.key) stored[k.key] = raw[k.key] = row?.keep?.[k.key] ?? '';
+    }
+    if (f.type === 'idv') { v = m.idv?.[f.key]?.state === 'done' ? FORM_YES : ''; show = v ? '본인인증 완료' : ''; }
     // 동의는 말풍선에 넣지 않는다(「예 · 아니오」만 늘어서 읽기 어렵다) — 변수에는 예 · 아니오
     if (f.type === 'consent') { v = raw[f.key] = v === FORM_YES ? FORM_YES : FORM_NO; show = ''; }
     if (f.type === 'address') {
@@ -1106,21 +1151,30 @@ function storedValues(m: Msg, vis: FormField[], { labels, keeps }: Picked) {
   });
   // 함께 저장할 값 — 서버가 재검증에서 찾은 줄에서 꺼낸 값만(화면은 이 이름으로 값을 낼 수 없다)
   for (const [k, v] of Object.entries(keeps)) stored[k] = raw[k] = v;
+  // 본인인증 결과(가린 값) — 항목 값 뒤에 넣는다(검증이 받은 값이 이 뒤에 덮는다)
+  vis.forEach((f) => {
+    const got = f.type === 'idv' && f.idv ? m.idv?.[f.key]?.result : undefined;
+    if (got) for (const k of ['name', 'phone', 'birth'] as const) if (f.idv!.save[k]) stored[f.idv!.save[k]] = raw[f.idv!.save[k]] = got[k];
+  });
   return { stored, raw, read, shown };
 }
 
 /** 이 폼이 만드는 이름 — 숨겨져 값이 없으면 검증 도구에 빈 값으로 보낸다(같은 이름의 예전 대화 변수를 보내지 않게) */
-const ownNames = (fields: FormField[]) => new Set(fields.flatMap((f) => [...inputKeys([f]), ...derivedKeys(f), ...(f.source?.keep ?? []).map((k) => k.key)]));
+const ownNames = (fields: FormField[]) => new Set(fields.flatMap((f) => [...inputKeys([f]), ...derivedKeys(f), ...keepVars({ fields: [f] }).map((k) => k.key)]));
 
 /**
  * 검증 한 번(제출 시 검증 · 단계 검증 같은 길) — 실패면 횟수를 세고, 정한 횟수 · 부른 횟수 상한에 닿으면 「검증 실패」 출구로 폼을 닫는다.
  * 실패 문구는 정한 항목 아래(그 항목이 places 에 있을 때), 아니면 버튼 위(st.error). 'ok' 면 받은 값을 돌려준다
  */
-async function checkOnce(s: Session, m: Msg, st: CheckState, k: FormCheck, places: FormField[], stored: Record<string, unknown>, raw: Record<string, string>, own: Set<string>, label: string): Promise<{ ok: true; vars: Record<string, unknown> } | { ok: false; closed: boolean }> {
+async function checkOnce(s: Session, m: Msg, st: CheckState, k: FormCheck, places: FormField[], stored: Record<string, unknown>, raw: Record<string, string>, own: Set<string>, label: string, idvKeys: string[] = []): Promise<{ ok: true; vars: Record<string, unknown> } | { ok: false; closed: boolean }> {
   delete st.error;
   const out = await runCheck(s, st, k, own, stored, raw);
   if (out.ok) return out;
-  if (out.kind === 'check') st.tries += 1;
+  if (out.kind === 'check') {
+    st.tries += 1;
+    // 업무 실패면 본인인증 결과도 되돌린다 — 다시 인증해야 한다(시작 횟수는 남긴다)
+    for (const key of idvKeys) if (m.idv?.[key]) { m.idv[key] = { state: 'ready', starts: m.idv[key].starts }; tr(s, '본인인증', '검증 실패 · 결과 되돌림'); }
+  }
   // 업무 실패가 정한 횟수에 닿거나, 부른 횟수 전체(업무 실패 + 시스템 오류)가 상한에 닿으면 「검증 실패」 — 바깥 API 가 죽어 있어도 끝없이 부르지 않는다
   const why = st.tries >= k.maxTries ? `업무 실패 ${st.tries}번` : st.calls >= FORM_LIMITS.checkCalls ? `부른 횟수 ${st.calls}번(상한)` : '';
   if (why) {
@@ -1172,7 +1226,7 @@ async function stepChecked(s: Session, m: Msg, spec: FormSpec, at: Map<string, n
   const upTo = vis.filter((f) => (at.get(f.key) ?? 0) <= i);
   const { stored, raw } = storedValues(m, upTo, picked);
   const state = ((m.stepCheck ??= {})[i] ??= { tries: 0, calls: 0 });
-  const out = await checkOnce(s, m, state, st.check, vis.filter((f) => at.get(f.key) === i), stored, raw, ownNames(spec.fields), `${i + 1}단계`);
+  const out = await checkOnce(s, m, state, st.check, vis.filter((f) => at.get(f.key) === i), stored, raw, ownNames(spec.fields), `${i + 1}단계`, upTo.filter((f) => f.type === 'idv').map((f) => f.key));
   if (!out.ok) return out.closed ? 'closed' : 'stop';
   takeStepVars(m, spec, i, out.vars);
   // 고쳐 넣은 값까지 담아 지문을 다시 만든다(고친 항목이 앞 단계면 그 단계도) — 같은 값으로 다시 부르지 않게
@@ -1188,9 +1242,9 @@ export async function stepForm(s: Session, mi: number, step: number) {
   m.errors = {}; delete m.adjusted;
   if (m.check) delete m.check.error;
   Object.values(m.stepCheck ?? {}).forEach((x) => delete x.error);
-  m.values = acceptedValues(fields, m.values || {});
+  m.values = serverValues(m, fields, acceptedValues(fields, m.values || {}));
   const vis = fields.filter((f) => fieldVisible(f, m.values!, s));
-  fields.filter((f) => !vis.includes(f)).forEach((f) => inputKeys([f]).forEach((k) => { delete m.values![k]; }));
+  dropHidden(s, m, fields, vis);
   m.step = step;
   const remote = await fieldsChecked(s, m, fields, vis.filter((f) => at.get(f.key) === step));
   if (Object.keys(m.errors).length) return;
@@ -1208,10 +1262,10 @@ export async function submitForm(s: Session, mi: number) {
   Object.values(m.stepCheck ?? {}).forEach((x) => delete x.error);
   const spec = formSpec(n.cfg);
   const fields = spec.fields, at = stepOfKeys(spec);
-  m.values = acceptedValues(fields, m.values || {});
+  m.values = serverValues(m, fields, acceptedValues(fields, m.values || {}));
   const vis = fields.filter((f) => fieldVisible(f, m.values!, s));
   // 숨겨진 항목의 값은 버린다 — 화면이 들고 있던 값이 저장되지 않게(서버가 보이는지 다시 판정한다)
-  fields.filter((f) => !vis.includes(f)).forEach((f) => inputKeys([f]).forEach((k) => { delete m.values![k]; }));
+  dropHidden(s, m, fields, vis);
   // 단계형이면 오류가 난 항목 가운데 가장 앞 단계로 화면을 돌린다
   const backTo = (keys: string[]) => { if (spec.steps.length && keys.length) m.step = Math.min(...keys.map((k) => at.get(k) ?? 0)); };
   const remote = await fieldsChecked(s, m, fields, vis);
@@ -1228,7 +1282,7 @@ export async function submitForm(s: Session, mi: number) {
   // 단계 검증이 받은 값 — 단계 차례대로, 뒤가 앞을 덮는다
   spec.steps.forEach((_st, i) => Object.assign(stored, m.stepVars?.[i] ?? {}));
   if (spec.check) {
-    const out = await checkOnce(s, m, (m.check ??= { tries: 0, calls: 0 }), spec.check, vis, stored, raw, ownNames(fields), '제출 시');
+    const out = await checkOnce(s, m, (m.check ??= { tries: 0, calls: 0 }), spec.check, vis, stored, raw, ownNames(fields), '제출 시', vis.filter((f) => f.type === 'idv').map((f) => f.key));
     if (!out.ok) {
       if (!out.closed && spec.steps.length) m.step = spec.check.field && m.errors[spec.check.field] ? at.get(spec.check.field) ?? 0 : Math.max(...vis.map((f) => at.get(f.key) ?? 0));
       return;
@@ -1255,7 +1309,7 @@ const httpOf = (s: Pick<Session, 'offline'>, sample: boolean): ToolHttp => (samp
 /** 폼을 닫는다 — 닫힌 까닭을 남기고, API 선택지 보관은 지운다(대화 상태를 키우지 않는다) */
 function closeForm(m: Msg, why: FormClosedBy) {
   m.done = true; m.closed = why;
-  delete m.remote; delete m.passed; delete m.stepCheck; delete m.stepVars; delete m.adjusted; delete m.step;
+  delete m.remote; delete m.lists; delete m.idv; delete m.passed; delete m.stepCheck; delete m.stepVars; delete m.adjusted; delete m.step;
 }
 
 /* ── API 선택지 ── */
@@ -1355,6 +1409,7 @@ export async function loadOptions(s: Session, mi: number, key: string, given: Re
   if (!n) return;
   const fields = formSpec(n.cfg).fields, f = fields.find((x) => x.key === key), src = f?.source;
   if (!f || !src) return;
+  if (f.type === 'list') return loadList(s, mi, f, fields, given);
   const date = f.type === 'date';
   const remote = m.remote ??= { calls: 0, by: {} };
   const own = Object.fromEntries(remoteInputs(f, fields).map((k) => [k, String(given[k] ?? '').trim()]));
@@ -1706,4 +1761,256 @@ export function compactRich(s: Session): void {
     } else continue;
     total -= before - sizeOf(m);
   }
+}
+
+/* ── 폼 안 목록 항목 · 흉내 본인인증(계약 4-6) ── */
+
+export const FORM_LIST_TEXT = { error: '목록을 불러오지 못했어요.' } as const;
+export const IDV_TEXT = {
+  need: '본인인증을 마쳐 주세요.',
+  cancel: '창을 닫아 본인인증을 마치지 못했어요.',
+  fail: '본인인증에 실패했어요. 다시 시도해 주세요.',
+  expired: '시간이 지났어요. 다시 시도해 주세요.',
+} as const;
+/** 흉내 창의 가상 사람 세 명 — 실제 사람이 아니다. 고르면 서버가 그 자리에서 가려 저장하고 원문은 어디에도 남기지 않는다 */
+export const IDV_PEOPLE = [
+  { name: '홍길동', phone: '01012345678', birth: '1990-01-15' },
+  { name: '김시험', phone: '01098765432', birth: '1985-07-03' },
+  { name: '이예시', phone: '01055556666', birth: '2001-11-30' },
+] as const;
+
+const listScope = (mi: number, key: string) => `lf${mi}_${key}`;
+const emptyDrawn = (k: FormList, scope: string): FormListState['drawn'] => ({ layout: k.layout, cols: k.cols, fold: foldOf(k.layout, k.cols), scope, css: '', cards: [], names: [] });
+const cellOf = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : '');
+
+/** 폼 목록 설정을 목록 노드 그리기(renderList) 모양으로 — 칸 값은 미리 꺼내 두므로 칸의 from 경로는 쓰지 않는다. 읽히는 이름은 표시값 칸 */
+function formListSpec(k: FormList): ListSpec {
+  return {
+    legacy: false, from: 'var', source: '', fields: k.fields.map((f) => ({ key: f.key, label: f.label, type: f.type })), rows: [], maps: k.maps,
+    layout: k.layout, cols: k.cols, max: k.max, html: k.html, css: k.css, title: '', emptyText: '', failText: '', failExit: false,
+    pick: 'next', saveTo: '', as: '', map: [], linkField: '', echo: false, echoField: k.label || k.value,
+  };
+}
+
+/**
+ * 받은 줄을 그린다 — 칸(직접 입력은 칸 key, 변수 · API 는 from 점 경로)을 꺼내 목록 노드처럼 그리고,
+ * 그린 줄마다 저장값 · 표시값 · 함께 저장할 값만 남긴다(줄 원본의 다른 칸은 대화 상태에 두지 않는다)
+ */
+function drawFormList(s: Session, k: FormList, data: unknown[], scope: string, manual: boolean): Pick<FormListState, 'rows' | 'drawn'> {
+  const spec = formListSpec(k);
+  const cells = data.map((it) => Object.fromEntries(k.fields.map((f) => [f.key, cellOf(pathGet(it, manual ? f.key : f.from || f.key))])));
+  const r = renderList(spec, listRows(spec, cells), s.vars, scope);
+  const rows: RemoteRow[] = r.rows.map((row) => {
+    const keep: Record<string, string> = {};
+    for (const x of k.keep) {
+      const v = (row[x.field] ?? '').trim();
+      if (x.key && v && v.length <= FORM_LIMITS.keepValue) keep[x.key] = v;
+    }
+    return { value: (row[k.value] ?? '').trim(), label: (row[k.label || k.value] ?? '').trim(), ...(Object.keys(keep).length ? { keep } : {}) };
+  });
+  return { rows, drawn: { layout: k.layout, cols: k.cols, fold: foldOf(k.layout, k.cols), scope, css: r.css, cards: r.cards, names: r.names } };
+}
+
+/** 폼이 열릴 때 직접 입력 · 목록 변수의 줄을 한 번 만든다(변수는 그때 값). API 목록은 화면이 form_options 로 부른다 */
+function openLists(s: Session, mi: number, fields: FormField[]) {
+  const m = s.msgs[mi];
+  for (const f of fields) {
+    const k = f.list;
+    if (f.type !== 'list' || !k) continue;
+    const scope = listScope(mi, f.key), lists = (m.lists ??= {});
+    if (k.from === 'api') { lists[f.key] = { state: 'wait', rows: [], chosen: null, drawn: emptyDrawn(k, scope) }; continue; }
+    const data = k.from === 'manual' ? k.rows : s.vars[k.var];
+    if (!Array.isArray(data)) {
+      lists[f.key] = { state: 'error', rows: [], chosen: null, drawn: emptyDrawn(k, scope), text: FORM_LIST_TEXT.error };
+      tr(s, '목록', `「${f.label}」 원본 「${k.var}」이 목록이 아님`);
+      continue;
+    }
+    const drawn = drawFormList(s, k, data, scope, k.from === 'manual');
+    lists[f.key] = { ...drawn, chosen: null, ...(drawn.rows.length ? { state: 'ok' } : { state: 'empty', text: k.emptyText || EMPTY_TEXT }) };
+  }
+}
+
+/** 고른 줄 */
+const chosenRow = (m: Msg, key: string): RemoteRow | undefined => {
+  const l = m.lists?.[key];
+  return l && l.chosen !== null ? l.rows[l.chosen] : undefined;
+};
+
+/** 목록 · 본인인증 항목의 값을 서버가 아는 것으로 채운다 — 목록은 고른 줄의 저장값, 본인인증은 마쳤으면 「예」 */
+function serverValues(m: Msg, fields: FormField[], values: Record<string, string>): Record<string, string> {
+  for (const f of fields) {
+    if (f.type === 'list') values[f.key] = chosenRow(m, f.key)?.value ?? '';
+    if (f.type === 'idv') values[f.key] = m.idv?.[f.key]?.state === 'done' ? FORM_YES : '';
+  }
+  return values;
+}
+
+/** 숨겨진 항목의 값을 버린다. 숨겨진 본인인증은 결과도 버린다(시작 횟수는 남긴다) */
+function dropHidden(s: Session, m: Msg, fields: FormField[], vis: FormField[]) {
+  fields.filter((f) => !vis.includes(f)).forEach((f) => {
+    inputKeys([f]).forEach((k) => { delete m.values![k]; });
+    const e = f.type === 'idv' ? m.idv?.[f.key] : undefined;
+    if (e && e.state !== 'ready') { m.idv![f.key] = { state: 'ready', starts: e.starts }; tr(s, '본인인증', '항목이 숨겨져 결과 버림'); }
+  });
+}
+
+/** API 목록에 보낼 입력 — 선택지 API 와 같은 길(이 폼 항목은 화면 값, 아니면 대화 변수) */
+function listInputs(s: Session, f: FormField, fields: FormField[], values: Record<string, string>) {
+  const own = Object.fromEntries(remoteInputs(f, fields).map((k) => [k, String(values[k] ?? '').trim()]));
+  const { inputs, empty } = optionInputs(s, f.source!, new Set(fields.map((x) => x.key)), values);
+  return { own, inputs, empty, sig: optionsSig(f.source!.tool, inputs) };
+}
+
+/** 도구를 불러 목록 배열을 받는다 — 원본 보내기가 꺼진 도구는 개인정보를 가려 보낸다(선택지 API 와 같은 규칙) */
+async function fetchListData(offline: boolean, src: ChoiceSource, inputs: Record<string, string>): Promise<{ name: string } & ({ ok: true; list: unknown[] } | { ok: false; why: string })> {
+  const found = apiToolOf(src.tool), tool = found?.tool;
+  if (!found || !tool) return { ok: false, name: src.tool, why: `도구 「${src.tool}」가 없음` };
+  const sent = tool.raw ? inputs : Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, maskForModel(v)]));
+  let res: { status: number; data: unknown };
+  try { res = await requestTool(tool, sent, httpOf({ offline }, found.sample)); } catch (error) { return { ok: false, name: tool.name, why: error instanceof Error ? error.message : String(error) }; }
+  if (res.status < 200 || res.status >= 300) return { ok: false, name: tool.name, why: String(res.status) };
+  const mismatch = okMismatch(src, res.data);
+  if (mismatch) return { ok: false, name: tool.name, why: `${res.status} · ${mismatch}` };
+  const list = pathGet(res.data, src.list);
+  if (!Array.isArray(list)) return { ok: false, name: tool.name, why: `${res.status} · 「${src.list || '(응답 전체)'}」가 목록이 아님` };
+  return { ok: true, name: tool.name, list };
+}
+
+/**
+ * API 목록 불러오기(form_options 의 목록 항목) — 30번 한도 · 입력 대조 값 · 10분 보관은 선택지 API 와 같다(보관은 지금 입력의 결과 하나).
+ * 같은 입력으로 10분 안에 불러 둔 것이면 부르지 않고 고른 줄도 그대로 둔다. 10분이 지나 다시 부르면 고른 줄의 저장값을 새 목록에서 다시 찾는다
+ */
+async function loadList(s: Session, mi: number, f: FormField, fields: FormField[], given: Record<string, string>) {
+  const m = s.msgs[mi], k = f.list!, src = f.source!, lists = (m.lists ??= {}), scope = listScope(mi, f.key);
+  const before = lists[f.key];
+  const { own, inputs, empty, sig } = listInputs(s, f, fields, given);
+  const put = (e: Partial<FormListState>) => { lists[f.key] = { state: 'wait', rows: [], chosen: null, drawn: emptyDrawn(k, scope), for: own, ...e }; };
+  if (empty.length) {
+    const e = fields.find((x) => x.key === empty[0])!;
+    return put({ text: `먼저 「${e.label}」${eulreul(e.label)} ${PICK_TYPES.includes(e.type) ? '골라' : '입력해'} 주세요.` });
+  }
+  if (before?.sig === sig && before.at && Date.now() - before.at < FORM_LIMITS.remoteTtlMs && before.state !== 'error') { before.for = own; return; }
+  const remote = (m.remote ??= { calls: 0, by: {} });
+  if (remote.calls >= FORM_LIMITS.remoteCalls) {
+    tr(s, '목록', `${apiToolOf(src.tool)?.tool.name ?? src.tool} → 오류 · 조회 ${FORM_LIMITS.remoteCalls}번 넘음`);
+    return put({ state: 'error', text: REMOTE_TEXT.limit, final: true });
+  }
+  remote.calls += 1;
+  const got = await fetchListData(!!s.offline, src, inputs);
+  if (!got.ok) { tr(s, '목록', `${got.name} → 오류 · ${got.why}`); return put({ state: 'error', text: FORM_LIST_TEXT.error }); }
+  const drawn = drawFormList(s, k, got.list, scope, false);
+  tr(s, '목록', `${got.name} → ${drawn.rows.length ? `${drawn.rows.length}개` : '0건'}`);
+  const was = before?.sig === sig && before.chosen !== null ? before.rows[before.chosen]?.value : undefined;
+  const again = was !== undefined ? drawn.rows.findIndex((r) => r.value === was) : -1;
+  put({ ...drawn, chosen: again >= 0 ? again : null, sig, at: Date.now(), ...(drawn.rows.length ? { state: 'ok' } : { state: 'empty', text: k.emptyText || src.emptyText || EMPTY_TEXT }) });
+}
+
+/** API 목록이 지금 입력 · 10분 안의 것인가 — 고르기(form_pick)는 이것이 참일 때만 받는다 */
+export function listFresh(s: Session, m: Msg, f: FormField, fields: FormField[], values: Record<string, string>): boolean {
+  const l = m.lists?.[f.key];
+  if (!l || l.state !== 'ok') return false;
+  if (f.list?.from !== 'api') return true;
+  const { empty, sig } = listInputs(s, f, fields, values);
+  return !empty.length && l.sig === sig && !!l.at && Date.now() - l.at < FORM_LIMITS.remoteTtlMs;
+}
+
+/**
+ * 제출 · 단계 때 API 목록의 고른 줄을 다시 본다 — 앞 항목 값이 바뀌어 입력이 달라졌으면 고른 줄을 지우고,
+ * 10분이 지났으면 다시 불러 고른 줄의 저장값이 새 목록에 있는지 본다(없으면 「목록에서 다시 골라 주세요.」)
+ */
+async function listsChecked(s: Session, m: Msg, fields: FormField[], vis: FormField[]) {
+  const mi = s.msgs.indexOf(m);
+  for (const f of vis) {
+    const l = m.lists?.[f.key];
+    if (f.type !== 'list' || f.list?.from !== 'api' || !f.source || !l || l.chosen === null) continue;
+    const { empty, sig } = listInputs(s, f, fields, m.values!);
+    if (empty.length || l.sig !== sig) {
+      l.chosen = null; m.values![f.key] = '';
+      tr(s, '목록', `「${f.label}」 API 입력이 바뀌어 고른 줄을 지움`);
+      if (f.required) m.errors![f.key] ??= `${f.label}${eulreul(f.label)} 골라 주세요.`;
+      continue;
+    }
+    if (l.at && Date.now() - l.at < FORM_LIMITS.remoteTtlMs) continue;
+    await loadList(s, mi, f, fields, m.values!);
+    const now = m.lists![f.key];
+    m.values![f.key] = chosenRow(m, f.key)?.value ?? '';
+    if (now.chosen === null) {
+      m.errors![f.key] ??= now.state === 'error' ? REMOTE_TEXT.retry : REMOTE_TEXT.outside;
+      tr(s, '목록', `재검증 「${f.label}」 → ${now.state === 'error' ? '오류' : '목록 밖'}`);
+    }
+  }
+}
+
+/**
+ * 목록 줄 고르기(form_pick) — 서버가 보관한 줄을 고른다(화면이 보낸 이 항목 값은 보지 않는다). 폼 값은 conversation.ts 가 먼저 넣는다.
+ * select 는 고르기만, submit 은 제출과 같고, next 는 그 항목이 든 단계의 [다음]과 같다(마지막 보이는 단계면 제출)
+ */
+export async function pickFormRow(s: Session, mi: number, key: string, index: number) {
+  const m = s.msgs[mi], n = formNodeOf(s, m);
+  if (!n) return;
+  const spec = formSpec(n.cfg), f = spec.fields.find((x) => x.key === key)!;
+  m.lists![key].chosen = index;
+  if (m.errors) delete m.errors[key];
+  tr(s, '목록', `「${f.label}」 ${index + 1}번째 줄 고름`);
+  if (f.list?.tap === 'submit') return submitForm(s, mi);
+  if (f.list?.tap === 'next') {
+    const at = stepOfKeys(spec), step = at.get(key) ?? 0;
+    const values = serverValues(m, spec.fields, acceptedValues(spec.fields, m.values || {}));
+    const vis = spec.fields.filter((x) => fieldVisible(x, values, s));
+    const later = spec.steps.some((_st, j) => j > step && vis.some((x) => at.get(x.key) === j));
+    return later ? stepForm(s, mi, step) : submitForm(s, mi);
+  }
+}
+
+/** 본인인증 시작(idv_start) — 새 거래를 만든다. 앞 거래는 버린다(한 항목에 열린 거래는 하나). 창 주소 값의 원문은 상태에 두지 않는다 */
+export function idvStart(s: Session, mi: number, key: string) {
+  const m = s.msgs[mi], before = m.idv?.[key];
+  const tx = newIdvTx();
+  (m.idv ??= {})[key] = { state: 'open', tx, token: idvKey(idvUrlToken(tx)), at: Date.now(), starts: (before?.starts ?? 0) + 1 };
+  if (m.errors) delete m.errors[key];
+  tr(s, '본인인증', '시작');
+}
+
+/** 본인인증 상태 확인(idv_status) — 10분이 지났으면 만료, 창이 신호 없이 닫혔으면(closed) 취소 */
+export function idvStatus(s: Session, mi: number, key: string, closed: boolean) {
+  const e = s.msgs[mi].idv?.[key];
+  if (!e || e.state !== 'open') return;
+  if (Date.now() - (e.at ?? 0) >= IDV_TTL_MS) { e.state = 'expired'; tr(s, '본인인증', '만료'); return; }
+  if (closed) { e.state = 'cancel'; tr(s, '본인인증', '취소'); }
+}
+
+/** 창 주소 — open 일 때만 화면에 싣는다 */
+export const idvUrl = (tx: string): string => `/v1/idv/mock/${tx}?t=${idvUrlToken(tx)}`;
+
+/** 흉내 창의 거래가 이 대화에서 기다리는 폼의 것인지 — 기다리는 폼(되묻는 중이면 그 앞의 폼)의 본인인증 항목만 본다 */
+function idvOf(s: Session, tx: string): IdvState | undefined {
+  const w = s.wait?.type === 'confirm' ? s.wait.from : s.wait;
+  if (!w || w.type !== 'form') return undefined;
+  return Object.values(s.msgs[w.m]?.idv ?? {}).find((e) => e.tx === tx);
+}
+export type IdvAnswer = 'ok' | 'not_found' | 'expired' | 'closed';
+/** 흉내 창 요청 확인 — 거래 · 창 주소 값이 맞는가(not_found), 10분 안인가(expired, 상태도 만료로), 아직 열려 있는가(closed) */
+export function idvCheck(s: Session, tx: string, token: string): IdvAnswer {
+  const e = idvOf(s, tx);
+  if (!e?.token || !idvMatches(token, e.token)) return 'not_found';
+  if (Date.now() - (e.at ?? 0) >= IDV_TTL_MS) {
+    if (e.state === 'open') { e.state = 'expired'; tr(s, '본인인증', '만료'); }
+    return 'expired';
+  }
+  return e.state === 'open' ? 'ok' : 'closed';
+}
+/**
+ * 흉내 창의 결과(한 거래에 한 번) — 가상 사람을 고르면 그 자리에서 가린 값만 남기고 완료, fail 이면 실패.
+ * 이름 · 번호 · 거래 id 는 실행 기록에 남기지 않는다
+ */
+export function idvFinish(s: Session, tx: string, token: string, pick: number | null): IdvAnswer {
+  const c = idvCheck(s, tx, token);
+  if (c !== 'ok') return c;
+  const e = idvOf(s, tx)!;
+  const p = pick === null ? undefined : IDV_PEOPLE[pick];
+  if (!p) { e.state = 'fail'; tr(s, '본인인증', '실패'); return 'ok'; }
+  e.state = 'done';
+  e.result = { name: maskAs('name', p.name), phone: maskPhone(p.phone), birth: maskAs('birth', p.birth) };
+  tr(s, '본인인증', '완료');
+  return 'ok';
 }

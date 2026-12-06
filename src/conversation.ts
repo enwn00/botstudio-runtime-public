@@ -6,10 +6,11 @@ import { renderList } from './render/list.ts';
 import { signCss, signRich, type Rich } from './render/rich.ts';
 import { mediaPath } from './fetch/media.ts';
 import { visibleOf } from './engine/cond.ts';
-import { formSpec, inputKeys, remoteInputs, type FormField } from './engine/form.ts';
+import { formSpec, inputKeys, remoteInputs, stepOfKeys, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { checkCode, choose, exitForm, formNodeOf, loadOptions, maskBiz, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, stepForm, submitForm, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
+import { IDV_TEXT, checkCode, choose, exitForm, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, listFresh, loadOptions, maskBiz, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, stepForm, submitForm, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
+import { IDV_MAX_STARTS, IDV_TTL_MS, idvMock } from './engine/context.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
 import type { Bot, Flow, GNode } from './engine/types.ts';
@@ -25,10 +26,22 @@ export type Input =
   | { type: 'form_address'; field: string; query: string }
   | { type: 'send_code'; field: string; phone: string }
   | { type: 'check_code'; field: string; code: string }
-  | { type: 'pick'; index: number };
+  | { type: 'pick'; index: number }
+  /** 폼 안 목록 항목의 줄 고르기 — values 는 폼 전체 값(form 입력과 같은 모양) */
+  | { type: 'form_pick'; field: string; index: number; values: Record<string, string> }
+  /** 흉내 본인인증 시작 · 상태 확인(closed — 창이 신호 없이 닫힘) */
+  | { type: 'idv_start'; field: string }
+  | { type: 'idv_status'; field: string; closed?: boolean };
 
 /** 지금 대화 상태에서는 받을 수 없는 입력(예: 기다리는 폼이 없는데 폼을 냈다) */
 export class NotApplicable extends Error {}
+const IDV_UNAVAILABLE = '지금은 본인인증을 쓸 수 없어요.';
+
+/** 방금 시작한 본인인증 거래 id — 실행 서비스가 흉내 창 요청을 이 대화로 찾을 표에 넣는다 */
+export function idvTxOf(s: Session, field: string): string | undefined {
+  const w = s.wait;
+  return w?.type === 'form' ? s.msgs[w.m]?.idv?.[field]?.tx : undefined;
+}
 
 /**
  * 화면에 보내는 항목 — 정리된 모양(form.ts formSpec). options 는 옛 화면을 위한 저장값 목록이고, 새 화면은 choices(표시명 · 저장값 · 상위값)를 쓴다.
@@ -43,8 +56,16 @@ interface FieldSpec {
   remote?: true; remoteInputs?: string[]; emptyText?: string;
   /** 주소 항목에 주소 찾기 도구가 있다 — 화면은 [주소 찾기]를 보이고 form_address 를 보낸다 */
   search?: true;
+  /** 목록 항목 — 누르면 동작, API 로 불러오면 remote · remoteInputs(그린 줄은 폼 메시지의 lists[key]) */
+  list?: { tap: 'select' | 'submit' | 'next'; remote?: true; remoteInputs?: string[] };
+  /** 흉내 본인인증 항목 — 버튼 문구, 제공자가 mock 이 아니면 unavailable(상태는 폼 메시지의 idv[key]) */
+  idv?: { button: string; unavailable?: true };
 }
-const viewField = (f: FormField, all: FormField[]): FieldSpec => ({
+const viewField = (f: FormField, all: FormField[]): FieldSpec => (f.type === 'list' || f.type === 'idv' ? {
+  key: f.key, label: f.label, type: f.type, required: f.required, visible: f.visible,
+  ...(f.type === 'list' ? { list: { tap: f.list?.tap ?? 'select', ...(f.list?.from === 'api' ? { remote: true as const, remoteInputs: remoteInputs(f, all) } : {}) } } : {}),
+  ...(f.type === 'idv' ? { idv: { button: f.idv?.button ?? '', ...(idvMock() ? {} : { unavailable: true as const }) } } : {}),
+} : {
   key: f.key, label: f.label, type: f.type, required: f.required, visible: f.visible,
   ...(f.source ? { remote: true as const, remoteInputs: remoteInputs(f, all), ...(f.source.emptyText ? { emptyText: f.source.emptyText } : {}) }
     : f.choices.length || PICK.includes(f.type) ? { options: f.choices.map((c) => c.value), choices: f.choices } : {}),
@@ -62,13 +83,17 @@ const PICK: readonly string[] = ['radio', 'select'];
 interface RemoteView { state: 'wait' | 'ok' | 'empty' | 'error'; choices?: { value: string; label: string }[]; text?: string; for: Record<string, string>; retry?: false }
 /** 주소 찾기 한 항목의 지금 상태 — 검색어는 싣지 않는다 */
 interface AddressView { state: 'wait' | 'ok' | 'empty' | 'error'; rows?: { road: string; zip: string; sub: string }[]; text?: string; retry?: false }
+/** 폼 안 목록 항목의 그린 줄 — 줄의 저장값 · 함께 저장할 값은 싣지 않는다(화면은 카드와 순번만 안다) */
+interface FormListView { state: 'wait' | 'ok' | 'empty' | 'error'; layout: ListLayout; cols: number; fold: number; scope: string; css: string; cards: Rich[][]; names: string[]; chosen: number | null; text?: string; for?: Record<string, string>; retry?: false }
+/** 흉내 본인인증 상태 — url 은 open 일 때만, shown(가린 이름 · 번호)은 done 일 때만 */
+interface IdvView { state: 'ready' | 'open' | 'cancel' | 'fail' | 'done' | 'expired'; url?: string; shown?: { name: string; phone: string }; text?: string }
 
 /** via · tone · tries 는 미리보기(관리자 테스트 탭)에만 들어간다 */
 export type ViewMessage =
   | { index: number; type: 'user'; text: string }
   | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; links?: { label: string; url: string }[]; via?: string }
   | { index: number; type: 'notice'; text: string; tone?: 'warn' | 'err' }
-  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string; until?: number; left?: number; wait?: number }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean>; submitLabel?: string; display?: 'sheet'; open?: 'auto'; steps?: { title: string; desc: string; keys: string[] }[]; step?: number; adjusted?: string[]; formError?: { kind: 'check' | 'system'; text: string }; checking?: boolean; remote?: Record<string, RemoteView>; address?: Record<string, AddressView>; closedBy?: FormClosedBy }
+  | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string; until?: number; left?: number; wait?: number }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean>; submitLabel?: string; display?: 'sheet'; open?: 'auto'; steps?: { title: string; desc: string; keys: string[] }[]; step?: number; adjusted?: string[]; formError?: { kind: 'check' | 'system'; text: string }; checking?: boolean; remote?: Record<string, RemoteView>; address?: Record<string, AddressView>; lists?: Record<string, FormListView>; idv?: Record<string, IdvView>; closedBy?: FormClosedBy }
   /**
    * 목록 — 항목마다 그린 카드(정리된 나무)와 범위를 묶은 CSS(scope 는 목록 상자의 data-lst 값). 원래 항목 값은 내보내지 않는다(틀에 쓴 것만 보인다).
    * fold 는 처음에 보일 개수이자 「더보기」로 더 펼칠 개수(0 이면 접지 않음), names 는 항목마다 읽히는 이름, links 는 pick 이 link 일 때 항목마다 열 주소(없으면 빈 값).
@@ -237,6 +262,37 @@ async function applyInput(s: Session, input: Input): Promise<void> {
       if (!m.verify![input.field]?.sent) throw new NotApplicable('인증번호를 먼저 받아 주세요.');
       await checkCode(s, mi, input.field, input.code); return;
     }
+    case 'form_pick': {
+      const { m, mi, fields, node } = waitingForm();
+      const f = fields.find((x) => x.key === input.field);
+      if (!f || f.type !== 'list' || !f.list) throw new NotApplicable(`「${input.field}」는 이 폼의 목록 항목이 아닙니다.`);
+      const keys = new Set(inputKeys(fields));
+      const values = Object.fromEntries(Object.entries(input.values).filter(([k]) => keys.has(k)).map(([k, v]) => [k, String(v)]));
+      if (!fieldVisible(f, values, s)) throw new NotApplicable(`「${f.label}」는 지금 보이지 않는 항목입니다.`);
+      const l = m.lists?.[f.key];
+      if (!l || !Number.isInteger(input.index) || input.index < 0 || input.index >= l.rows.length) throw new NotApplicable('목록에 없는 줄입니다.');
+      if (!listFresh(s, m, f, fields, values)) throw new NotApplicable('목록이 바뀌었어요. 목록을 다시 불러와 주세요.');
+      if (f.list.tap === 'next' && (stepOfKeys(formSpec(node.cfg)).get(f.key) ?? 0) > (m.step ?? 0)) throw new NotApplicable('앞 단계를 먼저 마쳐 주세요.');
+      m.values = values;
+      await pickFormRow(s, mi, f.key, input.index); return;
+    }
+    case 'idv_start': {
+      const { m, mi, fields } = waitingForm();
+      const f = fields.find((x) => x.key === input.field);
+      if (!f || f.type !== 'idv') throw new NotApplicable(`「${input.field}」는 이 폼의 본인인증 항목이 아닙니다.`);
+      if (!idvMock()) throw new NotApplicable(IDV_UNAVAILABLE);
+      if (!fieldVisible(f, m.values || {}, s)) throw new NotApplicable(`「${f.label}」는 지금 보이지 않는 항목입니다.`);
+      const e = m.idv?.[f.key];
+      if (e?.state === 'done') throw new NotApplicable('본인인증을 이미 마쳤어요.');
+      if ((e?.starts ?? 0) >= IDV_MAX_STARTS) throw new NotApplicable(`본인인증은 ${IDV_MAX_STARTS}번까지 시작할 수 있어요. 「나가기」 후 처음부터 다시 해 주세요.`);
+      idvStart(s, mi, f.key); return;
+    }
+    case 'idv_status': {
+      const { mi, fields } = waitingForm();
+      const f = fields.find((x) => x.key === input.field);
+      if (!f || f.type !== 'idv') throw new NotApplicable(`「${input.field}」는 이 폼의 본인인증 항목이 아닙니다.`);
+      idvStatus(s, mi, f.key, input.closed === true); return;
+    }
     case 'pick': {
       if (!w || w.type !== 'list') throw new NotApplicable('지금은 고를 목록이 없습니다.');
       if (!(s.msgs[w.m].items || [])[input.index]) throw new NotApplicable('목록에 없는 항목입니다.');
@@ -334,7 +390,31 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
             state: e.state, ...(e.state === 'ok' ? { rows: e.rows } : {}), ...(e.text ? { text: e.text } : {}), ...(e.final ? { retry: false as const } : {}),
           }])),
         } : {};
-        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), ...(spec.display === 'sheet' ? { display: 'sheet' as const, ...(spec.open === 'auto' ? { open: 'auto' as const } : {}) } : {}), fields, values: m.done && !debug ? {} : m.values || {}, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}), ...steps, ...adjusted, ...formError, ...(spec.check || spec.steps.some((st) => st.check) ? { checking: true } : {}), ...remote, ...address, ...(m.done && m.closed ? { closedBy: m.closed } : {}) });
+        // 폼 안 목록 — 그린 카드 · 고른 순번만(줄의 저장값 · 함께 저장할 값은 싣지 않는다). 끝나지 않은 폼에만
+        const offline = !!s.offline;
+        const lists = !m.done && m.lists && Object.keys(m.lists).length ? {
+          lists: Object.fromEntries(Object.entries(m.lists).map(([k, l]): [string, FormListView] => [k, {
+            state: l.state, layout: l.drawn.layout, cols: l.drawn.cols, fold: l.drawn.fold, scope: l.drawn.scope, css: signCss(l.drawn.css, offline),
+            cards: l.drawn.cards.map((card) => signRich(card, offline)), names: l.drawn.names, chosen: l.chosen,
+            ...(l.text ? { text: l.text } : {}), ...(l.for ? { for: l.for } : {}), ...(l.final ? { retry: false as const } : {}),
+          }])),
+        } : {};
+        // 흉내 본인인증 — 끝나지 않은 폼에만. 창 주소는 열려 있고 10분 안일 때만, 가린 이름 · 번호는 마쳤을 때만
+        const idvFields = spec.fields.filter((f) => f.type === 'idv');
+        const idv = !m.done && idvFields.length ? {
+          idv: Object.fromEntries(idvFields.map((f): [string, IdvView] => {
+            const e = m.idv?.[f.key];
+            const st = e?.state === 'open' && Date.now() - (e.at ?? 0) >= IDV_TTL_MS ? 'expired' : e?.state ?? 'ready';
+            return [f.key, {
+              state: st, ...(st === 'open' && e?.tx ? { url: idvUrl(e.tx) } : {}), ...(st === 'done' && e?.result ? { shown: { name: e.result.name, phone: e.result.phone } } : {}),
+              ...(st === 'cancel' || st === 'fail' || st === 'expired' ? { text: IDV_TEXT[st] } : {}),
+            }];
+          })),
+        } : {};
+        // 목록 항목의 값(고른 줄의 저장값)은 화면에 싣지 않는다 — 끝난 폼은 표시값이 남는다(관리자 대화 기록)
+        const listKeys = new Set(spec.fields.filter((f) => f.type === 'list').map((f) => f.key));
+        const values = m.done ? (debug ? m.values || {} : {}) : Object.fromEntries(Object.entries(m.values || {}).filter(([k]) => !listKeys.has(k)));
+        messages.push({ index, type: 'form', title: spec.title, desc: spec.desc, ...(spec.submitLabel ? { submitLabel: spec.submitLabel } : {}), ...(spec.display === 'sheet' ? { display: 'sheet' as const, ...(spec.open === 'auto' ? { open: 'auto' as const } : {}) } : {}), fields, values, errors: m.errors || {}, verify, done: !!m.done, abandoned: !!m.abandoned, ...(Object.keys(fixed).length ? { fixed } : {}), ...steps, ...adjusted, ...formError, ...(spec.check || spec.steps.some((st) => st.check) ? { checking: true } : {}), ...remote, ...address, ...lists, ...idv, ...(m.done && m.closed ? { closedBy: m.closed } : {}) });
         return;
       }
     });
