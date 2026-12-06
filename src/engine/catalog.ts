@@ -28,8 +28,13 @@ export const LIST_COLUMNS: Record<string, [string, string][]> = {
   reservations: [['when', '이용일시'], ['branch', '지점'], ['room', '회의실'], ['status', '상태'], ['no', '예약번호']],
 };
 
-/** 목록 항목 — 고르면 no 가 saveTo 변수에 들어간다 */
-export type ListItem = Record<string, string> & { no: string };
+/**
+ * 고른 값을 두는 예약 칸 — 등록 도구 목록의 항목마다 idPath 의 값을 이 이름으로 둔다. 칸 이름(영문 소문자로 시작)과 겹칠 수 없다.
+ * 옛 대화 상태의 항목은 고른 값을 no 에 두었다(그때는 도구 칸 no 와 겹쳐 칸 값이 지워졌다) — 읽을 때는 _id 가 없으면 no 를 본다(list.ts listRows · pickValues)
+ */
+export const PICK_ID = '_id';
+/** 목록 항목 — 고르면 _id(옛 항목은 no)가 saveTo 변수에 들어간다 */
+export type ListItem = Record<string, string>;
 
 /** 실제로 부르는 도구의 결과 — result 는 도구의 출구 이름 */
 export interface PartCall { result: string; vars: Record<string, unknown> }
@@ -83,7 +88,7 @@ export function mapOutputs(t: ApiTool, res: { status: number; data: unknown }): 
       const items: ListItem[] = [];
       let size = 2;
       for (const it of (Array.isArray(v) ? v : []).slice(0, TOOL_MAX_ITEMS)) {
-        const row = { ...Object.fromEntries((o.columns || []).map((c) => [c.key, clip(pathGet(it, c.key))])), no: clip(pathGet(it, o.idPath || 'id')) } as ListItem;
+        const row = { ...Object.fromEntries((o.columns || []).map((c) => [c.key, clip(pathGet(it, c.key))])), [PICK_ID]: clip(pathGet(it, o.idPath || 'id')) } as ListItem;
         size += byteLength(row) + 1;
         if (size > MAX_LIST_BYTES) break;
         items.push(row);
@@ -209,16 +214,17 @@ export const BASIC_PARTS = [
   { kind: '노드', name: '상담사 연결', desc: '대화 요약과 고른 값을 상담사 화면에 넘깁니다.', dev: ['모의 연결기(mock)', '상담 시간: 평일 9~18시'] },
 ];
 
-/** 이 봇이 쓸 수 있는 도구 전부 — 등록 도구가 먼저, 그다음 예시 API 도구(같은 id 의 등록 도구가 없을 때), 그다음 예시 도구 */
-export const allParts = (): Part[] => {
-  const own = botTools();
+/** 이 봇이 쓸 수 있는 도구 전부 — 등록 도구가 먼저, 그다음 예시 API 도구(같은 id 의 등록 도구가 없을 때), 그다음 예시 도구.
+ * tools 를 주면 그 봇의 등록 도구로 본다(지금 고른 봇이 아닌 봇을 검사할 때) */
+export const allParts = (tools: ApiTool[] = botTools()): Part[] => {
+  const own = tools;
   return [...own.map(toolPart), ...SAMPLE_TOOLS.filter((t) => !own.some((o) => o.id === t.id)).map((t): Part => ({ ...toolPart(t), custom: false, sample: true })), ...PARTS];
 };
 /** 지금 봇의 등록 도구 — 봇이 없을 때(편집기 바깥 · 시험)는 없음 */
 function botTools(): ApiTool[] {
   try { return curBot()?.tools || []; } catch { return []; }
 }
-export const partById = (id: string | undefined) => allParts().find((p) => p.id === id);
+export const partById = (id: string | undefined, tools?: ApiTool[]) => allParts(tools).find((p) => p.id === id);
 /** 목록 원본(변수 이름)의 칸 — 예시 목록이면 정해 둔 칸, 등록 도구의 목록 출력이면 그 정의의 칸 */
 export function listColumnsOf(source: string | undefined): [string, string][] {
   if (!source) return [];
@@ -281,7 +287,8 @@ export function moduleExits(moduleId: string, flows: Flow[]): string[] {
 const currentFlows = (): Flow[] => { try { return curBot()?.flows || []; } catch { return []; } };
 
 /** 노드의 출구 이름들. 모듈 호출은 그 모듈의 흐름을 봐야 해서, 지금 봇이 아닌 봇을 볼 때는 flows 를 넘긴다. */
-export function portsOf(n: GNode, flows?: Flow[]): string[] {
+/** flows · tools 를 주면 그 봇의 흐름 · 등록 도구로 본다(없으면 지금 고른 봇) */
+export function portsOf(n: GNode, flows?: Flow[], tools?: ApiTool[]): string[] {
   const c = n.cfg || {};
   switch (n.type) {
     case 'module': return moduleExits(c.module, flows || currentFlows());
@@ -290,7 +297,7 @@ export function portsOf(n: GNode, flows?: Flow[]): string[] {
     case 'form': return formPorts(c);
     case 'list': return listPorts(c);
     case 'condition': return (c.branches || []).map((b: { name: string }) => b.name).concat(['그 외']);
-    case 'tool': { const p = partById(c.part); return p ? p.results.slice() : ['성공', '시스템 오류']; }
+    case 'tool': { const p = partById(c.part, tools); return p ? p.results.slice() : ['성공', '시스템 오류']; }
     case 'doc': return ['답함', '근거 없음'];
     case 'web': return ['성공', '가져오지 못함'];
     case 'handoff': return ['연결됨', '상담 시간 아님'];
