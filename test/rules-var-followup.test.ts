@@ -1,7 +1,9 @@
-// 4-D 보완 — 다른 흐름이 만든 변수는 경고로 본다.
+// 4-D 보완 — 다른 흐름이 만든 변수는 경고로, 목록 칸은 넘겨받은 봇의 도구로, 목록 틀의 {_id} 는 항목 값으로 본다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { problems } from '../src/engine/rules.ts';
+import { listColumnsOf } from '../src/engine/catalog.ts';
+import { withBot } from '../src/engine/context.ts';
+import { problems, varsProduced, varsUsed } from '../src/engine/rules.ts';
 import type { ApiTool, Bot, Flow, GNode } from '../src/engine/types.ts';
 
 const node = (id: string, type: string, cfg: Record<string, unknown>, title = id): GNode => ({ id, type, title, cfg, x: 0, y: 0 }) as GNode;
@@ -28,4 +30,15 @@ test('다른 흐름이 만든 변수 — 조건 · 도구 입력 · 문구 · �
     ['warn', say('「안내」 문구', 'rp_ask', '성과 조회')],
     ['warn', say('「주문 고르기」의 원본', 'order_rows', '성과 조회')],
   ], '목록 원본은 한 번만 알린다');
+});
+
+test('목록 칸 — 넘겨받은 봇의 등록 도구로 찾는다(지금 고른 봇이 아니어도)', () => {
+  const list = node('l1', 'list', { from: 'var', source: 'order_rows', html: '<b>{item}</b>', css: '', pick: 'next', as: 'o' });
+  const other = botOf([flowOf('f1', '주문', [list])], [listTool]), here = botOf([], []);
+  withBot(here, () => {
+    assert.deepEqual(listColumnsOf('order_rows'), [], '인자 없이 부르면 지금 고른 봇 기준');
+    assert.deepEqual(listColumnsOf('order_rows', other.tools), [['order_no', '주문 번호'], ['item', '상품']]);
+    assert.ok(varsProduced(list, other).some((v) => v.key === 'o_order_no'), JSON.stringify(varsProduced(list, other)));
+    assert.ok(!varsUsed(list, other).some((u) => u.key === 'item'), '도구 칸 이름은 틀의 항목 값');
+  });
 });
