@@ -112,6 +112,11 @@ export interface Session {
    * 웹 콘텐츠 노드는 안내 카드만 내고, 이미지 주소는 서명하지 않는다(서버가 방문자가 고른 주소를 가져오지 않게)
    */
   offline?: boolean;
+  /**
+   * 「시작」 흐름(인사 메뉴)으로 넘어오기 전에 고객이 하던 시나리오. 다른 시나리오에서 「시나리오 이동」으로 인사 메뉴에 왔으면
+   * 거기서 기다리는 것도 시나리오 중간으로 본다(4-8 y3 · y4 — 시작 흐름이라고 새 문의로 보면 같은 인텐트로 되묻는다)
+   */
+  from?: string;
 }
 
 export function newSession(id: Session['id'], version: Session['version'], toolResults: Record<string, string>): Session {
@@ -137,6 +142,7 @@ const fill = (s: Session, t: unknown) => String(t || '').replace(/\{([a-z_][a-z0
 
 /** 대화를 비운다(변수 · 기다리던 것 · 모듈 자리까지). 인사 흐름 없이 빈 대화로 시작할 때도 쓴다. */
 export function resetSession(s: Session) {
+  delete s.from;
   Object.assign(s, { msgs: [], vars: { sys_channel: '웹 채팅', sys_today: isoDay(kstDay()) }, wait: null, at: null, stack: [], trace: [], ended: false });
 }
 
@@ -176,6 +182,8 @@ async function run(s: Session, flowId: string, nodeId: string) {
   delete s.endedIn;
   s.handedOff = false;
   let flow = flowById(flowId)!;
+  // 흐름의 처음부터 달리면 새로 시작한 것이다 — 예전에 하던 시나리오는 잊는다
+  if (startOf(gOf(s, flow))?.id === nodeId) delete s.from;
   // 어느 흐름을 지나갔는지 남긴다(대화 기록의 「지나간 길」). 같은 흐름을 이어 가는 것이면 다시 적지 않는다.
   // 「못 알아들었을 때」 흐름은 적지 않는다 — 고객이 가려던 길이 아니라 갈 곳이 없어 들른 곳이고, 문서로 답했는지는 「문서」 줄에 남는다
   if (flow.kind !== '폴백' && lastFlowNoted(s) !== flow.name) tr(s, '흐름', `「${flow.name}」`);
@@ -187,7 +195,7 @@ async function run(s: Session, flowId: string, nodeId: string) {
     s.at = { flow: flow.id, node: node.id };
     const r: StepResult = await step(s, flow, node);
     if (r.wait) return;
-    if (r.end) { s.wait = null; s.ended = true; s.endedIn = flow.kind; return; }
+    if (r.end) { delete s.from; s.wait = null; s.ended = true; s.endedIn = flow.kind; return; }
     if (r.call) {
       const mf = flowById(r.call);
       if (!mf || mf.kind !== '모듈') { say(s, 'sys', '부를 모듈이 없어요.', { tone: 'err' }); s.ended = true; return; }
@@ -209,9 +217,14 @@ async function run(s: Session, flowId: string, nodeId: string) {
       node = g.nodes.find((n) => n.id === e2.to); continue;
     }
     if (r.jump) {
+      const outerId = s.stack[0]?.flow ?? flow.id;
       s.stack = []; // 다른 시나리오로 넘어가면 모듈로 돌아갈 자리는 버린다
       const f2 = flowById(r.jump);
       if (!f2) { say(s, 'sys', '넘어갈 시나리오가 없어요.', { tone: 'err' }); s.ended = true; return; }
+      // 시나리오에서 인사 메뉴(시작 흐름)로 넘어가면 하던 시나리오를 기억한다. 다른 시나리오로 넘어가면 잊는다
+      const outerFlow = flowById(outerId);
+      if (f2.kind === '시작' && outerFlow && outerFlow.kind !== '시작') s.from = s.from ?? outerFlow.id;
+      else if (f2.kind !== '시작') delete s.from;
       tr(s, '이동', `「${flow.name}」 → 「${f2.name}」`);
       flow = f2; g = gOf(s, flow); node = startOf(g); continue;
     }
@@ -430,6 +443,7 @@ function resumePending(s: Session) {
 
 function abandon(s: Session) {
   s.stack = [];
+  delete s.from;
   const w = s.wait; if (!w) return;
   const m = s.msgs[w.m];
   if (m && (m.who === 'form' || m.who === 'list')) { m.done = true; m.abandoned = true; if (m.who === 'form') { m.closed = 'abandoned'; delete m.remote; } }
@@ -660,8 +674,9 @@ export async function userText(s: Session, raw: string) {
   }
   // 버튼 · 목록을 기다리는 중이면 먼저 규칙으로 고른다(다듬기 · 정확 일치 · 동의어 · 엔터티 · 대답 말 · 순서 말). 짧은 대답은 문서로 보내지 않는다
   if (w && await pickByRule(s, bot, w, text)) return;
-  // 시작 인사의 메뉴에서 기다리는 것은 「시나리오 중간」으로 보지 않는다 — 거기서 한 말은 새 문의다
-  const midScenario = !!w && flowById(w.flow)?.kind !== '시작';
+  // 시작 인사의 메뉴에서 기다리는 것은 「시나리오 중간」으로 보지 않는다 — 거기서 한 말은 새 문의다.
+  // 단 다른 시나리오에서 인사 메뉴로 넘어온 것이면(s.from) 하던 시나리오의 중간이다
+  const midScenario = !!w && (flowById(w.flow)?.kind !== '시작' || !!s.from);
   // 이어지는 질문이면 문서를 찾을 검색어를 다시 쓴다 — 이번 입력 동안 문서 검색 노드도 이 검색어를 쓴다
   const docQuery = await followUpQuery(s, text);
   if (docQuery !== text) s.vars.sys_doc_query = docQuery;
@@ -705,7 +720,7 @@ export async function userText(s: Session, raw: string) {
   }
   if (c.kind === 'intent' && c.flow) {
     // 모듈 안에서 기다리는 중이면 고객이 시작한 맨 바깥 시나리오를 「하던 것」으로 본다(모듈 이름은 고객이 모른다)
-    const outer = w ? flowById(s.stack[0]?.flow ?? w.flow) : undefined;
+    const outer = w ? flowById(s.stack[0]?.flow ?? s.from ?? w.flow) : undefined;
     if (w && (w.flow === c.flow.id || outer?.id === c.flow.id)) { say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return; }
     // 시나리오 도중 다른 시나리오의 말 — 하던 것(입력한 값 · 모듈 안의 자리)을 말없이 버리지 않고, 넘어갈지 먼저 묻는다
     if (w && midScenario) {

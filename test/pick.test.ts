@@ -127,3 +127,21 @@ test('그 외 먼저 — 물음꼴이 아닌 못 고른 말은 「그 외」로,
   assert.notEqual(h.last, '그 외로 왔어요', h.t.raw());
   assert.equal((await asked({ options: OPTS, elseFirst: true }, '판매량이요')).v.wait?.type, 'choice', '「그 외」 선이 없으면 쓰이지 않는다');
 });
+
+test('y3 · y4 — 다른 시나리오에서 넘어온 인사 메뉴는 시나리오 중간이다(같은 인텐트로 처음부터 다시 하지 않는다)', async () => {
+  const { app } = await serve(snapWith({ options: OPTS }));
+  const t = await talk(app);
+  await t.say('회의실 예약하고 싶어요');
+  assert.equal(t.view().wait?.type, 'choice', t.raw());
+  const before = t.botTexts().length;
+  await t.say('회의실 예약하고 싶어요');
+  assert.equal(t.botTexts().at(-2), '지금 「회의실 예약」을 도와드리고 있어요.', t.raw());
+  assert.equal(t.botTexts().length, before + 2, '메뉴를 처음부터 다시 그리지 않는다');
+});
+
+test('인사 메뉴에서 바로 기다리는 것은 지금처럼 새 문의다', async () => {
+  const { app } = await serve(snapWith({ options: OPTS }));
+  const t = await talk(app);
+  await t.say('회의실 예약하고 싶어요');
+  assert.ok(!t.botTexts().some((x) => x.startsWith('지금 「')), t.raw());
+});
