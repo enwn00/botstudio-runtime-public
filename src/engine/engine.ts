@@ -679,7 +679,8 @@ async function answerBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extr
   if ((w.type !== 'choice' && w.type !== 'form') || !c.flow) return false;
   const outer = flowById(s.stack[0]?.flow ?? w.flow);
   if (w.flow !== c.flow.id && outer?.id !== c.flow.id && s.from !== c.flow.id) return false;
-  if (w.type === 'form') return fillFormBySlot(s, w, c, text);
+  // 폼은 흐름 안(또는 모듈을 부른 바깥 흐름)의 것만 — 인사 메뉴로 넘어온 시나리오(s.from)는 지금처럼 다시 돌려 그 시나리오가 말을 읽게 둔다
+  if (w.type === 'form') return s.from !== c.flow.id && fillFormBySlot(s, w, c, text);
   const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node);
   const saveTo = String(n?.cfg.saveTo ?? '');
   const slot = saveTo ? c.it.slots.find((x) => x.name === saveTo) : undefined;
@@ -785,9 +786,10 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
   keys.forEach((k) => { values[k] = got[k]; });
   tr(s, '나누기', `「${text}」 → 같은 시나리오 #${c.intent} → 폼 칸 ${keys.map((k) => `${k}=${got[k]}`).join(', ')}`);
   fillSlots(s, c.it, c.ents, true);
-  const last = got[keys[keys.length - 1]];
+  // 고르는 항목은 저장값 대신 보기 표시명으로 말한다
+  const shown = keys.map((k) => { const f = open.find((x) => x.key === k)!; return PICK_TYPES.includes(f.type) ? choicesFor(f, values).find((x) => x.value === got[k])?.label ?? got[k] : got[k]; });
   s.msgs.splice(w.m, 1);
-  say(s, 'bot', `말씀하신 ${keys.map((k) => `「${got[k]}」`).join(' · ')}${eulreul(last)} 채웠어요. 확인하고 보내 주세요.`, { via: '폼 칸 채움' });
+  say(s, 'bot', `말씀하신 ${shown.map((x) => `「${x}」`).join(' · ')}${eulreul(shown[shown.length - 1])} 채웠어요. 확인하고 보내 주세요.`, { via: '폼 칸 채움' });
   s.msgs.push(m);
   w.m = s.msgs.length - 1;
   return true;
