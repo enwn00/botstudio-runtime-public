@@ -49,9 +49,10 @@ async function branches(region: string): Promise<{ status: number; data: unknown
     throw new FetchError('timeout', '예시 API: 시간 초과(흉내)');
   }
   if (code === 'ERROR') return { status: 500, data: { message: '예시 API 내부 오류(흉내)' } };
-  const byRegion: Record<string, { code: string; name: string }[]> = {
-    SEOUL: [{ code: 'GN', name: '강남점' }, { code: 'SS', name: '성수점' }],
-    GYEONGGI: [{ code: 'PG', name: '판교점' }],
+  // tel 은 선택지의 「함께 저장할 값」 예(지점 전화) — 가상 번호
+  const byRegion: Record<string, { code: string; name: string; tel: string }[]> = {
+    SEOUL: [{ code: 'GN', name: '강남점', tel: '02-555-0101' }, { code: 'SS', name: '성수점', tel: '02-555-0202' }],
+    GYEONGGI: [{ code: 'PG', name: '판교점', tel: '031-555-0303' }],
     JEJU: [],
   };
   const found = byRegion[code];

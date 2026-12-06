@@ -4,7 +4,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { formCfgErrors, formPublishErrors } from '../src/engine/form.ts';
+import { formCfgErrors, formPublishErrors, formSpec, keepVars } from '../src/engine/form.ts';
+import { bodyShown } from '../src/engine/engine.ts';
 import { problems } from '../src/engine/rules.ts';
 import { sampleApi, setSampleSlowMs } from '../src/fetch/sample-api.ts';
 import { setToolHosts } from '../src/engine/context.ts';
@@ -28,6 +29,11 @@ before(async () => {
     if (url.pathname === '/notlist') return json(200, { items: { id: 'x' } });
     if (url.pathname === '/dup') return json(200, { items: [{ id: 'a', name: 'A' }, { id: '', name: '빈 값' }, { id: 'a', name: '겹침' }, { id: 'x'.repeat(150), name: 'y'.repeat(150) }, { id: { o: 1 }, name: '객체' }, { id: 7, name: 7 }] });
     if (url.pathname === '/echo') return json(200, { items: [{ id: url.searchParams.get('q') ?? '', name: 'echo' }] });
+    if (url.pathname === '/okrows') return json(200, { result: { code: Number(url.searchParams.get('code') ?? 0), flag: true }, items: [{ id: 'GN', name: '강남점', tel: '02-555-0101', no: 12, info: { x: 1 }, long: 'x'.repeat(501), blank: ' ' }, { id: 'SS', name: '성수점', tel: '02-555-0202' }] });
+    if (url.pathname === '/phone') return json(200, { items: [{ id: 'a', name: '담당 010-1234-5678', mail: 'a@b.co' }] });
+    if (url.pathname === '/big') return json(200, { items: Array.from({ length: 400 }, (_v, i) => ({ id: `v${i}`, name: `이름 ${i}`, memo: '긴 설명 '.repeat(10) })) });
+    if (url.pathname === '/fail') return json(400, { error: { message: '지역 값이 틀렸습니다' } });
+    if (url.pathname === '/plain') return res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
     json(404, {});
   });
   await new Promise<void>((r) => api.listen(0, '127.0.0.1', r));
@@ -76,7 +82,7 @@ async function optionsTalkCfg(cfg: Record<string, unknown>, tools: ApiTool[] = [
 test('예시 API — 지역 목록 · 지점 목록(GET, 물음표 뒤 값)', async () => {
   const regions = await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/regions' });
   assert.equal(((regions.data as { regions: unknown[] }).regions).length, 5);
-  assert.deepEqual((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=SEOUL' })).data, { branches: [{ code: 'GN', name: '강남점' }, { code: 'SS', name: '성수점' }] });
+  assert.deepEqual((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=SEOUL' })).data, { branches: [{ code: 'GN', name: '강남점', tel: '02-555-0101' }, { code: 'SS', name: '성수점', tel: '02-555-0202' }] });
   assert.deepEqual((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=JEJU' })).data, { branches: [] });
   assert.equal((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=ERROR' })).status, 500);
   assert.equal((await sampleApi({ method: 'GET', url: 'https://sample-api.invalid/branches?region=MARS' })).status, 400);
@@ -365,11 +371,134 @@ test('시험 호출 /internal/preview/options — 꺼낸 보기 앞 10개 · 개
   const call = (field: unknown, inputs: Record<string, string> = {}) => app.inject({ method: 'POST', url: '/internal/preview/options', headers: { 'x-internal-secret': SECRET }, payload: { snapshot: fixture(), field, inputs } });
   const ok = await call(REGION);
   assert.equal(ok.statusCode, 200);
-  const got = ok.json<{ state: string; count: number; choices: unknown[] }>();
-  assert.deepEqual({ ...got, choices: got.choices.length }, { state: 'ok', count: 5, choices: 5 });
-  assert.deepEqual((await call(BRANCH, { 지역: 'JEJU' })).json(), { state: 'empty', count: 0, choices: [], text: '이 지역에는 아직 지점이 없어요.' });
+  const got = ok.json<{ state: string; count: number; choices: unknown[]; status: number; body: { regions: unknown[] } }>();
+  assert.deepEqual({ ...got, choices: got.choices.length, body: got.body.regions.length }, { state: 'ok', count: 5, choices: 5, status: 200, body: 5 });
+  assert.deepEqual((await call(BRANCH, { 지역: 'JEJU' })).json(), { state: 'empty', count: 0, choices: [], text: '이 지역에는 아직 지점이 없어요.', status: 200, body: { branches: [] } });
   const error = (await call(BRANCH, { 지역: 'ERROR' })).json();
   assert.equal(error.state, 'error');
   assert.equal(error.why, '500');
   assert.equal((await call({ key: 'x', type: 'select' })).statusCode, 422);
+});
+
+/* ── 출처 공통(4-2) — 성공 조건 · 응답 보기 · 함께 저장할 값 ── */
+
+const ownTool = (id: string, path: string): ApiTool => ({ id, name: id, desc: '', method: 'GET', url: `${base}${path}`, inputs: [], outputs: [] });
+const SHOP = (extra: Record<string, unknown> = {}) => ({ key: 'branch', label: '지점', type: 'radio', required: true, visible: null, source: { tool: 'shops', inputs: {}, list: 'items', value: 'id', label: 'name', ...extra } });
+
+test('성공 조건 — 일치면 지금처럼 목록, 불일치 · 경로 없음은 error(문구는 지금 오류와 같음, 실행 기록 「성공 조건 불일치」), 비운 옛 설정은 지금과 같다', async () => {
+  const run = async (path: string, ok: unknown) => {
+    const { formOf, state, load } = await optionsTalk([SHOP(ok === undefined ? {} : { ok })], [ownTool('shops', path)]);
+    await load('branch');
+    return { remote: formOf().remote!.branch, trace: (await state()).trace.map((x) => x.text) };
+  };
+  assert.equal((await run('/okrows?code=0', { path: 'result.code', value: '0' })).remote.state, 'ok');
+  assert.equal((await run('/okrows?code=0', { path: 'result.flag', value: 'true' })).remote.state, 'ok');
+  const miss = await run('/okrows?code=9', { path: 'result.code', value: '0' });
+  assert.deepEqual([miss.remote.state, miss.remote.text], ['error', '목록을 불러오지 못했어요. 다시 시도해 주세요.']);
+  assert.ok(miss.trace.includes('shops → 오류 · 200 · 성공 조건 불일치(result.code = 9)'), miss.trace.join('\n'));
+  const none = await run('/okrows', { path: 'result.nope', value: '0' });
+  assert.ok(none.trace.includes('shops → 오류 · 200 · 성공 조건 불일치(result.nope = 없음)'));
+  // 비운 설정(경로 · 값 둘 다 빔)과 칸이 없는 옛 설정은 2xx + 배열이면 성공
+  assert.equal((await run('/okrows?code=9', { path: '', value: '' })).remote.state, 'ok');
+  assert.equal((await run('/okrows?code=9', undefined)).remote.state, 'ok');
+});
+
+test('함께 저장할 값 — 제출 때 서버가 고른 줄에서 꺼낸 값만 저장, 화면이 보낸 같은 이름은 무시, 객체 · 501자 · 빈 값은 저장 안 함', async () => {
+  const keep = [{ path: 'tel', key: 'branch_tel' }, { path: 'no', key: 'branch_no' }, { path: 'info', key: 'branch_info' }, { path: 'long', key: 'branch_long' }, { path: 'blank', key: 'branch_blank' }];
+  const { t, state, formMsg, load } = await optionsTalk([SHOP({ keep })], [ownTool('shops', '/okrows')]);
+  await load('branch');
+  // 보관 줄에는 value · label · keep 만(줄 전체를 두지 않는다)
+  assert.deepEqual((await formMsg()).remote!.by.branch.rows[0], { value: 'GN', label: '강남점', keep: { branch_tel: '02-555-0101', branch_no: '12' } });
+  await t.send({ type: 'form', values: { branch: 'GN', branch_tel: '010-0000-0000', branch_info: '가짜' } });
+  const v = (await state()).vars;
+  assert.equal(v.branch_tel, '02-555-0101');
+  assert.equal(v.branch_no, '12');
+  for (const k of ['branch_info', 'branch_long', 'branch_blank']) assert.equal(v[k], undefined, k);
+});
+
+test('함께 저장할 값 — 보관이 없으면 제출 때 다시 불러 꺼내고, 숨겨진 항목이면 저장하지 않는다', async () => {
+  const keep = [{ path: 'tel', key: 'branch_tel' }];
+  const again = await optionsTalk([SHOP({ keep })], [ownTool('shops', '/okrows')]);
+  await again.t.send({ type: 'form', values: { branch: 'SS' } });
+  assert.equal((await again.state()).vars.branch_tel, '02-555-0202');
+  const gate = { key: 'want', label: '지점 고르기', type: 'radio', required: true, visible: null, choices: [{ value: 'y', label: '예' }, { value: 'n', label: '아니오' }] };
+  const hidden = await optionsTalk([gate, { ...SHOP({ keep }), required: false, visible: { target: 'want', op: 'eq', value: 'y' } }], [ownTool('shops', '/okrows')]);
+  await hidden.t.send({ type: 'form', values: { want: 'n', branch: 'GN' } });
+  const s = await hidden.state();
+  assert.equal(s.vars.want, 'n');
+  assert.equal(s.vars.branch_tel, undefined);
+});
+
+test('저장 규칙 — 성공 조건 · 함께 저장할 값(개수 · 경로 · 이름 · 겹침)', () => {
+  const errs = (fields: unknown[], check?: unknown) => formCfgErrors({ fields, ...(check ? { check } : {}) }, '「폼」');
+  const PATH = '「폼」 「지역」의 응답 경로는 점으로 이은 영문 · 숫자 · 밑줄 100자까지입니다(예: data.items)';
+  const with_ = (extra: Record<string, unknown>) => [{ ...REGION, source: { ...REGION.source, ...extra } }];
+  assert.deepEqual(errs(with_({ ok: { path: 'result.code', value: '0' }, keep: [{ path: 'tel', key: 'region_tel' }] })), []);
+  assert.deepEqual(errs(with_({ ok: { path: '', value: '' }, keep: [] })), []);
+  assert.ok(errs(with_({ ok: { path: 'result.code', value: '' } })).includes('「폼」 「지역」의 성공 조건 값을 적어 주세요(경로를 비우면 2xx 이고 목록이 배열이면 성공)'));
+  assert.ok(errs(with_({ ok: { path: 'a', value: 'x'.repeat(101) } })).includes('「폼」 「지역」의 성공 조건 값은 100자까지입니다'));
+  assert.ok(errs(with_({ ok: { path: 'a b', value: '1' } })).includes(PATH));
+  assert.ok(errs(with_({ keep: [{ path: 'a..b', key: 'k' }] })).includes(PATH));
+  assert.ok(errs(with_({ keep: Array.from({ length: 11 }, (_v, i) => ({ path: 'a', key: `k${i}` })) })).includes('「폼」 「지역」에서 함께 저장할 값은 10개까지입니다'));
+  assert.ok(errs(with_({ keep: [{ path: '', key: 'tel' }] })).includes('「폼」 「지역」에서 함께 저장할 값 「tel」의 경로가 비어 있습니다'));
+  for (const key of ['Tel', 'sys_tel', '']) assert.ok(errs(with_({ keep: [{ path: 'a', key }] })).includes(`「폼」 「지역」에서 함께 저장할 이름 「${key}」은 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄이어야 합니다(sys_ 제외)`), key);
+  // 겹침 — 항목 키 · 파생 키 · 다른 keep · 제출 시 검증 변수
+  const dup = (k: string) => `「폼」의 저장 이름 「${k}」가 겹칩니다`;
+  assert.ok(errs([CODE, ...with_({ keep: [{ path: 'a', key: 'code' }] })]).includes(dup('code')));
+  assert.ok(errs(with_({ keep: [{ path: 'a', key: 'region_label' }] })).includes(dup('region_label')));
+  assert.ok(errs(with_({ keep: [{ path: 'a', key: 'tel' }, { path: 'b', key: 'tel' }] })).includes(dup('tel')));
+  assert.ok(errs([...with_({ keep: [{ path: 'a', key: 'region_label2' }] }), { ...CODE, key: 'region_label2' }]).includes(dup('region_label2')));
+  assert.ok(errs(with_({ keep: [{ path: 'a', key: 'tel' }] }), { tool: 'sample_coupon', inputs: {}, pass: { path: '', value: '' }, map: [{ path: 'x', key: 'tel' }] }).includes(dup('tel')));
+});
+
+test('keepVars — 「저장되는 변수」에 함께 저장할 이름', () => {
+  assert.deepEqual(keepVars(formSpec({ fields: [{ ...REGION, source: { ...REGION.source, keep: [{ path: 'tel', key: 'region_tel' }, { path: 'x', key: '' }] } }] })), [{ key: 'region_tel', label: '「지역」 줄의 tel' }]);
+});
+
+test('시험 호출 응답 보기 — 가린 값 · 8KB 자름(bodyCut) · 오류 응답 본문 · JSON 아님은 본문 없음 · 성공 조건 불일치 · 줄의 keep', async () => {
+  const { app } = await serve();
+  setToolHosts(['127.0.0.1']); setPrivateHosts(['127.0.0.1']);
+  const tools = [ownTool('phone', '/phone'), ownTool('big', '/big'), ownTool('fail', '/fail'), ownTool('plain', '/plain'), ownTool('shops', '/okrows?code=3')];
+  const call = (tool: string, extra: Record<string, unknown> = {}) => app.inject({ method: 'POST', url: '/internal/preview/options', headers: { 'x-internal-secret': SECRET }, payload: { snapshot: { ...fixture(), tools }, field: SHOP({ tool, ...extra }), inputs: {} } }).then((r) => r.json());
+  const phone = await call('phone');
+  assert.deepEqual(phone.body, { items: [{ id: 'a', name: '담당 [휴대폰 번호]', mail: '[이메일]' }] });
+  assert.equal(phone.status, 200);
+  assert.equal(phone.choices[0].label, '담당 010-1234-5678', '보기는 지금처럼(가리는 것은 응답 보기만)');
+  const big = await call('big');
+  assert.equal(big.bodyCut, true);
+  assert.ok(new TextEncoder().encode(JSON.stringify(big.body)).length <= 8192);
+  assert.ok(big.body.items.length > 10 && big.body.items.length < 400);
+  assert.equal(big.count, 100);
+  const fail = await call('fail');
+  assert.deepEqual([fail.state, fail.status, fail.body], ['error', 400, { error: { message: '지역 값이 틀렸습니다' } }]);
+  const plain = await call('plain');
+  assert.equal(plain.state, 'error');
+  assert.equal(plain.body, undefined);
+  const miss = await call('shops', { ok: { path: 'result.code', value: '0' } });
+  assert.deepEqual([miss.state, miss.why], ['error', '200 · 성공 조건 불일치(result.code = 3)']);
+  assert.equal(miss.body.result.code, 3);
+  const kept = await call('shops', { keep: [{ path: 'tel', key: 'branch_tel' }] });
+  assert.deepEqual(kept.choices[0], { value: 'GN', label: '강남점', keep: { branch_tel: '02-555-0101' } });
+});
+
+test('시험 호출 /internal/preview/tool — 등록 도구 · 예시 API 도구는 응답 보기(가린 값)를 함께', async () => {
+  const { app } = await serve();
+  setToolHosts(['127.0.0.1']); setPrivateHosts(['127.0.0.1']);
+  const tools = [ownTool('phone', '/phone')];
+  const call = (tool: string) => app.inject({ method: 'POST', url: '/internal/preview/tool', headers: { 'x-internal-secret': SECRET }, payload: { snapshot: { ...fixture(), tools }, tool, inputs: {} } }).then((r) => r.json());
+  const own = await call('phone');
+  assert.deepEqual([own.result, own.status, own.body], ['성공', 200, { items: [{ id: 'a', name: '담당 [휴대폰 번호]', mail: '[이메일]' }] }]);
+  const sample = await call('sample_regions');
+  assert.equal(sample.status, 200);
+  assert.equal(sample.body.regions.length, 5);
+});
+
+test('bodyShown — 작은 값은 그대로, 긴 글자 하나는 잘라 담고, 늘 8KB 안', () => {
+  assert.deepEqual(bodyShown({ status: 200, data: [1, 'a', null, { b: true }] }), { status: 200, body: [1, 'a', null, { b: true }] });
+  const long = bodyShown({ status: 200, data: { text: '가'.repeat(5000) } });
+  assert.equal(long.bodyCut, true);
+  const size = new TextEncoder().encode(JSON.stringify(long.body)).length;
+  assert.ok(size <= 8192 && size > 8000, String(size));
+  const deep = bodyShown({ status: 200, data: Array.from({ length: 50 }, () => Array.from({ length: 50 }, (_v, i) => ({ k: i, s: 'x'.repeat(20) }))) });
+  assert.ok(new TextEncoder().encode(JSON.stringify(deep.body)).length <= 8192);
 });

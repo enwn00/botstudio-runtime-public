@@ -12,6 +12,7 @@ export const FORM_LIMITS = {
   value: 500, values: 50, valueBytes: 16 * 1024, digits: 30, address: 200, tries: 10, ttlMin: 10, resendSec: 300,
   checkInputs: 20, checkMap: 10, checkPath: 100, checkText: 200, checkTries: 10, checkCalls: 15,
   sourceInputs: 10, sourcePath: 100, remoteCalls: 30, remoteRows: 100, remoteText: 100, remoteTtlMs: 600_000, emptyText: 60,
+  keep: 10, keepValue: 500,
 } as const;
 /** 저장 이름 — 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄 41자까지(다른 노드의 저장 이름과 같은 규칙) */
 export const FIELD_KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;
@@ -47,6 +48,10 @@ export interface ChoiceSource {
   label: string;
   /** 0건일 때 문구 — 비우면 기본 문구(EMPTY_TEXT) */
   emptyText: string;
+  /** 성공 조건 — 2xx 다음에 응답 전체 기준 경로의 값(글자로 바꾼 것)이 value 와 같아야 성공. 없으면 2xx 이고 목록이 배열이면 성공 */
+  ok: { path: string; value: string } | null;
+  /** 함께 저장할 값 — 고른 줄 안의 경로 값을 key 이름의 변수로(제출 때 서버가 다시 꺼낸다) */
+  keep: { path: string; key: string }[];
 }
 /** 선택지를 불러왔는데 0건일 때의 기본 문구 */
 export const EMPTY_TEXT = '고를 수 있는 항목이 없어요.';
@@ -115,7 +120,14 @@ function readSource(v: unknown): ChoiceSource | null {
     tool: str(o.tool),
     inputs: Object.fromEntries(Object.entries(obj(o.inputs)).map(([k, x]) => [k, str(x)]).filter(([, x]) => x)),
     list: str(o.list), value: str(o.value), label: str(o.label), emptyText: str(o.emptyText),
+    ok: readOk(o.ok),
+    keep: (Array.isArray(o.keep) ? o.keep : []).map(obj).map((m) => ({ path: str(m.path), key: str(m.key) })),
   };
+}
+/** 성공 조건 — 경로 · 값이 둘 다 비면 없음(옛 설정과 같다) */
+function readOk(v: unknown): { path: string; value: string } | null {
+  const o = obj(v), path = str(o.path), value = str(o.value);
+  return path || value ? { path, value } : null;
 }
 
 function readField(f: Record<string, unknown>): FormField {
@@ -200,6 +212,10 @@ export const derivedKeys = (f: Pick<FormField, 'key' | 'type'> & Partial<Pick<Fo
 /** 제출 시 검증이 통과하면 만드는 변수 */
 export const checkVars = (spec: Pick<FormSpec, 'check'>): { key: string; label: string }[] => (spec.check?.map ?? []).filter((m) => m.key).map((m) => ({ key: m.key, label: `검증 응답 ${m.path}` }));
 
+/** 선택지 API 의 「함께 저장할 값」이 만드는 변수 */
+export const keepVars = (spec: Pick<FormSpec, 'fields'>): { key: string; label: string }[] =>
+  spec.fields.flatMap((f) => (f.source?.keep ?? []).filter((k) => k.key).map((k) => ({ key: k.key, label: `「${f.label}」 줄의 ${k.path}` })));
+
 /** 화면이 내도 되는 값의 열쇠 — 항목 열쇠와 주소의 상세 · 우편번호 칸 */
 export const inputKeys = (fields: FormField[]): string[] => fields.flatMap((f) => (f.type === 'address' ? [f.key, `${f.key}_detail`, `${f.key}_zip`] : [f.key]));
 
@@ -224,7 +240,7 @@ export function formCfgErrors(c: Cfg, T: string): string[] {
     const label = f.label;
     if (!FIELD_KEY_RE.test(f.key)) out.push(`${T} 「${label}」의 저장 이름은 영문 소문자·숫자·밑줄만 쓸 수 있습니다`);
     else if (f.key.startsWith('sys_')) out.push(`${T} 「${label}」의 저장 이름은 sys_ 로 시작할 수 없습니다(시스템 변수)`);
-    for (const k of [f.key, ...derivedKeys(f)]) {
+    for (const k of [f.key, ...derivedKeys(f), ...(f.source?.keep ?? []).map((x) => x.key).filter((x) => FIELD_KEY_RE.test(x) && !x.startsWith('sys_'))]) {
       if (made.includes(k)) out.push(`${T}의 저장 이름 「${k}」가 겹칩니다`);
       made.push(k);
     }
@@ -282,8 +298,15 @@ function sourceErrors(f: FormField, i: number, fields: FormField[], T: string): 
   if (inputs.some((v) => { const x = fields[keys.indexOf(v)]; return !!x && keys.indexOf(v) < i && (!!x.mask || x.type === 'phone_verify' || x.type === 'bizno'); })) out.push(`${T} 「${label}」의 API 입력에는 가리는 항목을 쓸 수 없습니다`);
   const p = f.parent ? fields[keys.indexOf(f.parent)] : undefined;
   if (p && !inputs.includes(f.parent)) out.push(`${T} 「${label}」은 상위 항목 「${p.label}」을 API 입력에 넣어야 합니다`);
-  if (!k.value || [k.list, k.value, k.label].some((x) => x && (x.length > L.sourcePath || !CHECK_PATH_RE.test(x)))) out.push(`${T} 「${label}」의 응답 경로는 점으로 이은 영문 · 숫자 · 밑줄 ${L.sourcePath}자까지입니다(예: data.items)`);
+  if (!k.value || [k.list, k.value, k.label, k.ok?.path ?? '', ...k.keep.map((x) => x.path)].some((x) => x && (x.length > L.sourcePath || !CHECK_PATH_RE.test(x)))) out.push(`${T} 「${label}」의 응답 경로는 점으로 이은 영문 · 숫자 · 밑줄 ${L.sourcePath}자까지입니다(예: data.items)`);
   if (k.emptyText.length > L.emptyText) out.push(`${T} 「${label}」의 0건 문구는 ${L.emptyText}자까지입니다`);
+  if (k.ok && !k.ok.value) out.push(`${T} 「${label}」의 성공 조건 값을 적어 주세요(경로를 비우면 2xx 이고 목록이 배열이면 성공)`);
+  if (k.ok && k.ok.value.length > L.sourcePath) out.push(`${T} 「${label}」의 성공 조건 값은 ${L.sourcePath}자까지입니다`);
+  if (k.keep.length > L.keep) out.push(`${T} 「${label}」에서 함께 저장할 값은 ${L.keep}개까지입니다`);
+  k.keep.forEach((x) => {
+    if (!x.path) out.push(`${T} 「${label}」에서 함께 저장할 값 「${x.key}」의 경로가 비어 있습니다`);
+    if (!FIELD_KEY_RE.test(x.key) || x.key.startsWith('sys_')) out.push(`${T} 「${label}」에서 함께 저장할 이름 「${x.key}」은 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄이어야 합니다(sys_ 제외)`);
+  });
   return out;
 }
 
