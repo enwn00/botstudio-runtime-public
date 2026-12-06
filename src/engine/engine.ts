@@ -756,7 +756,7 @@ export async function userText(s: Session, raw: string) {
   const docQuery = await followUpQuery(s, text);
   if (docQuery !== text) s.vars.sys_doc_query = docQuery;
   // 시나리오 중간에는 언어 모델의 인텐트 보조를 쓰지 않는다(하던 일을 짐작으로 바꾸지 않는다)
-  let c = await classify(text, bot, { assist: !midScenario, docQuery });
+  let c = await classify(text, bot, { assist: !midScenario, docQuery, lift: !midScenario });
   // 같은 시나리오의 인텐트로 나뉜 말이 기다리던 질문의 답(슬롯 값)을 담고 있으면 그 답으로 넘어간다(명세 9-3 · 확신 · 되묻기 구간 모두)
   if (w && c.kind === 'intent' && c.flow && !c.label.includes('언어 모델 보조') && await answerBySlot(s, w, c, text)) return;
   if (c.kind === 'intent') {

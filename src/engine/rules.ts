@@ -430,18 +430,31 @@ export function foreignWords(text: string, bot: Bot): { foreign: string[]; nouns
 }
 const vocabs = new WeakMap<Bot, { source: WordSource; groups: string[][] }>();
 
-export async function classify(text: string, bot: Bot, { assist = false, docQuery }: { assist?: boolean; docQuery?: string } = {}): Promise<Classified> {
+/** 슬롯으로 올리기 — 2위 인텐트와 이만큼 벌어져야 한다 */
+export const LIFT_GAP = 0.1;
+
+export async function classify(text: string, bot: Bot, { assist = false, docQuery, lift = false }: { assist?: boolean; docQuery?: string; lift?: boolean } = {}): Promise<Classified> {
   const t = String(text).trim();
   if (!t) return { kind: 'none', conf: 0, near: '', label: '빈 발화', ents: [] };
   const ents = extractEntities(t, bot.entities);
   if (/상담사|사람이랑|사람과 연결/.test(t)) return { kind: 'handoff', label: '상담사 연결', ents };
-  const top = scoreIntents(t, bot.intents, bot.entities)[0], conf = top ? top.conf : 0, band = bandOf(bot.nlu, conf);
+  const [top, second] = scoreIntents(t, bot.intents, bot.entities), conf = top ? top.conf : 0, band = bandOf(bot.nlu, conf);
   const asIntent = (b: 'ok' | 'ask'): Extract<Classified, { kind: 'intent' }> => ({
     kind: 'intent', intent: top.intent.name, it: top.intent, conf, band: b, example: top.example, ents,
     flow: bot.flows.find((f) => f.kind === '일반' && f.active && startIntent(f) === top.intent.name),
     label: `인텐트 · ${top.intent.name} (${conf.toFixed(2)}${b === 'ask' ? ' · 되묻기 구간' : ''})`,
   });
   if (top && band === 'ok') return asIntent('ok');
+  // 슬롯으로 올리기(시나리오 밖만) — 되묻기 구간이어도 봇이 만든 엔터티로 슬롯을 하나 이상 채우고 2위와 0.1 이상 벌어지면 되묻지 않고 바로 시작한다.
+  // 엔터티까지 맞은 것은 낱말 하나 겹친 것보다 강한 근거다. 기본 엔터티(날짜 · 숫자 · 휴대폰)만 채운 말은 올리지 않는다
+  if (lift && top && band === 'ask') {
+    const own = new Set(bot.entities.map((x) => x.id));
+    const filled = top.intent.slots.filter((slot) => own.has(slot.entity) && ents.some((g) => g.entity === slot.entity)).length;
+    if (filled && conf - (second?.conf ?? 0) >= LIFT_GAP) {
+      const c = asIntent('ok');
+      return { ...c, label: `인텐트 · ${top.intent.name} (되묻기 구간 ${conf.toFixed(2)} · 슬롯 ${filled}개 채움 → 바로 시작)` };
+    }
+  }
   // 낱말이 확신하지 못하면 임베딩으로 말투를 견준다 — 엔터티 자리를 이름으로 바꾼 모양끼리. 기준 이상이면 확신(모델 답 없이 빨라 시나리오 중간에도)
   const embedNotes: string[] = [];
   const kn = curKnowledge();
