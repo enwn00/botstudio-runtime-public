@@ -166,13 +166,24 @@ test('입주 상담 신청: 새 폼 기능을 한 폼에 — 상위값 연동 ·
   const form = opened.messages.at(-1)!;
   assert.ok(form.type === 'form' && form.title === '입주 상담 신청', t.raw());
   assert.equal(form.type === 'form' && form.submitLabel, '신청하기');
-  const raw = { applicant: '홍길동', contact: '01098765432', contact_email: 'gildong@example.test', mail_addr: '서울시 강남구 테헤란로 123', mail_addr_detail: '7층 701호', mail_addr_zip: '06234' };
+  // 3단계 전체 화면 시트 — [다음](form_step)은 그 단계 항목만 검사한다
+  assert.ok(form.type === 'form' && form.display === 'sheet' && form.step === 0, t.raw());
+  assert.deepEqual(form.type === 'form' && form.steps?.map((s) => [s.title, s.keys]), [
+    ['공간 고르기', ['space', 'space_size']],
+    ['신청자 정보', ['company', 'applicant', 'contact', 'contact_email']],
+    ['방문 · 동의', ['branch', 'visit_date', 'mail_addr', 'agree', 'news']],
+  ]);
+  const stepOf = (v: Awaited<ReturnType<typeof t.send>>) => { const m = v.messages.at(-1)!; return m.type === 'form' ? { step: m.step, errors: Object.keys(m.errors) } : null; };
+  assert.deepEqual(stepOf(await t.send({ type: 'form_step', step: 0, values: { space: 'hot', space_size: 'room_4' } })), { step: 0, errors: ['space_size'] }, '1단계 항목만 검사한다');
+  assert.deepEqual(stepOf(await t.send({ type: 'form_step', step: 0, values: { space: 'room', space_size: 'room_4' } })), { step: 1, errors: [] });
+  const raw ={ applicant: '홍길동', contact: '01098765432', contact_email: 'gildong@example.test', mail_addr: '서울시 강남구 테헤란로 123', mail_addr_detail: '7층 701호', mail_addr_zip: '06234' };
   const visit = dayAfter(3);
   const iso = (() => { const d = new Date(Date.now() + 3 * 86_400_000 + 9 * 3_600_000); return d.toISOString().slice(0, 10); })();
   // 상위값(hot)에 맞지 않는 규모(room_4)는 고르지 않은 것 · 자유석이면 회사명은 숨는다 · 동의하지 않으면 막힌다
   const first = await t.send({ type: 'form', values: { space: 'hot', space_size: 'room_4', company: '숨는 회사', ...raw, branch: '판교점', visit_date: iso } });
   const errs = first.messages.at(-1)!.type === 'form' ? (first.messages.at(-1) as { errors: Record<string, string> }).errors : {};
   assert.deepEqual(Object.keys(errs).sort(), ['agree', 'space_size']);
+  assert.equal(stepOf(first)?.step, 0, '저장 오류는 가장 앞 오류 항목의 단계로 돌아간다');
   const done = await t.send({ type: 'form', values: { space: 'room', space_size: 'room_4', company: '한빛랩', ...raw, branch: '판교점', visit_date: iso, agree: '예' } });
   assert.match(t.botTexts().at(-1)!, new RegExp(`^홍\\*동님, ${visit.replace(/[()]/g, '\\$&')} 판교점 방문 상담을 신청했어요\\.\\n공간: 전용 사무실 · 4인실\\n담당자가 010-\\*\\*\\*\\*-5432\\(으\\)로 연락드릴게요\\.$`));
   assert.equal(done.closed, true);
