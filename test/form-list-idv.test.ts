@@ -17,7 +17,7 @@ const ROWS = [
 ];
 const LIST = {
   key: 'room', label: '회의실', type: 'list', required: true, visible: null,
-  list: { from: 'manual', rows: ROWS, fields: [{ key: 'code', label: '코드', type: 'text' }, { key: 'name', label: '이름', type: 'text' }, { key: 'memo', label: '메모', type: 'text' }], layout: 'list', cols: 1, max: 10, value: 'code', label: 'name', keep: [], tap: 'select' },
+  list: { from: 'manual', rows: ROWS, fields: [{ key: 'code', label: '코드', type: 'text' }, { key: 'name', label: '이름', type: 'text' }, { key: 'memo', label: '메모', type: 'text' }], layout: 'vertical', cols: 2, max: 10, value: 'code', label: 'name', keep: [], tap: 'select' },
 };
 const IDV = { key: 'me', label: '본인 확인', type: 'idv', required: true, visible: null, idv: { button: '휴대폰 본인인증', save: { name: 'who', phone: 'tel', birth: 'born' } } };
 
