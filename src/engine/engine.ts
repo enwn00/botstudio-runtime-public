@@ -733,6 +733,13 @@ export async function userText(s: Session, raw: string) {
   }
   if (c.kind === 'intent' && c.flow) {
     // 모듈 안에서 기다리는 중이면 고객이 시작한 맨 바깥 시나리오를 「하던 것」으로 본다(모듈 이름은 고객이 모른다)
+    // 인사 메뉴로 넘어오기 전의 시나리오를 다시 말한 것(확신) — 뽑은 값을 채운 채 그 시나리오를 처음부터 다시 돈다(채운 질문은 건너뜀).
+    // 기다리던 보기 · 폼에 값을 바로 넣는 것은 4-8-b(같은 시나리오 슬롯)에서 바꾼다 — 그 전까지는 지금까지의 동작을 그대로 둔다
+    if (w && s.from === c.flow.id && w.flow !== c.flow.id) {
+      tr(s, '나누기', `하던 시나리오 「${c.flow.name}」 · 인사 메뉴에서 다시 말함 → 채운 값으로 다시 시작`);
+      abandon(s);
+      await run(s, c.flow.id, startOfFlow(s, c.flow)); return;
+    }
     const outer = w ? flowById(s.stack[0]?.flow ?? s.from ?? w.flow) : undefined;
     if (w && (w.flow === c.flow.id || outer?.id === c.flow.id)) { say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return; }
     // 시나리오 도중 다른 시나리오의 말 — 하던 것(입력한 값 · 모듈 안의 자리)을 말없이 버리지 않고, 넘어갈지 먼저 묻는다
