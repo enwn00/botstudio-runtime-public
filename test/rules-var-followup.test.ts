@@ -42,3 +42,10 @@ test('목록 칸 — 넘겨받은 봇의 등록 도구로 찾는다(지금 고�
     assert.ok(!varsUsed(list, other).some((u) => u.key === 'item'), '도구 칸 이름은 틀의 항목 값');
   });
 });
+
+test('목록 틀의 {_id} 는 고른 값(항목 값)이다 — 변수로 찾지 않는다', () => {
+  const list = node('l1', 'list', { from: 'manual', fields: [{ key: 'name', label: '이름', type: 'text' }], rows: [{ name: 'A' }], html: '<b data-id="{_id}">{name} {_no}</b>', css: '', pick: 'next' });
+  assert.deepEqual(varsUsed(list).filter((u) => u.where === '항목 틀'), []);
+  const texts = problems(flowOf('f1', '고르기', [list]), botOf([])).map((p) => p.text);
+  assert.ok(!texts.some((t) => t.includes('_id')), texts.join(' / '));
+});
