@@ -329,6 +329,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const from = typeof body.from === 'string' && body.from ? body.from : null;
       if (from && !bot.flows.some((f) => f.id === from)) return fail(reply, 422, `시작할 흐름 「${from}」이 스냅샷에 없습니다.`);
       const snapshot = body.snapshot as Snapshot;
+      knowledge.warm(snapshot); // 인텐트 예시 · 보기 글 벡터 만들기 시작(기다리지 않음)
       // fetch: false — 읽기 전용 데모(설계 서비스가 붙인다). 웹 콘텐츠를 가져오지 않고 이미지 주소도 서명하지 않는다
       const record = previews.create(bot, await startPreview(bot, from, toolResults, knowledgeOf(snapshot), body.fetch === false), snapshot);
       return reply.code(201).send({ sessionId: record.id, ...view(bot, record.state, { debug: true }) });

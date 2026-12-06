@@ -93,10 +93,23 @@ test('버튼 대기 — 정확 일치 · 동의어 · 부정 · 엔터티로 고
 
 test('버튼 대기 — 맞는 보기가 둘이면 그 둘만 되묻는다', async () => {
   const { v, last } = await asked({ options: OPTS }, '카드랑 계좌이체 중에 뭐가 빨라요?');
-  assert.equal(last, '「신용카드」 · 「계좌이체」 중 어느 것인가요?');
-  assert.equal(v.wait?.type, 'choice');
+  assert.equal(last, '「신용카드」와 「계좌이체」 중 어느 것을 말씀하신 걸까요?');
+  assert.equal(v.wait?.type, 'confirm');
   const m = v.messages.at(-1);
-  assert.ok(m?.type === 'bot' && JSON.stringify(m).includes('"계좌이체"') && !JSON.stringify(m).includes('"경기"'), JSON.stringify(m));
+  assert.ok(m?.type === 'bot' && JSON.stringify(m).includes('"계좌이체"') && JSON.stringify(m).includes('"둘 다 아니에요"') && !JSON.stringify(m).includes('"경기"'), JSON.stringify(m));
+});
+
+test('보기 되묻기 — 후보 버튼은 그 보기로, 「둘 다 아니에요」는 보기 전체 다시, 다른 말은 버튼 대기에서 다시 본다', async () => {
+  const a = await asked({ options: OPTS }, '카드랑 계좌이체 중에 뭐가 빨라요?');
+  await a.t.choose('계좌이체');
+  assert.equal(a.t.botTexts().at(-1), '→ 계좌이체');
+  const b = await asked({ options: OPTS }, '카드랑 계좌이체 중에 뭐가 빨라요?');
+  const back = await b.t.choose('둘 다 아니에요');
+  assert.equal(b.t.botTexts().at(-1), '아래에서 골라 주세요.');
+  assert.equal(back.wait?.type, 'choice');
+  const c = await asked({ options: OPTS }, '카드랑 계좌이체 중에 뭐가 빨라요?');
+  await c.t.say('카드 말고 계좌이체요');
+  assert.equal(c.t.botTexts().at(-1), '→ 계좌이체');
 });
 
 test('버튼 대기 — 순서 말 · 범위 밖 · 숫자 이름', async () => {

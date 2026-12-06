@@ -49,6 +49,10 @@ export function tidy(text: string): { text: string; dropped: string } {
   return { text: t, dropped };
 }
 
+/** 유사도로 견줄 보기 글 — 이름 · 동의어 각각 · 설명(4-8-c). 보기 점수는 그중 가장 높은 값 */
+export const optionTexts = (o: Partial<ChoiceOption> | null | undefined): string[] =>
+  !o || !String(o.label ?? '').trim() ? [] : [...new Set([o.label, ...(o.syn ?? []), o.desc].map((x) => String(x ?? '').trim()).filter(Boolean))];
+
 /** 이름 · 동의어 — 같은 보기를 가리키는 말들 */
 const namesOf = (o: ChoiceOption): string[] => [o.label, ...(o.syn ?? [])].map((x) => String(x).trim()).filter(Boolean);
 
