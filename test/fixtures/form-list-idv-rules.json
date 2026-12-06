@@ -1,0 +1,1268 @@
+{
+  "save": [
+    {
+      "name": "목록 정상",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "select"
+            }
+          }
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "목록 설정 없음",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」의 목록 설정이 없습니다"
+      ]
+    },
+    {
+      "name": "목록 아닌 항목에 목록 설정",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "text",
+            "required": true,
+            "visible": null,
+            "list": {}
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」은 목록 항목만 목록 설정을 쓸 수 있습니다"
+      ]
+    },
+    {
+      "name": "출처 틀림",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "x",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "select"
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」의 목록 데이터는 직접 입력 · 목록 변수 · API 중 하나여야 합니다"
+      ]
+    },
+    {
+      "name": "직접 입력 0개 · 21개",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "select"
+            }
+          },
+          {
+            "key": "room2",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "c0",
+                  "name": "n"
+                },
+                {
+                  "code": "c1",
+                  "name": "n"
+                },
+                {
+                  "code": "c2",
+                  "name": "n"
+                },
+                {
+                  "code": "c3",
+                  "name": "n"
+                },
+                {
+                  "code": "c4",
+                  "name": "n"
+                },
+                {
+                  "code": "c5",
+                  "name": "n"
+                },
+                {
+                  "code": "c6",
+                  "name": "n"
+                },
+                {
+                  "code": "c7",
+                  "name": "n"
+                },
+                {
+                  "code": "c8",
+                  "name": "n"
+                },
+                {
+                  "code": "c9",
+                  "name": "n"
+                },
+                {
+                  "code": "c10",
+                  "name": "n"
+                },
+                {
+                  "code": "c11",
+                  "name": "n"
+                },
+                {
+                  "code": "c12",
+                  "name": "n"
+                },
+                {
+                  "code": "c13",
+                  "name": "n"
+                },
+                {
+                  "code": "c14",
+                  "name": "n"
+                },
+                {
+                  "code": "c15",
+                  "name": "n"
+                },
+                {
+                  "code": "c16",
+                  "name": "n"
+                },
+                {
+                  "code": "c17",
+                  "name": "n"
+                },
+                {
+                  "code": "c18",
+                  "name": "n"
+                },
+                {
+                  "code": "c19",
+                  "name": "n"
+                },
+                {
+                  "code": "c20",
+                  "name": "n"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "select"
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」의 직접 입력 항목은 1~20개입니다",
+        "T 「회의실」의 직접 입력 항목은 1~20개입니다"
+      ]
+    },
+    {
+      "name": "목록 변수 빔",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "var",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "select",
+              "var": ""
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」의 목록 변수를 골라 주세요"
+      ]
+    },
+    {
+      "name": "API 도구 없음",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "api",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "select"
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」의 API 도구를 골라 주세요"
+      ]
+    },
+    {
+      "name": "API 에 저장값 · 함께 저장",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "api",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "select"
+            },
+            "source": {
+              "tool": "t1",
+              "inputs": {},
+              "list": "items",
+              "value": "id",
+              "label": "",
+              "keep": []
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」은 목록 설정에서 저장값 · 표시값 · 함께 저장할 값을 고릅니다"
+      ]
+    },
+    {
+      "name": "저장값 칸 · 표시값 칸 틀림",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "zz",
+              "label": "yy",
+              "keep": [],
+              "tap": "select"
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」의 저장값 칸을 골라 주세요",
+        "T 「회의실」의 표시값 칸 「yy」이 목록 칸에 없습니다"
+      ]
+    },
+    {
+      "name": "함께 저장할 값",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [
+                {
+                  "field": "zz",
+                  "key": "Bad"
+                },
+                {
+                  "field": "name",
+                  "key": "room_name"
+                }
+              ],
+              "tap": "select"
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」에서 함께 저장할 칸 「zz」이 목록 칸에 없습니다",
+        "T 「회의실」에서 함께 저장할 이름 「Bad」은 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄이어야 합니다(sys_ 제외)"
+      ]
+    },
+    {
+      "name": "누르면 동작 없음",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "go"
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」의 누르면 동작을 골라 주세요"
+      ]
+    },
+    {
+      "name": "다음 단계인데 단계 없음",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "next"
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」의 「누르면 다음 단계」는 단계가 있는 전체 화면 시트에서만 쓸 수 있습니다"
+      ]
+    },
+    {
+      "name": "이동인데 시트",
+      "cfg": {
+        "display": "sheet",
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "submit"
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」의 「누르면 이동」은 카드에서만 쓸 수 있습니다"
+      ]
+    },
+    {
+      "name": "다음 단계가 마지막 아님",
+      "cfg": {
+        "display": "sheet",
+        "steps": [
+          {
+            "title": "1",
+            "desc": "",
+            "keys": [
+              "room",
+              "memo"
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "next"
+            }
+          },
+          {
+            "key": "memo",
+            "label": "메모",
+            "type": "text",
+            "required": false,
+            "visible": null
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」의 「누르면 다음 단계」 목록은 그 단계의 마지막 항목이어야 합니다"
+      ]
+    },
+    {
+      "name": "이동 둘",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "submit"
+            }
+          },
+          {
+            "key": "room2",
+            "label": "방2",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "submit"
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T: 「누르면 이동」 목록 항목은 하나만 둘 수 있습니다"
+      ]
+    },
+    {
+      "name": "0건 문구 61자",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "select",
+              "emptyText": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」의 0건 문구는 60자까지입니다"
+      ]
+    },
+    {
+      "name": "표시값 이름 겹침",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "select"
+            }
+          },
+          {
+            "key": "room_label",
+            "label": "겹침",
+            "type": "text",
+            "required": false,
+            "visible": null
+          }
+        ]
+      },
+      "errors": [
+        "T의 저장 이름 「room_label」가 겹칩니다"
+      ]
+    },
+    {
+      "name": "본인인증 정상",
+      "cfg": {
+        "fields": [
+          {
+            "key": "me",
+            "label": "본인",
+            "type": "idv",
+            "required": true,
+            "visible": null,
+            "idv": {
+              "button": "본인인증",
+              "save": {
+                "name": "who",
+                "phone": "tel",
+                "birth": ""
+              }
+            }
+          }
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "본인인증 설정 없음",
+      "cfg": {
+        "fields": [
+          {
+            "key": "me",
+            "label": "본인",
+            "type": "idv",
+            "required": true,
+            "visible": null
+          }
+        ]
+      },
+      "errors": [
+        "T 「본인」의 본인인증 설정이 없습니다"
+      ]
+    },
+    {
+      "name": "본인인증 아닌 항목에 설정",
+      "cfg": {
+        "fields": [
+          {
+            "key": "me",
+            "label": "본인",
+            "type": "text",
+            "required": true,
+            "visible": null,
+            "idv": {}
+          }
+        ]
+      },
+      "errors": [
+        "T 「본인」은 본인인증 항목만 본인인증 설정을 쓸 수 있습니다"
+      ]
+    },
+    {
+      "name": "버튼 문구 빔 · 21자",
+      "cfg": {
+        "fields": [
+          {
+            "key": "me",
+            "label": "본인",
+            "type": "idv",
+            "required": true,
+            "visible": null,
+            "idv": {
+              "button": " ",
+              "save": {
+                "name": "who",
+                "phone": "tel",
+                "birth": ""
+              }
+            }
+          },
+          {
+            "key": "me2",
+            "label": "본인",
+            "type": "idv",
+            "required": true,
+            "visible": null,
+            "idv": {
+              "button": "가가가가가가가가가가가가가가가가가가가가가",
+              "save": {
+                "name": "who",
+                "phone": "tel",
+                "birth": ""
+              }
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「본인」의 버튼 문구는 1~20자입니다",
+        "T의 저장 이름 「who」가 겹칩니다",
+        "T의 저장 이름 「tel」가 겹칩니다",
+        "T 「본인」의 버튼 문구는 1~20자입니다",
+        "T: 휴대폰 본인인증 항목은 하나만 둘 수 있습니다"
+      ]
+    },
+    {
+      "name": "저장 이름 틀림",
+      "cfg": {
+        "fields": [
+          {
+            "key": "me",
+            "label": "본인",
+            "type": "idv",
+            "required": true,
+            "visible": null,
+            "idv": {
+              "button": "본인인증",
+              "save": {
+                "name": "Who",
+                "phone": "sys_tel",
+                "birth": ""
+              }
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「본인」의 결과 저장 이름 「Who」은 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄이어야 합니다(sys_ 제외)",
+        "T 「본인」의 결과 저장 이름 「sys_tel」은 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄이어야 합니다(sys_ 제외)"
+      ]
+    },
+    {
+      "name": "마스킹 줌",
+      "cfg": {
+        "fields": [
+          {
+            "key": "me",
+            "label": "본인",
+            "type": "idv",
+            "required": true,
+            "visible": null,
+            "idv": {
+              "button": "본인인증",
+              "save": {
+                "name": "who",
+                "phone": "tel",
+                "birth": ""
+              }
+            },
+            "mask": "name",
+            "keepRaw": true
+          }
+        ]
+      },
+      "errors": [
+        "T 「본인」의 결과는 늘 가린 값으로 저장합니다"
+      ]
+    },
+    {
+      "name": "본인인증 둘",
+      "cfg": {
+        "fields": [
+          {
+            "key": "me",
+            "label": "본인",
+            "type": "idv",
+            "required": true,
+            "visible": null,
+            "idv": {
+              "button": "본인인증",
+              "save": {
+                "name": "who",
+                "phone": "tel",
+                "birth": ""
+              }
+            }
+          },
+          {
+            "key": "me2",
+            "label": "본인2",
+            "type": "idv",
+            "required": true,
+            "visible": null,
+            "idv": {
+              "button": "본인인증",
+              "save": {
+                "name": "",
+                "phone": "",
+                "birth": ""
+              }
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T: 휴대폰 본인인증 항목은 하나만 둘 수 있습니다"
+      ]
+    },
+    {
+      "name": "인증번호와 함께",
+      "cfg": {
+        "fields": [
+          {
+            "key": "me",
+            "label": "본인",
+            "type": "idv",
+            "required": true,
+            "visible": null,
+            "idv": {
+              "button": "본인인증",
+              "save": {
+                "name": "who",
+                "phone": "tel",
+                "birth": ""
+              }
+            }
+          },
+          {
+            "key": "ph",
+            "label": "휴대폰",
+            "type": "phone_verify",
+            "required": true,
+            "visible": null
+          }
+        ]
+      },
+      "errors": [
+        "T: 휴대폰 본인인증과 휴대폰 인증번호 항목은 한 폼에 함께 둘 수 없습니다"
+      ]
+    },
+    {
+      "name": "저장 이름 겹침",
+      "cfg": {
+        "fields": [
+          {
+            "key": "me",
+            "label": "본인",
+            "type": "idv",
+            "required": true,
+            "visible": null,
+            "idv": {
+              "button": "본인인증",
+              "save": {
+                "name": "who",
+                "phone": "tel",
+                "birth": ""
+              }
+            }
+          },
+          {
+            "key": "who",
+            "label": "이름",
+            "type": "text",
+            "required": false,
+            "visible": null
+          }
+        ]
+      },
+      "errors": [
+        "T의 저장 이름 「who」가 겹칩니다"
+      ]
+    }
+  ],
+  "publish": [
+    {
+      "name": "목록 정상",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "select"
+            }
+          }
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "본인인증 정상",
+      "cfg": {
+        "fields": [
+          {
+            "key": "me",
+            "label": "본인",
+            "type": "idv",
+            "required": true,
+            "visible": null,
+            "idv": {
+              "button": "본인인증",
+              "save": {
+                "name": "who",
+                "phone": "tel",
+                "birth": ""
+              }
+            }
+          }
+        ]
+      },
+      "errors": []
+    }
+  ]
+}

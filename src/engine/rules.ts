@@ -3,7 +3,7 @@
 import { ENDABLE, LIST_COLUMNS, apiToolOf, listColumnsOf, partById, portTone, portsOf } from './catalog.ts';
 import { listCfgErrors, listSpec, listVars, templateTokens } from './list.ts';
 import { webCfgErrors } from './web.ts';
-import { NO, PICK_TYPES, YES, checkVars, derivedVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
+import { NO, PICK_TYPES, YES, checkVars, derivedVars, keepVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
 import { evalRow, type CondRow } from './cond.ts';
 import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
 import { eulreul, euro, finalOf, iga } from './josa.ts';
@@ -41,8 +41,8 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
       return [...spec.fields.flatMap((f) => {
         const choice = PICK_TYPES.includes(f.type) || f.type === 'consent';
         const own: Produced = { key: f.key, label: f.label, type: choice ? 'choice' : f.type === 'number' ? 'number' : 'text', options: f.type === 'consent' ? [YES, NO] : PICK_TYPES.includes(f.type) && !f.source ? f.choices.map((o) => o.value) : undefined };
-        return [own, ...derivedVars(f).map((d): Produced => ({ key: d.key, label: `${f.label} ${d.label}`, type: d.key.endsWith('_verified') ? 'choice' : 'text', ...(d.key.endsWith('_verified') ? { options: [YES, NO] } : d.key.endsWith('_label') && !f.source ? { options: [...new Set(f.choices.map((o) => o.label))] } : {}) }))];
-      }), ...checkVars(spec).map((d): Produced => ({ key: d.key, label: d.label, type: 'text' }))];
+        return [own, ...derivedVars(f).map((d): Produced => ({ key: d.key, label: `${f.label} ${d.label}`, type: d.key.endsWith('_verified') ? 'choice' : 'text', ...(d.key.endsWith('_verified') ? { options: [YES, NO] } : d.key.endsWith('_label') && !f.source && f.type !== 'list' ? { options: [...new Set(f.choices.map((o) => o.label))] } : {}) }))];
+      }), ...keepVars(spec).map((d): Produced => ({ key: d.key, label: d.label, type: 'text' })), ...checkVars(spec).map((d): Produced => ({ key: d.key, label: d.label, type: 'text' }))];
     }
     case 'choice': return c.saveTo ? [{ key: c.saveTo, label: '고른 보기', type: 'choice', options: (c.options || []).map((o: { label: string }) => o.label) }] : [];
     case 'tool': { const p = partById(c.part, bot?.tools); return p ? p.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })) : []; }
@@ -69,6 +69,8 @@ export function varsUsed(n: GNode, bot?: Bot): { key: string; where: string }[] 
         ...Object.entries(spec.check?.inputs ?? {}).filter(([, v]) => !own.has(v)).map(([k, v]) => ({ key: v, where: `제출 시 검증 입력 「${k}」` })),
         ...spec.steps.flatMap((st, i) => Object.entries(st.check?.inputs ?? {}).filter(([, v]) => !own.has(v)).map(([k, v]) => ({ key: v, where: `${i + 1}단계 검증 입력 「${k}」` }))),
         ...spec.fields.flatMap((f) => Object.entries(f.source?.inputs ?? {}).filter(([, v]) => !own.has(v)).map(([k, v]) => ({ key: v, where: `「${f.label}」 API 입력 「${k}」` }))),
+        // 폼 안 목록의 원본 변수(var) — 목록 노드처럼 「앞에서 만들지 않는 변수」를 본다
+        ...spec.fields.filter((f) => f.type === 'list' && f.list?.from === 'var' && f.list.var).map((f) => ({ key: f.list!.var, where: `「${f.label}」 목록 원본` })),
       ];
     }
     case 'list': {
