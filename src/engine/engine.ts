@@ -483,10 +483,11 @@ export const CONFIRM_REPLIES = ['네, 맞아요', '아니에요'];
 export const SWITCH_REPLIES = ['네, 넘어갈게요', '아니요, 하던 것 할게요'];
 
 /** 인텐트의 슬롯을 발화에서 뽑은 엔터티 값으로 채운다. 개인정보는 가려서 넣는다. */
-function fillSlots(s: Session, it: Intent, ents: Found[]) {
+function fillSlots(s: Session, it: Intent, ents: Found[], keep = false) {
   const got: string[] = [];
   it.slots.forEach((slot) => {
     const g = ents.find((x) => x.entity === slot.entity); if (!g) return;
+    if (keep && String(s.vars[slot.name] ?? '').trim()) return;
     s.vars[slot.name] = hideEntity(g.entity, g.value);
     got.push(`${slot.name}=${s.vars[slot.name]}`);
   });
@@ -670,9 +671,10 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
  * 같은 시나리오 = 기다리는 흐름 · 모듈을 부른 바깥 흐름 · 인사 메뉴로 넘어오기 전 시나리오(s.from) 중 하나. 답이 안 되면 거짓 — 지금처럼 처리한다
  */
 async function answerBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<Classified, { kind: 'intent' }>, text: string): Promise<boolean> {
-  if (w.type !== 'choice' || !c.flow) return false;
+  if ((w.type !== 'choice' && w.type !== 'form') || !c.flow) return false;
   const outer = flowById(s.stack[0]?.flow ?? w.flow);
   if (w.flow !== c.flow.id && outer?.id !== c.flow.id && s.from !== c.flow.id) return false;
+  if (w.type === 'form') return fillFormBySlot(s, w, c, text);
   const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node);
   const saveTo = String(n?.cfg.saveTo ?? '');
   const slot = saveTo ? c.it.slots.find((x) => x.name === saveTo) : undefined;
@@ -685,8 +687,42 @@ async function answerBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extr
   if (hits.size !== 1) return false;
   const [[index, value]] = [...hits];
   tr(s, '나누기', `「${text}」 → 같은 시나리오 #${c.intent} → 슬롯 ${saveTo}=${value} → 보기 「${options[index].label}」`);
-  fillSlots(s, c.it, c.ents);
+  fillSlots(s, c.it, c.ents, true);
   await choose(s, options[index].label, true);
+  return true;
+}
+
+/** 말로 채우는 폼 항목 종류 — 휴대폰 인증 · 사업자등록번호 · 동의 · 주소는 채우지 않는다(인증 · 동의는 고객이 직접, 주소는 세 칸이라 말 하나로 못 채움) */
+const SAY_FILL_TYPES: readonly string[] = [...PICK_TYPES, 'text', 'number', 'date', 'time'];
+
+/**
+ * 입력 폼을 기다리는 중 같은 시나리오의 인텐트로 나뉜 말 — 슬롯 이름과 같은 키의 빈 항목을 채워 폼을 맨 아래로 다시 붙인다(명세 9-5).
+ * 보이는 항목 · 지금 단계부터의 항목만, API 로 불러오는 항목은 빼고, 값 검사는 미리 채움(prefilled)과 같다. 제출은 고객이 한다.
+ * 채운 칸이 없으면 거짓 — 지금처럼(문서 답 → 「이어서 입력해 주세요」) 처리한다
+ */
+function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<Classified, { kind: 'intent' }>, text: string): boolean {
+  const m = s.msgs[w.m], n = m && formNodeOf(s, m);
+  if (!m || m.who !== 'form' || m.done || !n) return false;
+  const spec = formSpec(n.cfg), at = stepOfKeys(spec), step = m.step ?? 0;
+  const said: Record<string, string> = {};
+  for (const slot of c.it.slots) {
+    const g = c.ents.find((x) => x.entity === slot.entity);
+    if (g) said[slot.name] = hideEntity(g.entity, g.value);
+  }
+  const values = (m.values ??= {}) as Record<string, string>;
+  const open = spec.fields.filter((f) => SAY_FILL_TYPES.includes(f.type) && !f.source && said[f.key] !== undefined
+    && !String(values[f.key] ?? '').trim() && (at.get(f.key) ?? 0) >= step && fieldVisible(f, values, s));
+  const { values: got } = prefilled(open, said);
+  const keys = Object.keys(got);
+  if (!keys.length) return false;
+  keys.forEach((k) => { values[k] = got[k]; });
+  tr(s, '나누기', `「${text}」 → 같은 시나리오 #${c.intent} → 폼 칸 ${keys.map((k) => `${k}=${got[k]}`).join(', ')}`);
+  fillSlots(s, c.it, c.ents, true);
+  const last = got[keys[keys.length - 1]];
+  s.msgs.splice(w.m, 1);
+  say(s, 'bot', `말씀하신 ${keys.map((k) => `「${got[k]}」`).join(' · ')}${eulreul(last)} 채웠어요. 확인하고 보내 주세요.`, { via: '폼 칸 채움' });
+  s.msgs.push(m);
+  w.m = s.msgs.length - 1;
   return true;
 }
 

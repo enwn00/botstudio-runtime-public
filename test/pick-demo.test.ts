@@ -118,3 +118,56 @@ for (const c of INSIDE) {
     assert.ok(!texts.some((x) => x.startsWith('지금 「')), t.raw());
   });
 }
+
+// 9-5 — 입력 폼을 기다리는 중 같은 시나리오의 인텐트로 나뉜 말로 빈 칸을 채운다(제출은 고객이)
+function formBot(): Snapshot {
+  const base = insideBot();
+  const consult = base.flows.find((f) => f.id === 'f_consult')!;
+  const field = (f: Record<string, unknown>) => ({ required: true, visible: null, ...f });
+  const form = { id: 'mc', type: 'form', title: '조건', cfg: { fields: [
+    field({ key: 'industry', label: '업종', type: 'radio', choices: ['뷰티', '식품', '패션'].map((v) => ({ value: v, label: v })) }),
+    field({ key: 'budget', label: '월 예산', type: 'text' }),
+    field({ key: 'phone', label: '휴대폰', type: 'phone_verify' }),
+  ] } };
+  const graph = consult.graph as { nodes: { id: string }[]; edges: { id: string; from: string; port: string; to: string }[] };
+  graph.nodes = graph.nodes.map((n) => (n.id === 'mc' ? form : n));
+  graph.edges = graph.edges.map((x) => (x.from === 'mc' ? { ...x, port: '완료' } : x));
+  const entities = [...(base.entities as unknown[]), ent('industry_e', '업종', { 뷰티: ['화장품'], 식품: ['먹거리'], 패션: ['의류'] }), ent('budget_e', '월 예산', { '월 1,000만 원': ['월 천만 원', '천만 원'] })];
+  const intents = (base.intents as { name: string; examples: string[]; slots: { name: string; entity: string }[] }[]).map((it) => ({
+    ...it,
+    examples: [...it.examples, '뷰티 광고 대행 맡기고 싶어요', '월 천만 원 광고 대행', '식품 광고 대행이요'],
+    slots: [...it.slots, { name: 'industry', entity: 'industry_e' }, { name: 'budget', entity: 'budget_e' }, { name: 'phone', entity: 'sys.phone' }],
+  }));
+  return { ...base, entities, intents } as unknown as Snapshot;
+}
+
+async function atForm() {
+  const { app, store } = await serve(formBot());
+  const t = await talk(app);
+  await t.say('광고 대행 상담');
+  await t.choose('국내');
+  await t.choose('매출(구매)');
+  assert.equal(t.last().type, 'form', t.raw());
+  return { t, store };
+}
+
+test('폼 칸 채우기 — 기다리는 중 「뷰티고 월 천만 원이요」 → 업종 · 예산이 채워진 폼이 다시 나오고 제출은 고객이 한다', async () => {
+  const { t, store } = await atForm();
+  await t.say('뷰티 광고 대행이고 월 천만 원이요');
+  const form = t.last();
+  assert.ok(form.type === 'form' && !form.done, t.raw());
+  assert.deepEqual(form.type === 'form' && form.values, { industry: '뷰티', budget: '월 1,000만 원' });
+  assert.ok(t.botTexts().includes('말씀하신 「뷰티」 · 「월 1,000만 원」을 채웠어요. 확인하고 보내 주세요.'), t.raw());
+  const trace = (await store.session(t.id))!.state.trace;
+  assert.ok(trace.some((x) => x.kind === '나누기' && x.text.includes('폼 칸 industry=뷰티, budget=월 1,000만 원')));
+});
+
+test('폼 칸 채우기 — 이미 든 칸은 덮어쓰지 않고, 휴대폰 인증 칸은 채우지 않는다', async () => {
+  const { t } = await atForm();
+  await t.say('뷰티 광고 대행 맡기고 싶어요');
+  await t.say('식품 광고 대행이요 010-1234-5678');
+  const form = t.last();
+  assert.ok(form.type === 'form' && !form.done, t.raw());
+  assert.deepEqual(form.type === 'form' && form.values, { industry: '뷰티' }, '업종은 그대로 · 휴대폰은 비어 있음');
+  assert.ok(!t.botTexts().at(-1)?.startsWith('말씀하신 「식품」'), t.raw());
+});
