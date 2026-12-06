@@ -13,7 +13,7 @@ import { edgeFrom, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
-import { flat, isQuestion, matchOption, ordinal, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
+import { flat, isQuestion, matchOption, optionTexts, ordinal, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
@@ -772,6 +772,20 @@ function coFill(s: Session, bot: Bot, flowId: string, from: string, rest: string
   }
 }
 
+/** 버튼 보기 유사도(4단계) — 바로 고를 보기 또는 되물을 보기. 없거나 꺼졌으면 null(실행 기록에 이유를 남긴다) */
+async function bySimilarity(s: Session, w: StepWait, text: string): Promise<{ pick: string | null; ask: string[] } | null> {
+  const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node);
+  if (!n) return null;
+  const kn = curKnowledge();
+  if (!kn.matchChoice) { tr(s, '보기', '유사도 꺼짐 · 임베딩이 Ollama 가 아님'); return null; }
+  const options = optionsOf(n).map((o) => ({ label: o.label, texts: optionTexts(o) }));
+  const said = tidy(text).text;
+  if (!options.length || !said) return null;
+  const r = await kn.matchChoice(said, options);
+  r.notes.forEach((x) => tr(s, '보기', x));
+  return r.pick || r.ask.length ? { pick: r.pick, ask: r.ask } : null;
+}
+
 /** 말로 채우는 폼 항목 종류 — 휴대폰 인증 · 사업자등록번호 · 동의 · 주소는 채우지 않는다(인증 · 동의는 고객이 직접, 주소는 세 칸이라 말 하나로 못 채움) */
 const SAY_FILL_TYPES: readonly string[] = [...PICK_TYPES, 'text', 'number', 'date', 'time'];
 
@@ -854,6 +868,24 @@ export async function userText(s: Session, raw: string) {
   // 시작 인사의 메뉴에서 기다리는 것은 「시나리오 중간」으로 보지 않는다 — 거기서 한 말은 새 문의다.
   // 단 다른 시나리오에서 인사 메뉴로 넘어온 것이면(s.from) 하던 시나리오의 중간이다
   const midScenario = !!w && (flowById(w.flow)?.kind !== '시작' || !!s.from);
+  // 4단계 유사도 — 규칙으로 못 고른 버튼 대기의 말(물음꼴 제외)을 보기 글과 견준다. 가로채기(상담사 · 시나리오 확신)는 문서를 찾지 않고 먼저 본다
+  if (w && w.type === 'choice' && !isQuestion(text)) {
+    const sim = await bySimilarity(s, w, text);
+    if (sim) {
+      const q = await classify(text, bot, { docs: false });
+      if (!(q.kind === 'handoff' || (q.kind === 'intent' && q.band === 'ok' && q.flow))) {
+        if (q.kind === 'intent' && q.flow && await answerBySlot(s, w, q, text)) return;
+        if (sim.pick) {
+          tr(s, '보기', `유사도 → ${sim.pick}`);
+          coFill(s, bot, w.flow, w.node, text);
+          await choose(s, sim.pick, true); return;
+        }
+        tr(s, '보기', `유사도 되묻기 구간 → ${sim.ask.join(' · ')}`);
+        askPick(s, w, sim.ask, text); return;
+      }
+      tr(s, '보기', '유사도보다 가로채기가 먼저(상담사 · 시나리오 확신)');
+    }
+  }
   // 이어지는 질문이면 문서를 찾을 검색어를 다시 쓴다 — 이번 입력 동안 문서 검색 노드도 이 검색어를 쓴다
   const docQuery = await followUpQuery(s, text);
   if (docQuery !== text) s.vars.sys_doc_query = docQuery;
