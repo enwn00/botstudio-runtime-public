@@ -6,7 +6,7 @@ import { webCfgErrors } from './web.ts';
 import { NO, PICK_TYPES, YES, checkVars, derivedVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
 import { evalRow, type CondRow } from './cond.ts';
 import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
-import { eulreul, euro, iga } from './josa.ts';
+import { eulreul, euro, finalOf, iga } from './josa.ts';
 import { bandOf, entityName, extractEntities, intentShape, scoreIntents, type Found } from './nlu.ts';
 import { curBot, curKnowledge, type DocReply } from './context.ts';
 import { COMMON_SYNONYMS, nounIn, questionNouns } from '../knowledge/ground.ts';
@@ -185,15 +185,17 @@ export function visibleSentence(label: string, op: string, value: string): strin
 /* ── 검사 ── */
 const KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;
 
-/** 버튼 선택 보기의 말로 고르기 칸 상한 — 동의어 개수 · 동의어 글자 수 · 설명 글자 수(서버 GraphValidator 와 같은 수) */
-export const CHOICE_LIMITS = { syn: 10, synText: 30, desc: 100 } as const;
+/** 버튼 선택 보기의 말로 고르기 칸 상한 — 동의어 개수 · 동의어 글자 수 · 설명 글자 수 · 건너뛸 때 문구 글자 수(서버 ChoiceRules 와 같은 수) */
+export const CHOICE_LIMITS = { syn: 10, synText: 30, desc: 100, skipText: 200 } as const;
 
 /**
  * 버튼 선택 보기의 말로 고르기 칸(동의어 · 엔터티 값 · 설명 · 대답 표시) 검사. 서버(GraphValidator::choiceErrors)와 같은 문장 — 저장을 막는다.
  * 견줄 때는 띄어쓰기 · 문장부호 · 대소문자를 보지 않는다(실행 서비스가 말과 견주는 꼴과 같게)
  */
-export function choiceCfgErrors(c: { options?: unknown }, T: string, entities: Bot['entities'] = []): string[] {
+export function choiceCfgErrors(c: { options?: unknown; skipIfSet?: unknown; skipText?: unknown }, T: string, entities: Bot['entities'] = []): string[] {
   const out: string[] = [];
+  if (c.skipIfSet !== undefined && typeof c.skipIfSet !== 'boolean') out.push(`${T}: 「이미 값이 있으면 묻지 않기」 설정은 켜기 · 끄기만 됩니다`);
+  if (c.skipText !== undefined && (typeof c.skipText !== 'string' || c.skipText.length > CHOICE_LIMITS.skipText)) out.push(`${T}: 건너뛸 때 문구는 ${CHOICE_LIMITS.skipText}자까지입니다`);
   const opts = (Array.isArray(c.options) ? c.options : []).filter((o): o is Record<string, unknown> => !!o && typeof o === 'object');
   const flat = (t: unknown) => String(t ?? '').replace(/[\s.,!~…·"'「」()?？]+/g, '').toLowerCase();
   const owner = new Map<string, number>(), clash = new Map<string, Set<number>>();
@@ -322,6 +324,18 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         if (!(c.options || []).length) out.push({ level: 'err', node: n.id, text: `${T}에 보기가 없습니다` });
         choiceCfgErrors(c, T, bot.entities).forEach((text) => out.push({ level: 'err', node: n.id, text }));
         if (c.elseFirst === true && !edgeFrom(g, n.id, '그 외')) out.push({ level: 'warn', node: n.id, port: '그 외', text: `${T}: 「그 외」 출구가 비어 있어 「못 고른 말은 그 외로」 설정이 쓰이지 않습니다` });
+        // 값이 있으면 건너뛰기 — 이 변수를 미리 채우는 곳(시작 인텐트 슬롯 · 다른 노드 · 모듈 바깥)이 없으면 늘 묻는다
+        if (c.skipIfSet === true) {
+          const key = String(c.saveTo ?? ''), v = key ? vars[key] : undefined;
+          if (!key) out.push({ level: 'warn', node: n.id, text: `${T}: 저장 이름이 없어 「이미 값이 있으면 묻지 않기」가 쓰이지 않습니다` });
+          else if (!key.startsWith('sys_') && !(v && (v.outer || v.from.some((id) => id !== n.id)))) out.push({ level: 'warn', node: n.id, text: `${T}: 이 값을 미리 채우는 곳이 없어 늘 묻게 됩니다` });
+        }
+        // 보기에 이은 엔터티의 슬롯이 시작 인텐트에 있는데 이름이 저장 이름과 다르면 슬롯 값이 이 노드에 닿지 않는다
+        {
+          const it = bot.intents.find((x) => x.name === startIntent(flow)), key = String(c.saveTo ?? '');
+          const linked = new Set((Array.isArray(c.options) ? c.options : []).map((o: { entity?: { id?: string } }) => o?.entity?.id).filter(Boolean));
+          (it?.slots ?? []).filter((sl) => linked.has(sl.entity) && sl.name !== key).forEach((sl) => out.push({ level: 'warn', node: n.id, text: `${T}: 슬롯 「${sl.name}」${finalOf(sl.name) ? '과' : '와'} 저장 이름 「${key}」가 달라 미리 채워지지 않습니다` }));
+        }
         break;
       case 'web': webCfgErrors(c, T).forEach((text) => out.push({ level: 'err', node: n.id, text })); break;
       case 'jump': {
