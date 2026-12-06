@@ -72,6 +72,7 @@ const app = buildApp({
   rateLimit: config.rateLimitPerMinute > 0 ? { max: config.rateLimitPerMinute, windowMs: 60_000 } : undefined,
   trustProxyHops: config.trustProxyHops,
   demoNotice: config.demoNotice,
+  idvProvider: config.idvProvider,
   keepReleases: config.releaseKeep,
   toolAllowedHosts: config.toolAllowedHosts,
   fetchPrivateHosts: config.fetchPrivateHosts,
