@@ -74,7 +74,7 @@ export function varsUsed(n: GNode, bot?: Bot): { key: string; where: string }[] 
     case 'list': {
       // 원본 변수, 문구의 {변수}, 틀에서 항목 값이 아닌 {자리}(전역 변수로 찾는다)
       const spec = listSpec(c, (src) => listColumnsOf(src, bot?.tools));
-      const own = new Set(['no', '_no', ...spec.fields.map((f) => f.key), ...spec.maps.map((m) => `${m.field}_label`)]);
+      const own = new Set(['no', '_no', '_id', ...spec.fields.map((f) => f.key), ...spec.maps.map((m) => `${m.field}_label`)]);
       return [
         ...(spec.from === 'var' && spec.source ? [{ key: spec.source, where: '목록 원본' }] : []),
         ...[spec.title, spec.emptyText, spec.failText].flatMap((t) => tokensOf(t)).map((k) => ({ key: k, where: '문구' })),
