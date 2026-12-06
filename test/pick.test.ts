@@ -203,3 +203,58 @@ test('새 버튼 노드는 그 외 먼저를 켠 채 만든다', async () => {
   const { defaultCfg } = await import('../src/engine/catalog.ts');
   assert.equal((defaultCfg('choice') as { elseFirst?: boolean }).elseFirst, true);
 });
+
+/* ── 제안만(4-9): 흐름 끝의 버튼이 새 질문을 막지 않는다 ── */
+function suggestSnap(suggest: boolean, cfg: Record<string, unknown> = {}): Snapshot {
+  const snap = fixture();
+  const opts = [{ label: '예약 변경' }, { label: '반품 신청', syn: ['반품'] }];
+  const nodes: Record<string, unknown>[] = [
+    { id: 'o1', type: 'start', title: '시작', cfg: { intent: '회의실 예약' } },
+    { id: 'o2', type: 'message', title: '끝 안내', cfg: { text: '주문 조회를 마쳤어요.' } },
+    { id: 'o3', type: 'choice', title: '제안', cfg: { text: '다른 것도 도와드릴까요?', options: opts, saveTo: 'next_pick', ...(suggest ? { suggest: true } : {}), ...cfg } },
+    { id: 'o9', type: 'end', title: '끝', cfg: { text: '' } },
+  ];
+  const edges = [e('oe1', 'o1', '다음', 'o2'), e('oe2', 'o2', '다음', 'o3')];
+  opts.forEach((o, i) => { nodes.push({ id: `om${i}`, type: 'message', title: o.label, cfg: { text: `→ ${o.label}` } }); edges.push(e(`oo${i}`, 'o3', o.label, `om${i}`), e(`oz${i}`, `om${i}`, '다음', 'o9')); });
+  const order = { id: 'f_booking', name: '주문 조회', kind: '일반', active: true, ver: 1, graph: { nodes, edges } };
+  const welcome = { id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1, graph: { nodes: [{ id: 'w1', type: 'start', title: '시작', cfg: {} }, { id: 'w2', type: 'jump', title: '주문 조회로', cfg: { flow: 'f_booking' } }], edges: [e('we1', 'w1', '다음', 'w2')] } };
+  const flows = snap.flows.filter((f) => f.id !== 'f_welcome' && f.id !== 'f_booking');
+  return { ...snap, intro: { ...snap.intro, use: false }, flows: [welcome, order, ...flows] } as unknown as Snapshot;
+}
+async function suggested(suggest: boolean, said: string) {
+  const { app } = await serve(suggestSnap(suggest));
+  const t = await talk(app);
+  assert.equal(t.view().wait?.type, 'choice', t.raw());
+  const v = await t.say(said);
+  return { t, v, texts: t.botTexts(), last: t.botTexts().at(-1) };
+}
+
+test('제안만 — 다른 시나리오 확신이면 「넘어갈까요?」 없이 바로 시작, 끈 노드는 지금처럼 묻는다', async () => {
+  const on = await suggested(true, '환불 요청할게요');
+  assert.ok(!on.texts.some((x) => x.includes('넘어갈까요')), on.texts.join(' / '));
+  assert.ok(on.t.raw().includes('환불'), on.texts.join(' / '));
+  const off = await suggested(false, '환불 요청할게요');
+  assert.match(off.last ?? '', /넘어갈까요/);
+});
+
+test('제안만 — 동의어로는 그 보기, 짧은 대답은 문서 없이 끝맺음, 다른 물음은 기다림 없이 답한다', async () => {
+  assert.equal((await suggested(true, '반품이요')).last, '→ 반품 신청');
+  const short = await suggested(true, '괜찮아요');
+  assert.equal(short.last, '더 궁금하신 점이 있으면 편하게 물어봐 주세요.');
+  assert.equal(short.v.wait, null);
+  const doc = await suggested(true, '영업시간이 어떻게 돼요?');
+  assert.notEqual(doc.v.wait?.type, 'choice');
+  assert.ok(!doc.texts.slice(2).some((x) => x.includes('골라 주세요')), doc.texts.join(' / '));
+  // 버린 제안 버튼은 더 이상 눌리지 않는다(화면에 replies 가 오지 않음)
+  assert.ok(!JSON.stringify(doc.v.messages.find((m) => m.type === 'bot' && m.text === '다른 것도 도와드릴까요?')).includes('replies'));
+});
+
+test('제안만 — 설정 검사: 켜기 · 끄기만, 「그 외 먼저」 · 「그 외」 선과 함께면 경고', async () => {
+  const { problems, choiceCfgErrors } = await import('../src/engine/rules.ts');
+  assert.deepEqual(choiceCfgErrors({ options: [{ label: 'a' }], suggest: 'yes' }, 'T'), ['T: 「제안만」 설정은 켜기 · 끄기만 됩니다']);
+  const W = '「제안」: 제안만인 노드에서는 「그 외 먼저」가 쓰이지 않습니다';
+  const of = (snap: Snapshot) => problems(snap.flows[1] as never, { contexts: [], tools: [], ...snap } as never).filter((p) => p.text === W).map((p) => p.level);
+  assert.deepEqual(of(suggestSnap(true, { elseFirst: true })), ['warn']);
+  assert.deepEqual(of(suggestSnap(true)), []);
+  assert.deepEqual(of(suggestSnap(false, { elseFirst: true })), []);
+});

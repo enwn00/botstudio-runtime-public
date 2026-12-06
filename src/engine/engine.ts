@@ -631,6 +631,15 @@ function askPick(s: Session, w: StepWait, labels: string[], text: string) {
   say(s, 'bot', whichOf(labels), { via: '보기 되물음', replies: labels.length === 1 ? CONFIRM_REPLIES : [...labels, PICK_NONE] });
   s.wait = { type: 'confirm', intent: '', text, m: s.msgs.length - 1, from: w, pick: labels };
 }
+/** 제안만(4-9) 버튼에 짧은 대답만 했을 때의 끝맺음 */
+export const SUGGEST_CLOSE = '더 궁금하신 점이 있으면 편하게 물어봐 주세요.';
+/** 제안만 버튼의 기다림을 버린다 — 버튼 말풍선은 남고(기다리지 않으니 눌리지 않음), 이어서 한 말은 시나리오 밖의 새 문의 */
+function dropSuggest(s: Session) {
+  s.wait = null;
+  s.stack = [];
+  delete s.from;
+}
+const isSuggest = (s: Session, w: StepWait): boolean => gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node)?.cfg.suggest === true;
 /** 순서 말이 보기 · 항목 수를 넘었을 때 */
 const rangeText = (n: number) => `1번부터 ${n}번까지 있어요. 몇 번째를 고르실까요?`;
 
@@ -673,6 +682,12 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       tr(s, '보기', `순서 말 「${said.text}」 · 보기 ${options.length}개를 넘음`);
       say(s, 'bot', rangeText(options.length), { via: '순서 말 · 범위 밖', replies: labels });
       w.m = s.msgs.length - 1; return true;
+    }
+    if (short && n.cfg.suggest === true) {
+      // 제안만(4-9) — 대답 표시가 없는 짧은 대답은 기다림을 버리고 끝맺는다(문서로 보내지 않음)
+      tr(s, '보기', `제안 버튼 · 짧은 대답 「${text}」 → 끝맺음(기다림 버림)`);
+      dropSuggest(s);
+      say(s, 'bot', SUGGEST_CLOSE, { via: '제안 버튼 · 끝맺음' }); return true;
     }
     if (short) {
       // 짧은 대답은 문서 · 인텐트로 보내지 않는다 — 「그 외」가 있으면 그리로, 없으면 보기를 다시
@@ -893,6 +908,23 @@ export async function userText(s: Session, raw: string) {
   }
   // 버튼 · 목록을 기다리는 중이면 먼저 규칙으로 고른다(다듬기 · 정확 일치 · 동의어 · 엔터티 · 대답 말 · 순서 말). 짧은 대답은 문서로 보내지 않는다
   if (w && await pickByRule(s, bot, w, text)) return;
+  // 제안만(4-9) — 규칙으로 못 고르면 유사도 바로 고르기 구간만 보고(보기 되묻기 없음), 아니면 기다림을 버리고 새 문의로
+  if (w && w.type === 'choice' && isSuggest(s, w)) {
+    if (!isQuestion(text)) {
+      const sim = await bySimilarity(s, w, text);
+      if (sim?.pick) {
+        const q = await classify(text, bot, { docs: false });
+        if (!(q.kind === 'handoff' || (q.kind === 'intent' && q.band === 'ok' && q.flow))) {
+          tr(s, '보기', `유사도 → ${sim.pick}`);
+          coFill(s, bot, w.flow, w.node, text);
+          await choose(s, sim.pick, true); return;
+        }
+        tr(s, '보기', '유사도보다 가로채기가 먼저(상담사 · 시나리오 확신)');
+      }
+    }
+    tr(s, '보기', '제안 버튼 · 못 고름 → 새 문의로(기다림 버림)');
+    dropSuggest(s); w = null;
+  }
   // 시작 인사의 메뉴에서 기다리는 것은 「시나리오 중간」으로 보지 않는다 — 거기서 한 말은 새 문의다.
   // 단 다른 시나리오에서 인사 메뉴로 넘어온 것이면(s.from) 하던 시나리오의 중간이다
   const midScenario = !!w && (flowById(w.flow)?.kind !== '시작' || !!s.from);
