@@ -84,3 +84,37 @@ for (const c of CASES) {
     assert.ok(texts.slice(-3).includes(c.expect), `${c.id}: 「${c.expect}」 기대 · 마지막 답 ${JSON.stringify(texts.slice(-3))}`);
   });
 }
+
+/**
+ * 흐름 안 구조(시연 봇 A+) — 분야 · 목표 질문이 상담 시나리오 안에 있고, 보기에는 엔터티를 잇지 않았다.
+ * 인텐트 「광고 대행 상담」의 슬롯 이름이 버튼의 저장 이름(ad_field · ad_goal)과 같다 — 같은 시나리오 인텐트로 나뉜 말을 슬롯 값으로 답한다(명세 9-3)
+ */
+function insideBot(): Snapshot {
+  const base = demoBot();
+  const welcome = base.flows.find((f) => f.id === 'f_welcome')!;
+  const plain = (n: { id: string; type: string; cfg: Record<string, unknown> }) => (n.type === 'choice' ? { ...n, cfg: { ...n.cfg, elseFirst: false, options: (n.cfg.options as { label: string }[]).map(({ label }) => ({ label })) } } : n);
+  const nodes = welcome.graph.nodes.filter((n) => n.id !== 'w0').map((n) => plain(n as never));
+  const consult = {
+    id: 'f_consult', name: '광고 대행 상담', kind: '일반', active: true, ver: 1,
+    graph: { nodes: [{ id: 'c0', type: 'start', title: '시작', cfg: { intent: '광고 대행 상담' } }, msg('c1', '광고 대행 상담을 시작할게요.'), ...nodes], edges: [e('c01', 'c0', '다음', 'c1'), e('c1f', 'c1', '다음', 'wf'), ...welcome.graph.edges.filter((x) => x.from !== 'w0')] },
+  };
+  const menu = { id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1, graph: { nodes: [{ id: 'w0', type: 'start', title: '대화 시작', cfg: {} }, msg('w1', '무엇을 도와드릴까요?'), { id: 'w9', type: 'end', title: '끝', cfg: { text: '' } }], edges: [e('a0', 'w0', '다음', 'w1'), e('a1', 'w1', '다음', 'w9')] } };
+  const intents = [{ name: '광고 대행 상담', examples: ['광고 대행 상담', '광고 대행 맡기고 싶어요', '해외 광고 맡기고 싶어요', '매출 올리는 광고 대행', '국내 광고 대행 문의'], slots: [{ name: 'ad_field', entity: 'ad_field_e' }, { name: 'ad_goal', entity: 'ad_goal_e' }], answer: '' }];
+  return { ...base, flows: [menu, consult, ...base.flows.filter((f) => f.kind === '폴백' || f.kind === '상담사')], intents } as unknown as Snapshot;
+}
+
+const INSIDE: { id: string; turns: Turn[]; expect: string }[] = [
+  { id: 'A+ 분야', turns: ['광고 대행 상담', '글로벌이요'], expect: ASK_GOAL },
+  { id: 'A+ 목표', turns: ['광고 대행 상담', { choice: '국내' }, '매출이요'], expect: ASK_COND },
+  { id: 'A+ 둘 다', turns: ['광고 대행 상담', '해외고 매출 올리는 광고요'], expect: ASK_GOAL },
+];
+for (const c of INSIDE) {
+  test(`흐름 안 구조 ${c.id} — ${c.turns.map((t) => (typeof t === 'string' ? t : `[${t.choice}]`)).join(' → ')}`, async () => {
+    const { app } = await serve(insideBot());
+    const t = await talk(app);
+    for (const turn of c.turns) await (typeof turn === 'string' ? t.say(turn) : t.choose(turn.choice));
+    const texts = t.botTexts();
+    assert.ok(texts.slice(-3).includes(c.expect), `${c.id}: 「${c.expect}」 기대 · 마지막 답 ${JSON.stringify(texts.slice(-3))}`);
+    assert.ok(!texts.some((x) => x.startsWith('지금 「')), t.raw());
+  });
+}
