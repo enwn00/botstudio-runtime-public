@@ -67,6 +67,7 @@ export function varsUsed(n: GNode): { key: string; where: string }[] {
       return [
         ...(c.fields || []).filter((f: { visible?: { target?: string } }) => f.visible && f.visible.target).map((f: { label: string; visible: { target: string } }) => ({ key: f.visible.target, where: `「${f.label}」 보이는 조건` })),
         ...Object.entries(spec.check?.inputs ?? {}).filter(([, v]) => !own.has(v)).map(([k, v]) => ({ key: v, where: `제출 시 검증 입력 「${k}」` })),
+        ...spec.steps.flatMap((st, i) => Object.entries(st.check?.inputs ?? {}).filter(([, v]) => !own.has(v)).map(([k, v]) => ({ key: v, where: `${i + 1}단계 검증 입력 「${k}」` }))),
         ...spec.fields.flatMap((f) => Object.entries(f.source?.inputs ?? {}).filter(([, v]) => !own.has(v)).map(([k, v]) => ({ key: v, where: `「${f.label}」 API 입력 「${k}」` }))),
       ];
     }
@@ -198,10 +199,13 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         [...formPublishErrors(c, T), ...formCfgErrors(c, T)].forEach((text) => out.push({ level: 'err', node: n.id, text }));
         {
           // 제출 시 검증 — 도구가 이 봇에 있는지(등록 도구만), 필수 입력을 이었는지
-          const check = formSpec(c).check;
-          const tool = check ? apiToolOf(check.tool, bot.tools || [])?.tool : undefined;
-          if (check && !tool) out.push({ level: 'err', node: n.id, text: `${T}: 제출 시 검증의 도구 「${check.tool}」가 이 봇의 API 도구에 없습니다` });
-          if (check && tool) tool.inputs.forEach((i) => { if (i.req && !check.inputs[i.label]) out.push({ level: 'err', node: n.id, text: `${T}: 제출 시 검증의 필수 입력 「${i.label}」${iga(i.label)} 연결되지 않았습니다` }); });
+          // 단계 검증도 같은 두 문장을 「{n}단계 검증」으로
+          const fs = formSpec(c);
+          [{ check: fs.check, W: '제출 시 검증' }, ...fs.steps.map((st, i) => ({ check: st.check, W: `${i + 1}단계 검증` }))].forEach(({ check, W }) => {
+            const tool = check ? apiToolOf(check.tool, bot.tools || [])?.tool : undefined;
+            if (check && !tool) out.push({ level: 'err', node: n.id, text: `${T}: ${W}의 도구 「${check.tool}」가 이 봇의 API 도구에 없습니다` });
+            if (check && tool) tool.inputs.forEach((i) => { if (i.req && !check.inputs[i.label]) out.push({ level: 'err', node: n.id, text: `${T}: ${W}의 필수 입력 「${i.label}」${iga(i.label)} 연결되지 않았습니다` }); });
+          });
           // API 선택지 — 제출 시 검증과 같은 꼴
           formSpec(c).fields.forEach((f) => {
             const src = f.source;
@@ -209,6 +213,15 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
             const t = apiToolOf(src.tool, bot.tools || [])?.tool;
             if (!t) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」: 선택지 API 도구 「${src.tool}」가 이 봇의 API 도구에 없습니다` });
             else t.inputs.forEach((i) => { if (i.req && !src.inputs[i.label]) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」: 선택지 API 의 필수 입력 「${i.label}」${iga(i.label)} 연결되지 않았습니다` }); });
+          });
+          // 주소 찾기 — 도구가 있는지, 검색어 입력이 도구에 있는지, 검색어 말고 다른 필수 입력이 없는지(검색어 하나만 보낸다)
+          formSpec(c).fields.forEach((f) => {
+            const k = f.search;
+            if (!k || !k.tool) return;
+            const t = apiToolOf(k.tool, bot.tools || [])?.tool;
+            if (!t) { out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」: 주소 찾기 도구 「${k.tool}」가 이 봇의 API 도구에 없습니다` }); return; }
+            if (k.input && !t.inputs.some((i) => i.label === k.input)) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」: 주소 찾기 도구에 입력 「${k.input}」${iga(k.input)} 없습니다` });
+            t.inputs.forEach((i) => { if (i.req && i.label !== k.input) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」: 주소 찾기 도구의 필수 입력 「${i.label}」에 넣을 값이 없습니다(검색어 하나만 보냅니다)` }); });
           });
         }
         break;

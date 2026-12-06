@@ -1323,7 +1323,23 @@
                                     "label": "이용일",
                                     "type": "date",
                                     "required": true,
-                                    "visible": null
+                                    "visible": null,
+                                    "parent": "branch",
+                                    "source": {
+                                        "tool": "sample_dates",
+                                        "inputs": {
+                                            "지점": "branch"
+                                        },
+                                        "list": "dates",
+                                        "value": "date",
+                                        "label": "",
+                                        "emptyText": "이 지점은 6주 안에 예약할 수 있는 날이 없어요. 다른 지점을 골라 주세요.",
+                                        "ok": {
+                                            "path": "result",
+                                            "value": "OK"
+                                        },
+                                        "dateFormat": "YYYY.MM.DD"
+                                    }
                                 },
                                 {
                                     "key": "want_time",
@@ -1778,6 +1794,38 @@
                             "title": "입주 상담 신청",
                             "desc": "남겨 주시면 담당자가 연락드려요. 이름 · 연락처 · 주소는 가려서 보관해요.",
                             "submitLabel": "신청하기",
+                            "display": "sheet",
+                            "steps": [
+                                {
+                                    "title": "공간 고르기",
+                                    "desc": "쓰실 공간과 규모를 골라 주세요.",
+                                    "keys": [
+                                        "space",
+                                        "space_size"
+                                    ]
+                                },
+                                {
+                                    "title": "신청자 정보",
+                                    "desc": "연락드릴 분을 알려 주세요. 이름 · 연락처는 가려서 보관해요.",
+                                    "keys": [
+                                        "company",
+                                        "applicant",
+                                        "contact",
+                                        "contact_email"
+                                    ]
+                                },
+                                {
+                                    "title": "방문 · 동의",
+                                    "desc": "둘러보실 지점과 날짜를 고르고 동의해 주세요.",
+                                    "keys": [
+                                        "branch",
+                                        "visit_date",
+                                        "mail_addr",
+                                        "agree",
+                                        "news"
+                                    ]
+                                }
+                            ],
                             "fields": [
                                 {
                                     "key": "space",
@@ -1933,7 +1981,15 @@
                                     "type": "address",
                                     "required": false,
                                     "mask": "address",
-                                    "visible": null
+                                    "visible": null,
+                                    "search": {
+                                        "tool": "sample_address",
+                                        "input": "검색어",
+                                        "list": "results",
+                                        "road": "road",
+                                        "zip": "zip",
+                                        "sub": "jibun"
+                                    }
                                 },
                                 {
                                     "key": "agree",

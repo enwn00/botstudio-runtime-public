@@ -341,7 +341,7 @@ test('저장 규칙(5.4) — 선택 항목만 · 도구 · 입력 · 앞 항목 
   const errs = (fields: unknown[]) => formCfgErrors({ fields }, '「폼」');
   assert.deepEqual(errs([REGION, BRANCH]), []);
   assert.deepEqual(formPublishErrors({ fields: [REGION, BRANCH] }, '「폼」'), []);
-  assert.ok(errs([{ ...REGION, type: 'text' }]).includes('「폼」 「지역」은 선택 항목만 보기를 API 로 불러올 수 있습니다'));
+  assert.ok(errs([{ ...REGION, type: 'text' }]).includes('「폼」 「지역」은 선택 · 날짜 항목만 API 로 불러올 수 있습니다'));
   assert.ok(errs([{ ...REGION, source: { ...REGION.source, tool: '' } }]).includes('「폼」 「지역」의 API 도구를 골라 주세요'));
   assert.ok(errs([{ ...REGION, source: { ...REGION.source, inputs: { a: 'Bad Name' } } }]).includes('「폼」 「지역」의 API 입력은 10개까지이고 항목 · 변수 이름만 넣을 수 있습니다'));
   assert.ok(errs([{ ...REGION, source: { ...REGION.source, inputs: Object.fromEntries(Array.from({ length: 11 }, (_v, i) => [`i${i}`, `v${i}`])) } }]).includes('「폼」 「지역」의 API 입력은 10개까지이고 항목 · 변수 이름만 넣을 수 있습니다'));
