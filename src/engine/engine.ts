@@ -15,7 +15,7 @@ import { entityName, extractEntities, isMasked, maskValue, type Found } from './
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
 import { flat, isQuestion, matchOption, optionTexts, ordinal, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
-import { DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
+import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
 import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
@@ -169,6 +169,8 @@ export function newSession(id: Session['id'], version: Session['version'], toolR
 }
 
 const gOf = (s: Session, f: Flow): Graph => (s.version === 'live' && f.live ? f.live.graph : f.graph);
+/** 이 대화가 쓰는 시나리오들의 여러 개 고르기 항목 저장 이름 — 조건 분기 · 보이는 조건의 「포함」을 값 단위로 본다 */
+export const multiKeys = (s: Session): string[] => multiKeysOf(curBot().flows.flatMap((f) => gOf(s, f).nodes.filter((n) => n.type === 'form').map((n) => n.cfg)));
 const say = (s: Session, who: Msg['who'], text: string, extra?: Partial<Msg>) => { s.msgs.push({ who, text, ...extra }); };
 const tr = (s: Session, kind: string, text: string) => { s.trace.push({ kind, text }); };
 
@@ -328,7 +330,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       s.wait = { type: 'form', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
     }
     case 'condition': {
-      const b = (c.branches || []).find((x: Branch) => branchTrue(x, s.vars));
+      const b = (c.branches || []).find((x: Branch) => branchTrue(x, s.vars, multiKeys(s)));
       tr(s, '조건', b ? `「${b.name}」 맞음` : '맞는 분기 없음 → 그 외');
       return { port: b ? b.name : '그 외' };
     }
@@ -1044,7 +1046,7 @@ export function formNodeOf(s: Session, m: Msg): GNode | undefined {
 
 /** 항목이 보이는가 — 화면(채팅창 · 테스트 탭)과 같은 함수(cond.ts visibleOf)로, 서버는 대화 변수까지 넣어 다시 판정한다 */
 export function fieldVisible(field: { visible?: Visible | null }, values: Record<string, string>, s: Session): boolean {
-  return visibleOf(field, values, s.vars);
+  return visibleOf(field, values, s.vars, {}, multiKeys(s));
 }
 
 /**
@@ -1057,6 +1059,8 @@ function acceptedValues(fields: FormField[], given: Record<string, string>): Rec
     const v = String(given[f.key] ?? '').trim();
     // API 로 불러오는 항목은 그대로 두고 제출할 때 보관한 목록으로 다시 본다(remoteChecked)
     if (PICK_TYPES.includes(f.type)) out[f.key] = f.source || choicesFor(f, out).some((c) => c.value === v) ? v : '';
+    // 여러 개 고르기 — 보기 밖 값은 버리고, 겹친 값은 하나로, 보기 순서대로(개수 검사는 버린 뒤의 값으로)
+    else if (f.type === 'checkbox') out[f.key] = multiPicked(choicesFor(f, out), given[f.key]).map((c) => c.value).join(MULTI_SEP);
     // 목록 · 본인인증 값은 화면 값을 버린다 — 서버가 고른 줄 · 거래 상태로 채운다(serverValues)
     else if (f.type === 'list' || f.type === 'idv') out[f.key] = '';
     else if (f.type === 'consent') out[f.key] = v === FORM_YES ? FORM_YES : '';
@@ -1080,6 +1084,11 @@ function prefilled(fields: FormField[], vars: Record<string, unknown>): { values
     if (!v) return;
     // API 로 불러오는 항목은 목록을 아직 모른다 — 채워 두고, 첫 조회 뒤 목록에 없으면 화면이 지운다(제출 때 서버가 다시 본다)
     if (PICK_TYPES.includes(f.type) && !f.source && !choicesFor(f, values).some((c) => c.value === v)) return;
+    if (f.type === 'checkbox') {
+      const picked = multiPicked(choicesFor(f, values), v).map((c) => c.value);
+      if (picked.length) { values[f.key] = picked.join(MULTI_SEP); filled.push(`${f.label}=${values[f.key]}`); }
+      return;
+    }
     if (f.type === 'number' && !/^\d+$/.test(v)) return;
     values[f.key] = v; filled.push(`${f.label}=${v}`);
   });
@@ -1091,6 +1100,14 @@ function fieldError(f: FormField, values: Record<string, string>): string | null
   const v = String(values[f.key] || '').trim();
   if (f.type === 'consent') return f.required && v !== FORM_YES ? '동의해 주세요.' : null;
   if (f.type === 'list') return f.required && !v ? `${f.label}${eulreul(f.label)} 골라 주세요.` : null;
+  if (f.type === 'checkbox') {
+    // 고르지 않았으면 필수일 때만 막는다 — 고르기 시작했으면 개수 범위를 본다
+    const n = v ? v.split(MULTI_SEP).length : 0, { min, max } = multiRange(f);
+    if (!n) return f.required ? (min > 1 ? `${min}개 이상 골라 주세요.` : '하나 이상 골라 주세요.') : null;
+    if (n < min) return `${min}개 이상 골라 주세요.`;
+    if (max && n > max) return `${max}개까지 고를 수 있어요.`;
+    return null;
+  }
   if (f.required && !v) return PICK_TYPES.includes(f.type) ? '하나를 골라 주세요.' : `${f.label}${eulreul(f.label)} 입력해 주세요.`;
   if (!v) return null;
   if (f.type === 'text' && [...v].length > f.maxLength) return `${f.maxLength}자까지 입력할 수 있어요.`;
@@ -1171,6 +1188,14 @@ function storedValues(m: Msg, vis: FormField[], { labels, keeps }: Picked) {
       for (const k of f.list?.keep ?? []) if (k.key) stored[k.key] = raw[k.key] = row?.keep?.[k.key] ?? '';
     }
     if (f.type === 'idv') { v = m.idv?.[f.key]?.state === 'done' ? FORM_YES : ''; show = v ? '본인인증 완료' : ''; }
+    // 여러 개 고르기 — {key} 는 저장값들을 쉼표로, {key}_label 은 표시명들을 「, 」로, {key}_count 는 개수(모두 보기 순서대로). 말풍선은 「색상: 빨강, 파랑」
+    if (f.type === 'checkbox') {
+      const picked = multiPicked(choicesFor(f, m.values!), v), labels = picked.map((c) => c.label).join(', ');
+      v = picked.map((c) => c.value).join(MULTI_SEP);
+      stored[f.key + '_label'] = raw[f.key + '_label'] = labels;
+      stored[f.key + '_count'] = raw[f.key + '_count'] = String(picked.length);
+      show = picked.length ? `${f.label}: ${labels}` : '';
+    }
     // 동의는 말풍선에 넣지 않는다(「예 · 아니오」만 늘어서 읽기 어렵다) — 변수에는 예 · 아니오
     if (f.type === 'consent') { v = raw[f.key] = v === FORM_YES ? FORM_YES : FORM_NO; show = ''; }
     if (f.type === 'address') {
@@ -1465,7 +1490,7 @@ export async function loadOptions(s: Session, mi: number, key: string, given: Re
   }
   if (empty.length) {
     const e = fields.find((x) => x.key === empty[0])!;
-    return put({ state: 'wait', text: `먼저 「${e.label}」${eulreul(e.label)} ${PICK_TYPES.includes(e.type) ? '골라' : '입력해'} 주세요.` });
+    return put({ state: 'wait', text: `먼저 「${e.label}」${eulreul(e.label)} ${CHOICE_TYPES.includes(e.type) ? '골라' : '입력해'} 주세요.` });
   }
   const sig = optionsSig(src.tool, inputs);
   // 최근 입력 5개 안에 같은 입력으로 10분 안에 불러 둔 것이 있으면 부르지 않고(한도에 세지 않음, 한도 뒤에도) 그것을 쓴다
@@ -1927,7 +1952,7 @@ async function loadList(s: Session, mi: number, f: FormField, fields: FormField[
   const put = (e: Partial<FormListState>) => { lists[f.key] = { state: 'wait', rows: [], chosen: null, drawn: emptyDrawn(k, scope), for: own, ...e }; };
   if (empty.length) {
     const e = fields.find((x) => x.key === empty[0])!;
-    return put({ text: `먼저 「${e.label}」${eulreul(e.label)} ${PICK_TYPES.includes(e.type) ? '골라' : '입력해'} 주세요.` });
+    return put({ text: `먼저 「${e.label}」${eulreul(e.label)} ${CHOICE_TYPES.includes(e.type) ? '골라' : '입력해'} 주세요.` });
   }
   if (before?.sig === sig && before.at && Date.now() - before.at < FORM_LIMITS.remoteTtlMs && before.state !== 'error') { before.for = own; return; }
   const remote = (m.remote ??= { calls: 0, by: {} });

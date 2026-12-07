@@ -325,6 +325,8 @@ export const openapi = {
                 digits: { type: 'object', properties: { min: { type: 'integer' }, max: { type: 'integer' } }, description: '숫자 항목의 자릿수' },
                 range: { const: 'any', description: '날짜 항목이 지난 날도 받으면' },
                 columns: { type: 'integer', description: '선택 버튼을 한 줄에 몇 개(없으면 자동)' },
+                min: { type: 'integer', description: '여러 개 고르기(checkbox): 최소 개수(필수면 1 이상). 값은 고른 저장값들을 쉼표로 이은 글로 낸다(예: "red,blue")' },
+                max: { type: 'integer', description: '여러 개 고르기(checkbox): 최대 개수(없으면 제한 없음)' },
                 remote: { const: true, description: '보기를 API 로 불러오는 항목 — choices · options 가 없고 보기는 폼 메시지의 remote 에 온다' },
                 remoteInputs: { type: 'array', items: text, description: '조회에 쓰는 이 폼 항목 — 모두 값이 있어야(상위 항목은 골라야) 조회할 수 있다' },
                 emptyText: { ...text, description: '0건 문구(없으면 서버 기본 문구가 remote.text 로 온다)' },

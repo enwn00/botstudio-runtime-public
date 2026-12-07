@@ -6,10 +6,10 @@ import { renderList } from './render/list.ts';
 import { signCss, signRich, type Rich } from './render/rich.ts';
 import { mediaPath } from './fetch/media.ts';
 import { visibleOf } from './engine/cond.ts';
-import { formSpec, inputKeys, remoteInputs, stepOfKeys, type FormField } from './engine/form.ts';
+import { formSpec, inputKeys, multiRange, remoteInputs, stepOfKeys, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { IDV_TEXT, checkCode, choose, exitForm, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, listFresh, loadOptions, maskBiz, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, stepForm, submitForm, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
+import { IDV_TEXT, checkCode, choose, exitForm, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, listFresh, loadOptions, maskBiz, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, stepForm, submitForm, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
 import { IDV_MAX_STARTS, IDV_TTL_MS, idvMock } from './engine/context.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
@@ -51,6 +51,8 @@ interface FieldSpec {
   key: string; label: string; type: string; required?: boolean; options?: string[];
   choices?: { value: string; label: string; parent?: string; wide?: boolean }[]; parent?: string;
   hint?: string; maxLength?: number; digits?: { min: number; max: number } | null; range?: 'any'; columns?: number;
+  /** 여러 개 고르기(checkbox) — 최소 개수(필수면 1 이상) · 최대 개수(없으면 제한 없음). 값은 고른 저장값들을 쉼표로 이은 글로 낸다 */
+  min?: number; max?: number;
   visible?: { target: string; op: string; value: string; values?: string[] } | null;
   /** 보기를 API 로 불러오는 항목 — choices · options 를 싣지 않는다. remoteInputs 는 조회에 쓰는 이 폼 항목(화면이 「다 찼나」를 판정), emptyText 는 0건 문구 */
   remote?: true; remoteInputs?: string[]; emptyText?: string;
@@ -72,9 +74,10 @@ const viewField = (f: FormField, all: FormField[]): FieldSpec => (f.type === 'li
   ...(f.parent ? { parent: f.parent } : {}), ...(f.hint ? { hint: f.hint } : {}),
   ...(f.type === 'text' ? { maxLength: f.maxLength } : {}), ...(f.type === 'number' && f.digits ? { digits: f.digits } : {}),
   ...(f.type === 'date' && f.range === 'any' && !f.source ? { range: 'any' as const } : {}), ...(f.columns ? { columns: f.columns } : {}),
+  ...(f.type === 'checkbox' ? { min: multiRange(f).min, ...(f.max ? { max: f.max } : {}) } : {}),
   ...(f.type === 'address' && f.search ? { search: true as const } : {}),
 });
-const PICK: readonly string[] = ['radio', 'select'];
+const PICK: readonly string[] = ['radio', 'select', 'checkbox'];
 
 /**
  * API 선택지 한 항목의 지금 상태 — wait(이 폼 입력 · 상위가 먼저) · ok(choices) · empty · error(retry 가 false 면 한도에 걸려 다시 시도할 수 없음).
@@ -373,7 +376,7 @@ export function view(bot: Bot, s: Session, { debug = false, history = false }: {
         // 폼 밖 변수를 보는 보이는 조건은 화면이 판정할 수 없다(대화 변수를 보내지 않는다) — 서버가 판정한 값만 실어 보낸다(fixed)
         const fields = spec.fields.map((f) => viewField(f, spec.fields));
         const keys = new Set(fields.map((f) => f.key));
-        const fixed = Object.fromEntries(spec.fields.filter((f) => f.visible?.target && !keys.has(f.visible.target)).map((f) => [f.key, visibleOf(f, {}, s.vars)]));
+        const fixed = Object.fromEntries(spec.fields.filter((f) => f.visible?.target && !keys.has(f.visible.target)).map((f) => [f.key, visibleOf(f, {}, s.vars, {}, multiKeys(s))]));
         // formError — 제출 시 검증의 실패 문구(업무 실패 check · 시스템 오류 system). checking — 확인 버튼이 바깥 API 를 부른다(화면이 「확인하는 중」을 보인다)
         // 단계형이면 지금 단계의 단계 검증 문구가 먼저다
         const shownError = m.stepCheck?.[m.step ?? 0]?.error ?? m.check?.error;

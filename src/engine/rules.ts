@@ -42,8 +42,10 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
       const spec = formSpec(c);
       return [...spec.fields.flatMap((f) => {
         const choice = PICK_TYPES.includes(f.type) || f.type === 'consent';
-        const own: Produced = { key: f.key, label: f.label, type: choice ? 'choice' : f.type === 'number' ? 'number' : 'text', options: f.type === 'consent' ? [YES, NO] : PICK_TYPES.includes(f.type) && !f.source ? f.choices.map((o) => o.value) : undefined };
-        return [own, ...derivedVars(f).map((d): Produced => ({ key: d.key, label: `${f.label} ${d.label}`, type: d.key.endsWith('_verified') ? 'choice' : 'text', ...(d.key.endsWith('_verified') ? { options: [YES, NO] } : d.key.endsWith('_label') && !f.source && f.type !== 'list' ? { options: [...new Set(f.choices.map((o) => o.label))] } : {}) }))];
+        const multi = f.type === 'checkbox';
+        const own: Produced = { key: f.key, label: f.label, type: multi ? 'multi' : choice ? 'choice' : f.type === 'number' ? 'number' : 'text', options: f.type === 'consent' ? [YES, NO] : (PICK_TYPES.includes(f.type) || multi) && !f.source ? [...new Set(f.choices.map((o) => o.value))] : undefined };
+        // 여러 개 고르기의 표시명들은 보기 하나가 아니라 이은 글, 개수는 숫자
+        return [own, ...derivedVars(f).map((d): Produced => ({ key: d.key, label: `${f.label} ${d.label}`, type: d.key.endsWith('_verified') ? 'choice' : multi && d.key.endsWith('_count') ? 'number' : 'text', ...(d.key.endsWith('_verified') ? { options: [YES, NO] } : d.key.endsWith('_label') && !f.source && f.type !== 'list' && !multi ? { options: [...new Set(f.choices.map((o) => o.label))] } : {}) }))];
       }), ...keepVars(spec).map((d): Produced => ({ key: d.key, label: d.label, type: 'text' })), ...checkVars(spec).map((d): Produced => ({ key: d.key, label: d.label, type: 'text' }))];
     }
     case 'choice': return c.saveTo ? [{ key: c.saveTo, label: '고른 보기', type: 'choice', options: (c.options || []).map((o: { label: string }) => o.label) }] : [];
@@ -158,7 +160,11 @@ export const isRegistered = (bot: Bot, key: string) => bot.contexts.some((c) => 
 
 /* ── 조건 ── */
 export const OPS: Record<string, string> = { eq: '같다', ne: '같지 않다', gte: '이상', lte: '이하', gt: '초과', lt: '미만', contains: '포함', not_contains: '포함하지 않음', empty: '비어 있음', not_empty: '값 있음' };
-export const OPS_BY_TYPE: Record<string, string[]> = { choice: ['eq', 'ne', 'empty', 'not_empty'], number: ['eq', 'ne', 'gte', 'lte', 'gt', 'lt'], text: ['eq', 'ne', 'contains', 'not_contains', 'empty', 'not_empty'], list: ['empty', 'not_empty'] };
+export const OPS_BY_TYPE: Record<string, string[]> = { choice: ['eq', 'ne', 'empty', 'not_empty'], number: ['eq', 'ne', 'gte', 'lte', 'gt', 'lt'], text: ['eq', 'ne', 'contains', 'not_contains', 'empty', 'not_empty'], list: ['empty', 'not_empty'], multi: ['contains', 'not_contains', 'empty', 'not_empty'] };
+/** 여러 개 고르기 변수의 포함 · 포함하지 않음은 고른 값 단위다 — 화면에는 이 이름으로 보인다 */
+export const MULTI_OPS: Record<string, string> = { contains: '고른 것 중에 있음', not_contains: '고른 것 중에 없음' };
+/** 조건 연산의 이름 — 여러 개 고르기 변수면 「고른 것 중에 있음 · 없음」 */
+export const opName = (op: string, type?: string): string => (type === 'multi' && MULTI_OPS[op]) || OPS[op] || op;
 export const noValue = (op: string) => op === 'empty' || op === 'not_empty';
 
 // 조건 한 줄의 판정은 cond.ts 에 있다(입력 폼의 보이는 조건과 고객 채팅창이 같은 함수를 쓴다)
@@ -166,8 +172,9 @@ export { evalRow };
 export type { CondRow };
 export interface Branch { name: string; match: 'all' | 'any'; rows: CondRow[] }
 
-export const branchTrue = (b: Branch, vars: Record<string, unknown>) =>
-  b.rows.length > 0 && (b.match === 'any' ? b.rows.some((r) => evalRow(r, vars)) : b.rows.every((r) => evalRow(r, vars)));
+/** multi — 여러 개 고르기 항목의 저장 이름(포함 · 포함하지 않음을 고른 값 단위로 본다) */
+export const branchTrue = (b: Branch, vars: Record<string, unknown>, multi: readonly string[] = []) =>
+  b.rows.length > 0 && (b.match === 'any' ? b.rows.some((r) => evalRow(r, vars, multi)) : b.rows.every((r) => evalRow(r, vars, multi)));
 
 function rowPhrase(r: CondRow, label: string, type: string): string {
   const L = label, v = type === 'number' ? r.value : `「${r.value}」`;
@@ -178,8 +185,8 @@ function rowPhrase(r: CondRow, label: string, type: string): string {
     case 'lte': return `${L}${iga(L)} ${v} 이하이면`;
     case 'gt': return `${L}${iga(L)} ${v} 초과이면`;
     case 'lt': return `${L}${iga(L)} ${v} 미만이면`;
-    case 'contains': return `${L}에 ${v}${iga(r.value)} 들어 있으면`;
-    case 'not_contains': return `${L}에 ${v}${iga(r.value)} 없으면`;
+    case 'contains': return type === 'multi' ? `${L}에서 ${v}${eulreul(r.value)} 골랐으면` : `${L}에 ${v}${iga(r.value)} 들어 있으면`;
+    case 'not_contains': return type === 'multi' ? `${L}에서 ${v}${eulreul(r.value)} 고르지 않았으면` : `${L}에 ${v}${iga(r.value)} 없으면`;
     case 'empty': return `${L}${iga(L)} 비어 있으면`;
     default: return `${L}에 값이 있으면`;
   }

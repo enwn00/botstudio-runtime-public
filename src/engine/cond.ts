@@ -4,8 +4,16 @@
 
 export interface CondRow { target: string; op: string; value: string }
 
-export function evalRow(r: CondRow, vars: Record<string, unknown>): boolean {
+/**
+ * multi 는 여러 개 고르기 항목의 저장 이름 — 그 값(「red,blue」)의 포함 · 포함하지 않음은 글자가 아니라 고른 값 단위로 본다(「re」는 들어 있지 않다).
+ * 보통 글 변수의 포함은 지금처럼 글자 포함이다
+ */
+export function evalRow(r: CondRow, vars: Record<string, unknown>, multi: readonly string[] = []): boolean {
   const v = vars[r.target];
+  if ((r.op === 'contains' || r.op === 'not_contains') && multi.includes(r.target)) {
+    const has = (Array.isArray(v) ? v.map(String) : String(v ?? '').split(',')).map((x) => x.trim()).includes(String(r.value).trim());
+    return r.op === 'contains' ? has : !has;
+  }
   const s = Array.isArray(v) ? (v.length ? String(v.length) : '') : v == null ? '' : String(v);
   switch (r.op) {
     case 'eq': return s === String(r.value);
@@ -27,12 +35,13 @@ export interface Visible { target: string; op: string; value: string; values?: s
 
 /**
  * 항목이 보이는가. values 는 폼에 지금 적힌 값, vars 는 대화 변수(같은 이름이면 폼 값이 앞선다).
- * 고객 채팅창은 대화 변수를 모르므로 vars 없이 부르고, 폼 밖 변수를 보는 조건은 서버가 판정해 보낸 값(fixed)을 쓴다
+ * 고객 채팅창은 대화 변수를 모르므로 vars 없이 부르고, 폼 밖 변수를 보는 조건은 서버가 판정해 보낸 값(fixed)을 쓴다.
+ * multi 는 여러 개 고르기 항목의 저장 이름(화면은 이 폼의 checkbox 항목, 서버는 봇 전체의 checkbox 항목)
  */
-export function visibleOf(field: { key?: string; visible?: Visible | null }, values: Record<string, string>, vars: Record<string, unknown> = {}, fixed: Record<string, boolean> = {}): boolean {
+export function visibleOf(field: { key?: string; visible?: Visible | null }, values: Record<string, string>, vars: Record<string, unknown> = {}, fixed: Record<string, boolean> = {}, multi: readonly string[] = []): boolean {
   if (!field.visible || !field.visible.target) return true;
   if (field.key && field.key in fixed) return fixed[field.key];
   const all: Record<string, unknown> = { ...vars, ...values };
   if (field.visible.op === 'in') return (field.visible.values ?? []).includes(String(all[field.visible.target] ?? ''));
-  return evalRow({ target: field.visible.target, op: field.visible.op, value: field.visible.value }, all);
+  return evalRow({ target: field.visible.target, op: field.visible.op, value: field.visible.value }, all, multi);
 }
