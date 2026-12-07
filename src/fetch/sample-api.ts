@@ -88,6 +88,24 @@ async function dates(branch: string, now: Date): Promise<{ status: number; data:
 let sampleNow = () => new Date();
 export const setSampleNow = (fn: () => Date) => { sampleNow = fn; };
 
+/**
+ * 일별 주문 수 — 차트 노드의 예. 어제(한국 시각)까지 7일, 날짜는 「M/D」, 주문 · 취소 수는 날짜로 정해지는 지어낸 숫자.
+ * BAD 는 한 줄의 주문 수가 숫자가 아님, TEXT 는 모두 숫자가 아님, NONE 은 0건, ERROR 는 500
+ */
+function dailyOrders(kind: string, now: Date): { status: number; data: unknown } {
+  const k = kind.trim().toUpperCase();
+  if (k === 'ERROR') return { status: 500, data: { message: '예시 API 내부 오류(흉내)' } };
+  if (k === 'NONE') return { status: 200, data: { days: [] } };
+  const kst = new Date(now.getTime() + 9 * 3600_000);
+  const days = Array.from({ length: 7 }, (_x, j) => {
+    const d = new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate() - 7 + j));
+    const seed = d.getUTCDate() * 37 + d.getUTCMonth() * 11;
+    const orders = 120 + (seed % 300), cancels = 3 + (seed % 17);
+    return { day: `${d.getUTCMonth() + 1}/${d.getUTCDate()}`, orders: k === 'TEXT' || (k === 'BAD' && j === 3) ? '집계 중' : orders.toLocaleString('en-US'), cancels: k === 'TEXT' ? '-' : cancels };
+  });
+  return { status: 200, data: { days } };
+}
+
 /** 가상 주소 30개 — 실제 주소가 아니다(도로명 · 건물 이름을 지어냈고 우편번호는 00 으로 시작) */
 const ADDRESSES: { road: string; jibun: string; zip: string }[] = [
   ['서울 가람구 누리로 12', '서울 가람구 누리동 101-3', '00101'], ['서울 가람구 누리로 34 (누리타워)', '서울 가람구 누리동 115', '00102'],
@@ -133,5 +151,6 @@ export async function sampleApi(req: { method: 'GET' | 'POST'; url: string; body
   if (req.method === 'GET' && path === '/branches') return branches(url.searchParams.get('region') ?? '');
   if (req.method === 'GET' && path === '/dates') return dates(url.searchParams.get('branch') ?? '', sampleNow());
   if (req.method === 'GET' && path === '/address') return address(url.searchParams.get('q') ?? '');
+  if (req.method === 'GET' && path === '/orders/daily') return dailyOrders(url.searchParams.get('case') ?? '', sampleNow());
   return { status: 404, data: { message: '예시 API 에 없는 주소예요.' } };
 }

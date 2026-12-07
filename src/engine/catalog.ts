@@ -44,7 +44,7 @@ export interface PartCall { result: string; vars: Record<string, unknown> }
  * 목록은 목록 노드가 보여 줄 수 있는 만큼(20개), 값 하나는 500자. 다만 주소(http(s)로 시작하는 값)는 잘리면 깨진 주소가 되므로
  * 자르지 않고 통째로 두되, 주소 검사(safeLink)의 상한 1,000자를 넘으면 빈 값으로 둔다. 목록 하나의 JSON 은 32KB 까지 — 넘치면 뒤 항목부터 덜어 낸다.
  */
-export const TOOL_MAX_ITEMS = 20;
+export const TOOL_MAX_ITEMS = 60;
 const MAX_VALUE = 500;
 const MAX_URL = 1000;
 const MAX_LIST_BYTES = 32 * 1024;
@@ -163,6 +163,10 @@ export const SAMPLE_TOOLS: ApiTool[] = [
     id: 'sample_address', name: '예시 · 주소 찾기', desc: '가상 주소 30개에서 검색어가 든 주소를 돌려줍니다(입력 폼의 주소 찾기 예, 실제 주소 아님) — results[].road · results[].jibun · results[].zip. ERROR(500) · TIMEOUT', method: 'GET', url: 'https://sample-api.invalid/address?q={검색어}',
     inputs: [{ label: '검색어', req: true }], outputs: [{ key: 'results', label: '주소 목록', type: 'list', path: 'results', idPath: 'zip', columns: [{ key: 'road', label: '도로명' }] }],
   },
+  {
+    id: 'sample_daily_orders', name: '예시 · 일별 주문 수', desc: '어제까지 7일의 주문 · 취소 수를 돌려줍니다(차트 노드의 예, 지어낸 숫자) — days[].day(M/D) · days[].orders(「1,234」 꼴) · days[].cancels. 경우: BAD(한 줄이 숫자 아님) · TEXT(모두 숫자 아님) · NONE(0건) · ERROR(500)', method: 'GET', url: 'https://sample-api.invalid/orders/daily?case={경우}',
+    inputs: [{ label: '경우', req: false }], outputs: [{ key: 'daily_orders', label: '일별 주문', type: 'list', path: 'days', idPath: 'day', columns: [{ key: 'day', label: '날짜' }, { key: 'orders', label: '주문 수' }, { key: 'cancels', label: '취소 수' }] }],
+  },
 ];
 
 /** 입력 폼의 바깥 호출이 쓸 API 도구 — 등록 도구가 먼저(같은 id 면 등록 도구), 그다음 예시 API 도구. sample 이면 흉내 응답으로 부른다 */
@@ -230,7 +234,7 @@ export const partById = (id: string | undefined, tools?: ApiTool[]) => allParts(
 export function listColumnsOf(source: string | undefined, tools: ApiTool[] = botTools()): [string, string][] {
   if (!source) return [];
   if (LIST_COLUMNS[source]) return LIST_COLUMNS[source];
-  for (const t of tools) {
+  for (const t of [...tools, ...SAMPLE_TOOLS.filter((x) => !tools.some((o) => o.id === x.id))]) {
     const o = t.outputs.find((x) => x.key === source && x.type === 'list');
     if (o) return (o.columns || []).map((c) => [c.key, c.label]);
   }
@@ -252,10 +256,11 @@ export const TYPES: Record<NodeType, { label: string; icon: string; cat: 'talk' 
   handoff: { label: '상담사 연결', icon: '상', cat: 'link', desc: '받은 값과 함께 상담사에게 넘깁니다' },
   doc: { label: '문서 검색', icon: '문', cat: 'ai', desc: '문서에서 근거를 찾아 답합니다. 근거가 없으면 답하지 않습니다' },
   web: { label: '웹 콘텐츠', icon: '웹', cat: 'talk', desc: '페이지 주소나 붙여 넣은 HTML 에서 정한 영역을 정리해 카드나 전체 화면 시트로 보여 줍니다' },
+  chart: { label: '차트', icon: '차', cat: 'talk', desc: '도구가 받은 목록에서 가로축 · 숫자 칸을 골라 선 · 막대 차트와 같은 값의 표로 보여 줍니다' },
 };
 
 export const PALETTE: [string, NodeType[]][] = [
-  ['대화', ['message', 'choice', 'form', 'list', 'web']],
+  ['대화', ['message', 'choice', 'form', 'list', 'web', 'chart']],
   ['흐름', ['condition', 'set', 'jump', 'module', 'end']],
   ['연동', ['tool', 'handoff', 'doc']],
 ];
@@ -267,7 +272,7 @@ export const FIELD_HINTS: Record<string, string> = { bizno: '숫자 10자리', d
 const OK_PORTS = ['다음', '완료', '성공', '고름', '답함', '연결됨'];
 const WARN_PORTS = ['그 외', '대상 없음', '0건', '불러오지 못함', '가져오지 못함', '근거 없음', '상담 시간 아님', '인증 3회 실패', '검증 실패', '나가기', '변경 불가 시간', '예약 불가 시간'];
 /** 비워 둬도 「확인」을 띄우지 않는 출구 — 여기서 대화가 끝나는 것이 정상이다. */
-export const ENDABLE: Partial<Record<NodeType, string[]>> = { handoff: ['연결됨'], doc: ['답함'], web: ['성공'] };
+export const ENDABLE: Partial<Record<NodeType, string[]>> = { handoff: ['연결됨'], doc: ['답함'], web: ['성공'], chart: ['다음'] };
 
 export type PortTone = 'ok' | 'warn' | 'err' | 'nt';
 export function portTone(p: string): PortTone {
@@ -301,6 +306,7 @@ export function portsOf(n: GNode, flows?: Flow[], tools?: ApiTool[]): string[] {
     case 'tool': { const p = partById(c.part, tools); return p ? p.results.slice() : ['성공', '시스템 오류']; }
     case 'doc': return ['답함', '근거 없음'];
     case 'web': return ['성공', '가져오지 못함'];
+    case 'chart': return ['다음', '0건', '불러오지 못함'];
     case 'handoff': return ['연결됨', '상담 시간 아님'];
     default: return [];
   }
@@ -325,6 +331,8 @@ export function defaultCfg(type: NodeType): Cfg {
     case 'doc': return { sources: [] };
     // 웹 콘텐츠 — 주소 · 영역은 설정 창에서 정한다. 원문 보기 · 긴 글 접기 · 이미지는 켜고, 대화창 카드로
     case 'web': return { from: 'url', url: '', html: '', selector: '', title: '', desc: '', showSource: true, fold: true, images: true, display: 'card', open: 'button', failText: '', css: '' };
+    // 차트 — 원본 · 가로축 · 계열은 설정 창에서 고른다. 선 차트, 앞에서부터 31개
+    case 'chart': return { source: '', kind: 'line', x: '', series: [], unit: '', title: '', desc: '', max: 31, emptyText: '', failText: '' };
     default: return {};
   }
 }

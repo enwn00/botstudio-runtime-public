@@ -400,7 +400,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const errors = snapshotErrors(body.snapshot, { preview: true });
       if (errors.length) return fail(reply, 422, '미리보기 스냅샷의 모양이 맞지 않습니다.', errors);
       const node = body.node as GNode | undefined;
-      if (!node || typeof node !== 'object' || !['list', 'web', 'form'].includes(String(node.type)) || typeof node.cfg !== 'object' || node.cfg === null) return fail(reply, 422, 'node 는 목록 · 웹 콘텐츠 · 입력 폼 노드여야 합니다({ type, cfg }).');
+      if (!node || typeof node !== 'object' || !['list', 'web', 'form', 'chart'].includes(String(node.type)) || typeof node.cfg !== 'object' || node.cfg === null) return fail(reply, 422, 'node 는 목록 · 웹 콘텐츠 · 입력 폼 · 차트 노드여야 합니다({ type, cfg }).');
       const vars = typeof body.vars === 'object' && body.vars !== null && !Array.isArray(body.vars) ? body.vars as Record<string, unknown> : {};
       const snapshot = body.snapshot as Snapshot;
       const one: GNode = { id: String(node.id || 'preview'), type: node.type, title: String(node.title || '미리보기'), cfg: node.cfg, x: 0, y: 0 };

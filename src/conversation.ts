@@ -6,6 +6,7 @@ import { renderList } from './render/list.ts';
 import { signCss, signRich, type Rich } from './render/rich.ts';
 import { mediaPath } from './fetch/media.ts';
 import { visibleOf } from './engine/cond.ts';
+import type { ChartShown } from './engine/chart.ts';
 import { formSpec, inputKeys, multiRange, remoteInputs, stepOfKeys, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
@@ -106,6 +107,8 @@ export type ViewMessage =
    * 웹 콘텐츠 — 노드가 실행될 때 한 번 가져와 정리한 본문(정리된 나무). ok 가 거짓이면 「불러오지 못했어요」 카드(failText · 원문 링크).
    * display 가 sheet 면 화면은 입구 카드(site · title · lead · cover · [자세히 보기])를 남기고 본문은 전체 화면 시트로 연다(open 이 auto 면 새로 온 것만 바로)
    */
+  /** 차트 — 데이터만(가로축 이름 · 계열 값 · 요약). 화면이 SVG 로 그린다. 모양은 engine/chart.ts ChartShown */
+  | ({ index: number; type: 'chart' } & ChartShown)
   | { index: number; type: 'web'; ok: boolean; title: string; desc?: string; site?: string; url?: string; body: Rich[]; truncated: boolean; fold: boolean; display: 'card' | 'sheet'; open: 'button' | 'auto'; cover?: string; lead: string; failText?: string; compacted?: boolean; scope?: string; css?: string }
   | { index: number; type: 'list'; title: string; layout: ListLayout; cols: number; fold: number; pick: ListPick; scope: string; css: string; cards: Rich[][]; names: string[]; links?: string[]; chosen: number | null; done: boolean; compacted?: boolean };
 
@@ -327,6 +330,10 @@ export function view(bot: Bot, s: Session, { debug = false, history = false }: {
         const waitingHere = !!w && w.m === index && (w.type === 'choice' || w.type === 'confirm');
         const source = m.src ? (debug ? m.src : m.src.replace(/ · 근거 점수.*$/, '')) : '';
         messages.push({ index, type: 'bot', text: m.text || '', ...(source ? { source } : {}), ...(m.srcs?.length ? { sources: m.srcs } : {}), ...(waitingHere && m.replies ? { replies: m.replies } : history && m.replies?.length ? { replies: m.replies, stale: true as const } : {}), ...(history && m.suggest ? { suggest: true as const } : {}), ...(m.links?.length ? { links: m.links } : {}), ...(debug && m.via ? { via: m.via } : {}) });
+        return;
+      }
+      if (m.who === 'chart') {
+        if (m.chart) messages.push({ index, type: 'chart', ...m.chart });
         return;
       }
       if (m.who === 'web') {

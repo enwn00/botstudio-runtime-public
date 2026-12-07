@@ -3,6 +3,7 @@
 import { ENDABLE, LIST_COLUMNS, apiToolOf, listColumnsOf, partById, portTone, portsOf } from './catalog.ts';
 import { listCfgErrors, listSpec, listVars, templateTokens } from './list.ts';
 import { webCfgErrors } from './web.ts';
+import { chartCfgErrors, chartPublishErrors } from './chart.ts';
 import { NO, PICK_TYPES, YES, checkVars, derivedVars, keepVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
 import { evalRow, type CondRow } from './cond.ts';
 import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
@@ -88,6 +89,7 @@ export function varsUsed(n: GNode, bot?: Bot): { key: string; where: string }[] 
       ];
     }
     case 'handoff': return (c.pass || []).map((k: string) => ({ key: k, where: '넘길 값' })).concat(tokensOf(c.message).map((k) => ({ key: k, where: '안내 문구' })));
+    case 'chart': return [...(c.source ? [{ key: String(c.source), where: '차트 원본' }] : []), ...[c.title, c.desc, c.emptyText, c.failText].flatMap((t) => tokensOf(t)).map((k) => ({ key: k, where: '문구' }))];
     case 'web': return [...(c.from === 'html' ? [] : tokensOf(c.url).map((k) => ({ key: k, where: '페이지 주소' }))), ...tokensOf(c.title).concat(tokensOf(c.desc)).map((k) => ({ key: k, where: '카드 문구' }))];
     case 'message': case 'end': case 'choice': return tokensOf(c.text).map((k) => ({ key: k, where: '문구' }));
     case 'set': return tokensOf(c.value).map((k) => ({ key: k, where: '값' }));
@@ -347,6 +349,14 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         if (c.from !== 'manual' && !vars[c.source] && elsewhere.get(c.source)?.type === 'list') out.push({ level: 'warn', node: n.id, text: elseNote(`${T}의 원본`, c.source) });
         else if (c.from !== 'manual' && (!vars[c.source] || vars[c.source].type !== 'list')) out.push({ level: 'err', node: n.id, text: `${T}의 원본 「${c.source || ''}」는 목록 변수가 아닙니다` });
         listCfgErrors(c, T).forEach((text) => out.push({ level: 'err', node: n.id, text }));
+        break;
+      }
+      case 'chart': {
+        // 원본 · 가로축 · 계열이 없으면 오류(설계 서비스와 같은 상한 · 문장은 chart.ts). 원본은 목록 노드처럼 목록 변수여야 한다
+        chartPublishErrors(c, T).forEach((text) => out.push({ level: 'err', node: n.id, text }));
+        if (c.source && !vars[c.source] && elsewhere.get(c.source)?.type === 'list') out.push({ level: 'warn', node: n.id, text: elseNote(`${T}의 원본`, c.source) });
+        else if (c.source && (!vars[c.source] || vars[c.source].type !== 'list')) out.push({ level: 'err', node: n.id, text: `${T}의 원본 「${c.source}」는 목록 변수가 아닙니다` });
+        chartCfgErrors(c, T).forEach((text) => out.push({ level: 'err', node: n.id, text }));
         break;
       }
       case 'choice':

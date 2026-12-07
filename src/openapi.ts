@@ -213,7 +213,7 @@ export const openapi = {
       },
       Message: {
         description: 'type 으로 종류를 가른다',
-        oneOf: [ref('UserMessage'), ref('BotMessage'), ref('NoticeMessage'), ref('FormMessage'), ref('ListMessage'), ref('WebMessage')],
+        oneOf: [ref('UserMessage'), ref('BotMessage'), ref('NoticeMessage'), ref('FormMessage'), ref('ListMessage'), ref('WebMessage'), ref('ChartMessage')],
       },
       UserMessage: {
         type: 'object', required: ['index', 'type', 'text'], additionalProperties: false,
@@ -397,6 +397,31 @@ export const openapi = {
           lead: { ...text, description: '본문 앞부분(160자)' },
           failText: { ...text, description: 'ok 가 거짓일 때의 안내' },
           compacted: { type: 'boolean', description: '대화가 길어 지난 본문을 줄여 두었다(입구만 남음)' },
+        },
+      },
+      ChartMessage: {
+        type: 'object', required: ['index', 'type', 'kind', 'title', 'desc', 'unit', 'labels', 'series', 'summary'], additionalProperties: false,
+        description: '차트. 그린 결과를 HTML 이 아니라 데이터로 보낸다 — 화면이 SVG 로 그리고 같은 값의 표를 늘 함께 둔다(화면 읽기 도구는 summary 와 표를 읽는다)',
+        properties: {
+          index,
+          type: { const: 'chart' },
+          kind: { enum: ['line', 'bar'] },
+          title: text,
+          desc: text,
+          unit: { ...text, description: '값 뒤에 붙일 글(「건」 · 「원」)' },
+          labels: { type: 'array', items: text, maxItems: 60, description: '가로축 이름(휴대폰 · 사업자번호 꼴은 가린 값)' },
+          series: {
+            type: 'array', maxItems: 3, items: {
+              type: 'object', required: ['label', 'color', 'values'], additionalProperties: false,
+              properties: {
+                label: text,
+                color: { enum: ['blue', 'orange', 'green', 'purple', 'red'], description: '정해 둔 다섯 색의 이름 — 실제 색(밝은 · 어두운 바탕)은 화면이 정한다' },
+                values: { type: 'array', items: { oneOf: [{ type: 'number' }, { type: 'null' }] }, description: 'labels 와 같은 차례. null 은 읽지 못한 값(선은 끊고 막대는 비우고, 표에는 「—」)' },
+              },
+            },
+          },
+          summary: { ...text, description: '한 줄 요약(계열마다 가장 많은 · 가장 적은 값과 그 가로축) — 차트의 aria-label 과 말풍선 아래 글' },
+          compacted: { type: 'boolean', description: '대화가 길어 지난 차트를 줄여 두었다(labels · series 가 비고 요약만 남음)' },
         },
       },
       Rich: {
