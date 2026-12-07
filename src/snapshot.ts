@@ -28,7 +28,7 @@ export interface Snapshot {
   intro: Intro;
   nlu: { ok: number; ask: number };
   /** 학습된 예시 문장만 들어 있다 */
-  intents: { name: string; examples: string[]; slots: Slot[]; answer: string }[];
+  intents: { name: string; examples: string[]; slots: Slot[]; answer: string; /** 거절 · 범위 밖 인텐트 — 되묻지 않고 간편 답변(거절 답)을 바로 준다 */ refuse?: boolean }[];
   entities: Entity[];
   /** 켜져 있고 공개된 흐름(모듈 포함)의 운영 그래프. 미리보기 스냅샷에는 초안 그래프와 켜짐 여부(active)가 들어 있다 */
   flows: { id: string; name: string; /** 고객용 이름 — 흐름 전환 확인 질문에 보이는 이름(없거나 비면 name) */ customerName?: string | null; kind: FlowKind; ver: number; graph: Graph; active?: boolean }[];
@@ -36,6 +36,8 @@ export interface Snapshot {
   knowledge?: SnapshotKnowledge;
   /** 관리자가 등록한 API 도구. 도구가 들어가기 전에 만든 릴리스에는 없다 */
   tools?: ApiTool[];
+  /** 상담사 연결 문구(고칠목록 E-7) — 상담사 연결 노드의 안내 문구가 비면 쓴다. 넣은 봇만 있다 */
+  handoff?: { message: string };
 }
 
 /** 지식이 없는 릴리스(지식이 들어가기 전에 만든 것)도 같은 모양으로 읽는다 */
@@ -66,6 +68,7 @@ export function snapshotErrors(input: unknown, { preview = false }: { preview?: 
   if (!Array.isArray(input.intents)) errors.push('intents 는 배열이어야 합니다.');
   else input.intents.forEach((it, i) => {
     if (!isObject(it) || !isText(it.name) || !Array.isArray(it.examples) || !it.examples.every(isText) || !Array.isArray(it.slots)) errors.push(`intents[${i}] 의 모양이 맞지 않습니다(name · examples · slots).`);
+    else if (it.refuse !== undefined && typeof it.refuse !== 'boolean') errors.push(`intents[${i}].refuse 는 참 · 거짓이어야 합니다.`);
   });
   if (!Array.isArray(input.flows)) errors.push('flows 는 배열이어야 합니다.');
   else {
@@ -83,6 +86,7 @@ export function snapshotErrors(input: unknown, { preview = false }: { preview?: 
   }
   if (input.knowledge !== undefined) errors.push(...knowledgeErrors(input.knowledge));
   if (input.tools !== undefined) errors.push(...toolErrors(input.tools));
+  if (input.handoff !== undefined && (!isObject(input.handoff) || !isText(input.handoff.message))) errors.push('handoff 의 모양이 맞지 않습니다(message).');
   return errors;
 }
 
@@ -159,8 +163,8 @@ function knowledgeErrors(k: unknown): string[] {
 export function toBot(s: Snapshot): Bot {
   return {
     id: s.botId, name: s.name, desc: '', channels: s.channels, created: null,
-    intents: s.intents.map((it) => ({ name: it.name, desc: '', examples: it.examples.map((text) => ({ text, trained: true })), slots: it.slots, answer: it.answer || '' })),
-    entities: s.entities, nlu: s.nlu, contexts: [], history: [], evals: [], evalRun: null, tools: s.tools ?? [],
+    intents: s.intents.map((it) => ({ name: it.name, desc: '', examples: it.examples.map((text) => ({ text, trained: true })), slots: it.slots, answer: it.answer || '', ...(it.refuse ? { refuse: true } : {}) })),
+    entities: s.entities, nlu: s.nlu, contexts: [], history: [], evals: [], evalRun: null, tools: s.tools ?? [], ...(s.handoff?.message.trim() ? { handoff: { message: s.handoff.message.trim() } } : {}),
     flows: s.flows.map((f) => {
       const graph = normalizeGraph(structuredClone(f.graph));
       return { id: f.id, name: f.name, ...(f.customerName ? { customerName: f.customerName } : {}), kind: f.kind, active: f.active ?? true, graph, saved: graph, savedName: f.name, live: { ver: f.ver, graph, at: '' }, updated: '', dirty: false };

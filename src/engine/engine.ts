@@ -18,7 +18,7 @@ import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exit
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
-import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp } from './context.ts';
+import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp, type DocReply } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readPeriod, readTime } from './when.ts';
 import type { Bot, Entity, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
@@ -592,7 +592,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       const res = s.toolResults.handoff || '연결됨';
       if (res === '연결됨') {
         s.handedOff = true;
-        say(s, 'bot', fill(s, c.message), { via });
+        say(s, 'bot', fill(s, handoffText(c.message)), { via });
         say(s, 'sys', '상담사 연결 · 넘긴 값: ' + (((c.pass || []) as string[]).map((k) => `${k}=${s.vars[k] ?? '(없음)'}`).join(', ') || '없음'));
       }
       return { port: res };
@@ -1192,6 +1192,10 @@ function askRestart(s: Session, w: StepWait, c: { flow: Flow; intent: string; sh
   s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1, from: w, go: c.flow.id, restart: true };
 }
 
+/** 상담사 연결 안내 — 노드 문구 → 봇 설정의 상담사 연결 문구 → 일반 문구 차례(고칠목록 E-7) */
+export const HANDOFF_DEFAULT = '상담사에게 연결할게요. 잠시만 기다려 주세요.';
+const handoffText = (message: unknown): string => String(message ?? '').trim() || curBot().handoff?.message.trim() || HANDOFF_DEFAULT;
+
 /** 고객에게 보이는 흐름 이름 — 고객용 이름이 있으면 그것, 없으면 시나리오 이름(옛 봇은 그대로) */
 export const shownName = (f: Flow): string => f.customerName?.trim() || f.name;
 
@@ -1350,6 +1354,11 @@ export async function userText(s: Session, raw: string) {
   let c = await classify(text, bot, { assist: !midScenario, docQuery, lift: !midScenario });
   // 같은 시나리오의 인텐트로 나뉜 말이 기다리던 질문의 답(슬롯 값)을 담고 있으면 그 답으로 넘어간다(명세 9-3 · 확신 · 되묻기 구간 모두)
   if (w && c.kind === 'intent' && c.flow && !c.label.includes('언어 모델 보조') && await answerBySlot(s, w, c, text)) return;
+  // 거절 · 범위 밖 인텐트(거절 표시 · 흐름 없이 답만 있음) — 「혹시 ○○을 도와드릴까요?」로 되묻지 않고 거절 답을 바로 준다(고칠목록 E-2)
+  if (c.kind === 'intent' && c.band === 'ask' && c.it.refuse && c.it.answer && !c.flow) {
+    tr(s, '나누기', `거절 인텐트 #${c.intent} · 되묻지 않고 바로 답함`);
+    c = { ...c, band: 'ok' };
+  }
   if (c.kind === 'intent') {
     const noWay = !c.flow && !c.it.answer;
     if (noWay || (c.band === 'ask' && midScenario)) {
@@ -1440,6 +1449,12 @@ export async function userText(s: Session, raw: string) {
     await run(s, c.flow.id, startOfFlow(s, c.flow)); return;
   }
   if (w) {
+    // 폼을 채우는 중의 다른 질문은 문서 근거가 더 뚜렷할 때만 답한다 — 약한 근거의 엉뚱한 조각 대신 입력부터 마치라고 안내한다(고칠목록 E-3)
+    if (c.kind === 'doc' && w.type === 'form' && belowFormFloor(c.doc)) {
+      tr(s, '검색', `폼 대기 중 · 근거 점수 ${c.doc.score} < 하한 ${formFloor(c.doc.basis!)}${c.doc.basis!.by === 'vector' ? '(낱말 근거 없음)' : ''} → 답하지 않고 입력 먼저 안내`);
+      say(s, 'bot', FORM_ASIDE_REPLY, { via: '폼 대기 · 근거 약함' });
+      resumePending(s); return;
+    }
     if (c.kind === 'doc') say(s, 'bot', c.doc.answer, { src: `${c.doc.source} · 근거 점수 ${c.doc.score}`, srcs: c.doc.sources, via: '문서 검색 · 하던 단계는 그대로' });
     else if (w.type === 'choice' && edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그 외')) { s.wait = null; await follow(s, w.flow, w.node, '그 외'); return; }
     else if (c.limited) say(s, 'bot', LIMIT_NOTICE[c.limited], { via: '언어 모델 상한 · 하던 단계는 그대로' });
@@ -1452,6 +1467,16 @@ export async function userText(s: Session, raw: string) {
   if (fb) { s.stack = []; s.opener = { text, flow: fb.id }; await run(s, fb.id, startOfFlow(s, fb)); return; }
   say(s, 'bot', NO_GROUND_REPLY.top, { via: '근거 없음 · 답하지 않음' });
 }
+
+/**
+ * 폼 대기 중 문서 답의 하한(고칠목록 E-3).
+ * 유사도로 찾았으면 — 앞 조각에 질문 낱말 근거가 있으면 평소대로, 낱말 근거 없이 뜻만 가까우면 평소 기준보다 0.1 높아야 답한다.
+ * 낱말로만 찾았으면 — 질문 낱말이 절반 이상(0.5, 평소 0.3) 조각에 있어야 답한다. 근거 방식이 없는 답(목차 답)은 보지 않는다
+ */
+const FORM_DOC_MARGIN = 0.1, FORM_DOC_WORDS = 0.5;
+const formFloor = (b: NonNullable<DocReply['basis']>): number => (b.by === 'words' ? FORM_DOC_WORDS : Math.round(Math.min(0.99, b.min + FORM_DOC_MARGIN) * 1000) / 1000);
+const belowFormFloor = (d: DocReply): boolean => !!d.basis && (d.basis.by === 'words' || !d.basis.grounded) && d.score < formFloor(d.basis);
+export const FORM_ASIDE_REPLY = '입력하던 내용을 먼저 마쳐 주세요. 다른 질문은 입력을 끝낸 뒤 물어봐 주시면 안내해 드릴게요. 그만두시려면 [나가기]를 누르거나 「그만할게요」라고 말씀해 주세요.';
 
 /* ── 입력 폼 · 목록 ── */
 // 가리기 규칙은 mask.ts 에 모았다(휴대폰 · 사업자등록번호 · 항목별 마스킹이 같은 규칙)
@@ -1595,9 +1620,17 @@ export const ECHO_HIDDEN = '●●●●';
 export function echoMasked(text: string, entities: Entity[]): string {
   const hidden = entities.filter((e) => e.echoHide);
   if (!hidden.length) return text;
-  // 기본 엔터티(날짜 · 전화 …)도 함께 잡히므로 가림을 켠 엔터티의 자리만 가린다
+  // 기본 엔터티(날짜 · 기간 · 전화 …)도 함께 잡히므로 가림을 켠 엔터티의 자리만 가린다(4-DD3).
+  // 기본 날짜가 읽지 못하는 연도(「2026년」 · 「2026-12-01」)도 날짜로 보고 가리지 않는다 — 숫자 4자리 가림이 연도를 ●●●● 로 바꾸던 오탐(고칠목록 E-6)
   const ids = new Set(hidden.map((e) => e.id));
-  return extractEntities(text, hidden).filter((g) => ids.has(g.entity)).sort((a, b) => b.s - a.s).reduce((t, g) => t.slice(0, g.s) + ECHO_HIDDEN + t.slice(g.e), text);
+  return extractEntities(text, hidden).filter((g) => ids.has(g.entity) && !yearAt(text, g.s, g.e)).sort((a, b) => b.s - a.s).reduce((t, g) => t.slice(0, g.s) + ECHO_HIDDEN + t.slice(g.e), text);
+}
+
+/** text[s..e] 가 연도 자리인가 — 숫자 4자리 바로 뒤에 「년」이 오거나 「-12-01 · .12.1 · /12」처럼 월(일)이 이어진다 */
+function yearAt(text: string, s: number, e: number): boolean {
+  if (!/^(19|20)\d{2}$/.test(text.slice(s, e))) return false;
+  const after = text.slice(e);
+  return /^\s?년/.test(after) || /^[-./](0?[1-9]|1[0-2])(?![0-9])/.test(after);
 }
 
 /** 화면(디버그 변수 표 · 실행 기록)에 보일 변수 사본 — 마지막 발화의 가림 엔터티 값만 ●●●● 로. 변수 자체와 도구에 넘기는 값은 그대로 */

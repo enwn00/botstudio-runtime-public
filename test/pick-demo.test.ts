@@ -227,6 +227,14 @@ test('echoMasked — 가림을 켠 엔터티 자리만 가리고 기본 엔터�
   assert.equal(echoMasked('010-1234-5678 AD1001', []), '010-1234-5678 AD1001');
 });
 
+test('echoMasked — 숫자 4자리 가림이 기간 · 날짜 말과 연도는 가리지 않는다(고칠목록 E-6)', () => {
+  const ents = [{ id: 'phone4_e', name: '휴대폰 뒤 4자리', desc: '', type: 'regex', pattern: '(?<![0-9A-Za-z])\\d{4}(?![0-9])', values: [], echoHide: true }] as unknown as Parameters<typeof echoMasked>[1];
+  for (const t of ['우리 매체 이번 달 실적 합계 알려줘', '이번 달은?', '지난주 · 올해 · 최근 7일', '2026년 12월 실적', '2026-12-01 주문', '2026.12.1 이후', '2026/12 정산']) assert.equal(echoMasked(t, ents), t, t);
+  assert.equal(echoMasked('뒤 4자리는 1234 예요', ents), '뒤 4자리는 ●●●● 예요');
+  assert.equal(echoMasked('2026', ents), '●●●●', '연도 꼴이어도 홀로 쓴 숫자는 가린다');
+  assert.equal(echoMasked('2012-3456', ents), '●●●●-●●●●', '월로 읽히지 않으면 연도로 보지 않는다');
+});
+
 test('폼 칸 채우기 — 이미 든 칸은 덮어쓰지 않고, 휴대폰 인증 칸은 채우지 않는다', async () => {
   const { t } = await atForm();
   await t.say('뷰티 광고 대행 맡기고 싶어요');

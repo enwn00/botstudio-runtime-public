@@ -24,7 +24,7 @@ import type { Store } from '../store/store.ts';
 import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
 import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './search.ts';
-import { contentWords, maskForModel, predicateWords, wordSource, type WordSource } from './text.ts';
+import { contentWords, dropSourceLines, maskForModel, predicateWords, wordSource, type WordSource } from './text.ts';
 import { timed } from '../timing.ts';
 import { absentQuestionWords, bestForCopy, COMMON_SYNONYMS, checkAnswer, docWordsFor, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
 
@@ -384,6 +384,7 @@ export class KnowledgeService {
 
     // 근거가 약하면 모델을 부르지 않는다. 벡터가 있으면 유사도로, 없으면 질문의 내용 낱말이 조각에 있는지로 본다
     let best: number;
+    const basis: DocReply['basis'] = { by: queryVector ? 'vector' : 'words', min: queryVector ? minScore : MIN_COVERAGE, grounded: lexicallyGrounded(hits[0]) };
     if (queryVector) {
       best = Math.max(...hits.map((h) => h.cosine));
       if (best < minScore) return none(`근거가 약함 — 가장 가까운 조각 ${best.toFixed(2)} < 기준 ${minScore}`);
@@ -411,7 +412,7 @@ export class KnowledgeService {
     // 여기까지 왔으면 문서가 다루는 질문이다 — 뒤에서 답을 막아도 인텐트 보조로 넘기지 않는다
     covered = true;
 
-    if (!generate) return { reply: this.replyOf(hits[0].chunk.text, [hits[0]], best), notes };
+    if (!generate) return { reply: this.replyOf(hits[0].chunk.text, [hits[0]], best, basis), notes };
 
     // 근거가 충분할 때만 상한을 쓴다 — 답할 근거가 없는 말에는 모델을 부르지도 세지도 않는다.
     // 모델이 아닌 답 제공자(조각 옮기기)는 세지 않는다 — LLM 을 끈 운영 데모가 하루 300번 뒤 문서 답을 모두 막던 것
@@ -433,7 +434,7 @@ export class KnowledgeService {
         const copied = await this.fallback.answer({ question: masked, hits: pool });
         if (copied.kind === 'answered') {
           notes.push(`언어 모델 실패 — ${result.reason} (${spent}) → 조각을 그대로 옮김(${copied.model})`);
-          return { reply: this.replyOf(copied.text, copied.cited.map((i) => pool[i]), best), notes };
+          return { reply: this.replyOf(copied.text, copied.cited.map((i) => pool[i]), best, basis), notes };
         }
       }
       return none(`언어 모델 실패 — ${result.reason} (${spent}). 모델 없이 옮기기에는 근거가 약해 답하지 않음`);
@@ -450,12 +451,13 @@ export class KnowledgeService {
       notes.push(`근거 뒤 검사 통과 — 답 낱말의 ${Math.round(verdict.support * 100)}% 가 인용한 조각에 있음`);
     }
     notes.push(`답을 만듦 (${spent}) · 인용 ${result.cited.length}개`);
-    return { reply: this.replyOf(result.text, result.cited.map((i) => hits[i]), best), notes };
+    return { reply: this.replyOf(result.text, result.cited.map((i) => hits[i]), best, basis), notes };
   }
 
-  private replyOf(answer: string, cited: Hit[], score: number): DocReply {
+  private replyOf(answer: string, cited: Hit[], score: number, basis: DocReply['basis']): DocReply {
     const sources = [...new Set(cited.map((h) => h.chunk.heading))];
-    return { answer, label: cited[0].title, source: sources[0], sources, score: round(score) };
+    // 출처 줄 · 문서 끝 꼬리말은 본문에서 뺀다 — 근거는 sources 로 답 아래에 보인다(고칠목록 E-8)
+    return { answer: dropSourceLines(answer), label: cited[0].title, source: sources[0], sources, score: round(score), basis };
   }
 
   /** 지식 문서 전체의 낱말(문서 말로 바꿔 찾기에 씀) — 색인마다 한 번 만든다 */
