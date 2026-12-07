@@ -161,3 +161,21 @@ export function maskForModel(text: string): string {
   }
   return out;
 }
+
+/** 출처 표시 줄 — 「출처: …」 · 「자료 출처: …」 · 「Source: …」(줄 머리, 글머리표 허용) */
+const SOURCE_LINE = /^\s*(?:[-*·•]\s*)?(?:출처|자료\s*출처|참고\s*자료|source)\s*[:：]/i;
+
+/**
+ * 문서 답 본문에서 출처 줄을 뺀다(고칠목록 E-8) — 근거는 답 아래 근거 표시(sources)로만 보인다.
+ * 출처 줄 뒤에 짧은 꼬리말(두 줄 · 200자 이하, 「비공식 자료 · 회사와 관계없음」 같은 문서 끝 안내)만 남으면 함께 뺀다.
+ * 그 뒤에 본문이 더 있으면 출처 줄만 뺀다. 빼고 나서 남는 것이 없으면 원문 그대로
+ */
+export function dropSourceLines(text: string): string {
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => SOURCE_LINE.test(l));
+  if (at < 0) return text;
+  const rest = lines.slice(at + 1).filter((l) => l.trim());
+  const tail = rest.length <= 2 && rest.join('').length <= 200;
+  const out = (tail ? lines.slice(0, at) : lines.filter((l) => !SOURCE_LINE.test(l))).join('\n').replace(/\s+$/, '');
+  return out.trim() ? out : text;
+}

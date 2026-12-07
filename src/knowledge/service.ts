@@ -24,7 +24,7 @@ import type { Store } from '../store/store.ts';
 import type { SessionUsage, UsageBudget } from './budget.ts';
 import type { Embedder } from './embedder.ts';
 import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './search.ts';
-import { contentWords, maskForModel, predicateWords, wordSource, type WordSource } from './text.ts';
+import { contentWords, dropSourceLines, maskForModel, predicateWords, wordSource, type WordSource } from './text.ts';
 import { timed } from '../timing.ts';
 import { absentQuestionWords, bestForCopy, COMMON_SYNONYMS, checkAnswer, docWordsFor, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
 
@@ -456,7 +456,8 @@ export class KnowledgeService {
 
   private replyOf(answer: string, cited: Hit[], score: number, basis: DocReply['basis']): DocReply {
     const sources = [...new Set(cited.map((h) => h.chunk.heading))];
-    return { answer, label: cited[0].title, source: sources[0], sources, score: round(score), basis };
+    // 출처 줄 · 문서 끝 꼬리말은 본문에서 뺀다 — 근거는 sources 로 답 아래에 보인다(고칠목록 E-8)
+    return { answer: dropSourceLines(answer), label: cited[0].title, source: sources[0], sources, score: round(score), basis };
   }
 
   /** 지식 문서 전체의 낱말(문서 말로 바꿔 찾기에 씀) — 색인마다 한 번 만든다 */
