@@ -68,40 +68,80 @@ export function mockModel(script: MockStep[], { maxRetries = 2 }: { maxRetries?:
   return { client: new Anthropic({ apiKey: KEY_FOR_MOCK, fetch: fetchImpl, maxRetries }), requests };
 }
 
+interface ScriptPlan {
+  summary: string;
+  entity: { id: string; name: string; pattern: string };
+  intents: { name: string; desc: string; examples: string[] }[];
+  flow: { id: string; name: string; intent: string; text: string };
+  doc: { title: string; body: string };
+  evals: [string, string][];
+  chat: string[];
+}
+
+/** 처음부터 끝까지 — 계획 → 읽기 → 엔터티 → 인텐트 → 시나리오 → 지식 → 평가 → 평가 실행 → 테스트 대화 → 끝 보고 */
+function fullScript(p: ScriptPlan): MockStep[] {
+  const graph = {
+    nodes: [
+      { id: 'n1', type: 'start', title: '시작', cfg: { intent: p.flow.intent }, x: 0, y: 0 },
+      { id: 'n2', type: 'message', title: '안내', cfg: { text: p.flow.text }, x: 260, y: 0 },
+    ],
+    edges: [{ id: 'e1', from: 'n1', port: '다음', to: 'n2' }],
+  };
+  return [
+    { text: `${p.summary}의 계획을 세웠습니다.`, tools: [{ name: 'show_plan', input: { summary: p.summary, items: [
+      ...p.intents.map((i) => ({ kind: 'intent', name: i.name })), { kind: 'entity', name: p.entity.name },
+      { kind: 'scenario', name: p.flow.name }, { kind: 'doc', name: p.doc.title }, { kind: 'eval', name: `평가 문장 ${p.evals.length}개` },
+    ] } }] },
+    { text: '지금 봇을 읽습니다.', tools: [{ name: 'read_bot', input: {} }] },
+    { text: '엔터티를 더합니다.', tools: [{ name: 'save_entities', input: { entities: [{ id: p.entity.id, name: p.entity.name, type: 'regex', values: [], pattern: p.entity.pattern }] } }] },
+    { text: '인텐트와 예시를 넣습니다.', tools: [{ name: 'save_intents', input: { intents: p.intents.map((i) => ({ ...i, answer: '' })) } }] },
+    { text: '시나리오 초안을 만듭니다.', tools: [{ name: 'save_flow', input: { flow_id: p.flow.id, name: p.flow.name, update: false, base_rev: '', graph_json: JSON.stringify(graph) } }] },
+    { text: '지식 문서 초안을 넣습니다.', tools: [{ name: 'save_knowledge', input: { doc_id: '', title: p.doc.title, body: p.doc.body } }] },
+    { text: '평가 문장을 넣고 돌려 봅니다.', tools: [{ name: 'save_evals', input: { evals: p.evals.map(([q, expect]) => ({ q, expect })) } }] },
+    { tools: [{ name: 'run_evals', input: {} }] },
+    { text: '고객처럼 대화해 봅니다.', tools: [{ name: 'test_chat', input: { inputs: p.chat } }] },
+    { text: `초안을 만들었습니다: 인텐트 ${p.intents.length}개, 엔터티 1개, 시나리오 「${p.flow.name}」, 지식 문서 「${p.doc.title}」, 평가 문장 ${p.evals.length}개. 학습과 공개는 관리자가 기존 화면에서 합니다.` },
+  ];
+}
+
 /**
- * 예시 대본 — 요청 문장에 맞춰 고른다. 계획을 보이고(show_plan) 관리자 확인을 기다리며 끝난다.
- * 만들기 도구(인텐트 · 흐름 · 지식 …)가 들어오면(AIB-C) 확인 뒤 차례를 이어 붙인다.
+ * 예시 대본 — 요청 문장에 맞춰 고른다. 실제 API 를 부르지 않고, 만들기 도구는 실제로 설계 서비스를 부른다(초안만).
+ * 관리자 확인(AIB-12)이 들어오면 계획 뒤에서 멈추고 확인을 기다린다.
  */
 export const MOCK_SCRIPTS: Record<string, { match: RegExp; steps: MockStep[] }> = {
   refund: {
     match: /환불|반품/,
-    steps: [
-      {
-        text: '환불 문의를 받는 봇의 계획을 세웠습니다.',
-        tools: [{ name: 'show_plan', input: { summary: '환불 문의 봇', items: [
-          { kind: 'intent', name: '환불 요청' }, { kind: 'intent', name: '환불 진행 상황' },
-          { kind: 'entity', name: '주문번호' }, { kind: 'scenario', name: '환불 접수' }, { kind: 'eval', name: '평가 문장 12개' },
-        ] } }],
-      },
-      { text: '계획을 보였습니다. [이대로 만들기]를 누르면 만들기 시작합니다.' },
-    ],
+    steps: fullScript({
+      summary: '환불 문의 봇',
+      entity: { id: 'order_no', name: '주문번호', pattern: '[0-9]{8,12}' },
+      intents: [
+        { name: '환불 요청', desc: '환불하고 싶다는 말', examples: ['환불하고 싶어요', '환불해 주세요', '돈 돌려받고 싶어요', '주문 취소하고 환불 받을래요', '환불 신청은 어떻게 해요'] },
+        { name: '환불 진행 상황', desc: '환불이 어디까지 됐는지 묻는 말', examples: ['환불 언제 들어와요', '환불 처리됐나요', '환불 진행 상황 알려 주세요', '환불금이 아직 안 들어왔어요', '환불 얼마나 걸려요'] },
+      ],
+      flow: { id: 'ai_refund_request', name: '환불 접수', intent: '환불 요청', text: '주문번호를 알려 주시면 환불을 접수해 드릴게요. 마이페이지의 주문 내역에서도 신청할 수 있어요.' },
+      doc: { title: '환불 규정', body: '# 환불 규정\n\n상품을 받은 날부터 7일 안에 환불을 신청할 수 있습니다.\n\n환불금은 접수 뒤 3~5영업일 안에 결제한 수단으로 돌아갑니다.' },
+      evals: [['환불하고 싶은데요', '환불 요청'], ['환불 처리 언제 돼요', '환불 진행 상황'], ['오늘 날씨 어때요', '근거 없음']],
+      chat: ['환불하고 싶어요'],
+    }),
   },
   booking: {
     match: /예약/,
-    steps: [
-      {
-        text: '예약 변경 봇의 계획을 세웠습니다.',
-        tools: [{ name: 'show_plan', input: { summary: '예약 변경 봇', items: [
-          { kind: 'intent', name: '예약 변경' }, { kind: 'intent', name: '예약 취소' },
-          { kind: 'entity', name: '예약일' }, { kind: 'scenario', name: '예약 변경 접수' }, { kind: 'eval', name: '평가 문장 10개' },
-        ] } }],
-      },
-      { text: '계획을 보였습니다. [이대로 만들기]를 누르면 만들기 시작합니다.' },
-    ],
+    steps: fullScript({
+      summary: '예약 변경 봇',
+      entity: { id: 'booking_no', name: '예약번호', pattern: 'R[0-9]{6}' },
+      intents: [
+        { name: '예약 날짜 변경', desc: '예약한 날짜를 바꾸고 싶다는 말', examples: ['예약 날짜 바꾸고 싶어요', '다른 날로 옮길 수 있나요', '예약일 변경해 주세요', '날짜를 미루고 싶어요', '예약을 다음 주로 바꿔 주세요'] },
+        { name: '예약 취소 문의', desc: '예약을 취소하고 싶다는 말', examples: ['예약 취소할게요', '예약 취소하고 싶어요', '예약을 없던 일로 해 주세요', '취소 수수료 있나요', '예약 취소 어떻게 해요'] },
+      ],
+      flow: { id: 'ai_booking_change', name: '예약 날짜 변경 접수', intent: '예약 날짜 변경', text: '예약번호와 바꾸고 싶은 날짜를 알려 주시면 변경을 도와 드릴게요.' },
+      doc: { title: '예약 변경 · 취소 안내', body: '# 예약 변경 · 취소\n\n이용일 하루 전까지 무료로 바꾸거나 취소할 수 있습니다.\n\n당일 취소는 이용 요금의 50%가 수수료로 나갑니다.' },
+      evals: [['예약 날짜 옮기고 싶어요', '예약 날짜 변경'], ['예약 취소하려고요', '예약 취소 문의'], ['오늘 날씨 어때요', '근거 없음']],
+      chat: ['예약 날짜 바꾸고 싶어요'],
+    }),
   },
 };
 
-/** 문장에 맞는 예시 대본(맞는 것이 없으면 계획 없이 되묻는 한 줄) */
+/** 문장에 맞는 예시 대본(맞는 것이 없으면 되묻는 한 줄) */
 export function mockScriptFor(prompt: string): MockStep[] {
   const hit = Object.values(MOCK_SCRIPTS).find((s) => s.match.test(prompt));
   return hit ? hit.steps : [{ text: '흉내 모드에는 환불 · 예약 변경 예시 대본만 있습니다. 둘 중 하나로 말씀해 주세요.' }];

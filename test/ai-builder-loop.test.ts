@@ -26,7 +26,7 @@ const toolResults = (body: Record<string, unknown>) =>
   (body.messages as { role: string; content: unknown }[]).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b: { type?: string }) => b.type === 'tool_result');
 
 test('흉내 대본(환불)이 계획 → 끝까지 돈다', async () => {
-  const r = await run(mockScriptFor('환불 문의 봇'));
+  const r = await run([mockScriptFor('환불 문의 봇')[0], { text: '끝' }]);
   assert.equal(r.stop.reason, 'done');
   assert.equal(r.calls, 2);
   assert.equal(r.toolRounds, 1);

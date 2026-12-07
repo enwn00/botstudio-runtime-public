@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Anthropic from '@anthropic-ai/sdk';
 import { buildApp } from '../src/app.ts';
-import { mockModel } from '../src/ai-builder/mock.ts';
+import { MOCK_SCRIPTS, mockModel } from '../src/ai-builder/mock.ts';
 import { AiRuns, sweepOldAiRuns } from '../src/ai-builder/runs.ts';
 import { MemoryStore } from '../src/store/memory.ts';
 import { SECRET, testKnowledge } from './helpers.ts';
@@ -50,10 +50,12 @@ test('흉내 모드 실행 — 계획이 기록에 남고 대화 · 사용량 ·
   assert.equal(run.mode, 'mock');
   assert.equal(run.stop.reason, 'done');
   assert.equal(run.plan.summary, '환불 문의 봇');
-  assert.equal(run.calls, 2);
-  assert.deepEqual({ input: run.usage.input, output: run.usage.output }, { input: 2000, output: 400 });
+  // 만들기 도구 없이(설계 서비스 연결 없음) 돌리면 도구 호출은 오류 결과로 돌아가고 대본은 끝까지 간다
+  const steps = MOCK_SCRIPTS.refund.steps.length;
+  assert.equal(run.calls, steps);
+  assert.deepEqual({ input: run.usage.input, output: run.usage.output }, { input: 1000 * steps, output: 200 * steps });
   assert.deepEqual(run.limits, { maxTokensPerCall: 16000, maxToolRounds: 40, maxTotalTokens: 300000 });
-  assert.deepEqual(run.messages.map((m: { role: string }) => m.role), ['user', 'assistant', 'user', 'assistant']);
+  assert.equal(run.messages.length, steps * 2);
 
   const list = await call('GET', '/internal/ai-builder/bots/bot_1/runs');
   assert.deepEqual(list.json().runs.map((r: { id: string }) => r.id), [run.id]);
