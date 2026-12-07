@@ -65,7 +65,9 @@ const notifier = config.notify.url
   ? new WebhookNotifier({ ...config.notify, timeZone: config.usage.timeZone, log: (message) => app.log.warn(message) })
   : undefined;
 // AI 봇 만들기 실행 — 키는 내부 요청 머리로만 받아 실행이 도는 동안 메모리에 둔다
-const aiRuns = new AiRuns(store);
+// Ollama 모드 — 답 만들기와 같은 Ollama. 모델은 답 만들기가 Ollama 면 그 모델, 아니면 qwen3:8b
+const aiOllamaModel = config.llm.provider === 'ollama' ? config.llm.model : 'qwen3:8b';
+const aiRuns = new AiRuns(store, { ollama: { url: config.embedding.ollamaUrl, model: aiOllamaModel, numCtx: config.aiBuilderOllamaCtx, keepAlive: config.llm.keepAlive } });
 const app = buildApp({
   aiRuns,
   knowledge,
@@ -85,8 +87,8 @@ const app = buildApp({
   fetchPrivateHosts: config.fetchPrivateHosts,
   webAllowedHosts: config.webAllowedHosts,
   mediaRateLimit: config.mediaRateLimitPerMinute > 0 ? { max: config.mediaRateLimitPerMinute, windowMs: 60_000 } : undefined,
-  // AI 봇 만들기의 Ollama 모드 — 답 만들기와 같은 Ollama. 모델은 답 만들기가 Ollama 면 그 모델, 아니면 qwen3:8b
-  aiBuilder: { ollamaUrl: config.embedding.ollamaUrl, ollamaModel: config.llm.provider === 'ollama' ? config.llm.model : 'qwen3:8b' },
+  // AI 봇 만들기의 Ollama 모드가 켜졌는지 볼 곳
+  aiBuilder: { ollamaUrl: config.embedding.ollamaUrl, ollamaModel: aiOllamaModel },
 });
 
 const stopSweeper = config.sessionIdleHours > 0

@@ -13,11 +13,12 @@ import { AI_LIMITS, emptyUsage, runAgent, stopOf, type AiEffort, type AiLimits, 
 import { AgentApi, type AgentLink } from './agent-api.ts';
 import { builderTools } from './builder-tools.ts';
 import { mockModel, mockScriptFor, type MockStep } from './mock.ts';
+import { ollamaModel, type OllamaModelOptions } from './ollama-model.ts';
 import { PLAN_KINDS, showPlanTool, type Plan, type PlanKind } from './tools.ts';
 import { WebFetcher, emptyWebFetchState, fetchPageTool, type WebFetchOptions, type WebFetchState } from './web-fetch.ts';
 
-export type AiRunMode = 'claude' | 'mock';
-export const AI_RUN_MODES: AiRunMode[] = ['claude', 'mock'];
+export type AiRunMode = 'claude' | 'ollama' | 'mock';
+export const AI_RUN_MODES: AiRunMode[] = ['claude', 'ollama', 'mock'];
 export const AI_PROMPT_MAX = 2000;
 export const AI_MATERIALS_MAX = 10;
 
@@ -104,6 +105,8 @@ export interface AiRunsOptions {
   agentFetch?: typeof fetch;
   /** claude 모드의 SDK 클라이언트 — 시험이 바꿔 끼운다 */
   claudeClient?: (key: string) => Anthropic;
+  /** ollama 모드의 Ollama(주소 · 모델 · 문맥 길이) — 없으면 ollama 모드는 오류로 멈춘다. 시험은 fetchImpl 을 바꿔 끼운다 */
+  ollama?: OllamaModelOptions;
   /** 흉내 모드의 대본 — 시험이 바꿔 끼운다(기본: 요청 문장에 맞는 예시 대본) */
   mockScript?: (prompt: string) => MockStep[];
   limits?: AiLimits;
@@ -355,9 +358,12 @@ export class AiRuns {
     };
 
     const script = mode === 'mock' ? (this.options.mockScript ?? mockScriptFor)(state.prompt).slice(state.mockAt) : [];
+    if (mode === 'ollama' && !this.options.ollama) throw new Error('Ollama 설정(OLLAMA_URL)이 없어 Ollama 모드로 돌 수 없습니다.');
     const client = mode === 'mock'
       ? mockModel(script).client
-      : (this.options.claudeClient ?? ((k: string) => new Anthropic({ apiKey: k, maxRetries: 2 })))(key);
+      : mode === 'ollama'
+        ? ollamaModel(this.options.ollama!).client
+        : (this.options.claudeClient ?? ((k: string) => new Anthropic({ apiKey: k, maxRetries: 2 })))(key);
 
     let final: BetaMessage | null = null;
     try {
