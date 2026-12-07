@@ -499,6 +499,8 @@ function listFieldErrors(f: FormField, r: Record<string, unknown>, i: number, sp
       out.push(...sourceErrors({ ...f, type: 'select', source: { ...s, value: s.value || 'value', label: '', keep: [] } }, i, spec.fields, T).filter((e) => !e.includes('선택 · 날짜 항목만')));
     }
   }
+  // 빈 틀은 목록 노드와 같은 판정(html 칸이 문자열인데 비어 있으면 막는다 — 칸이 없는 옛 설정은 옛 모양으로 그린다)
+  if (typeof o.html === 'string' && !o.html.trim()) out.push(`${T} 「${label}」의 목록 항목 HTML 이 비어 있습니다. 설정 창에서 [기본 틀 넣기]를 눌러 주세요`);
   // 목록 노드 문장 — 출처 · 줄 수 · 0건 문구는 위에서 따로 본다
   const node = { ...o, from: o.from === 'manual' ? 'manual' : 'var', html: str(o.html), emptyText: '', rows: o.from === 'manual' ? rows : undefined };
   out.push(...listCfgErrors(node, '').filter((e) => !e.includes('직접 입력 항목은')).map((e) => `${T} 「${label}」의 목록${e}`));
