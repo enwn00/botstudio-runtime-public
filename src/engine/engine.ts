@@ -666,6 +666,8 @@ function resumePending(s: Session, quiet = false) {
 function abandon(s: Session) {
   s.stack = [];
   delete s.from;
+  // 시나리오를 시작한 말 — 첫 목록 전에 멈추면 남아, 나중에 같은 흐름에 다시 들어올 때 옛 말로 도구 조건 · 목록 줄을 고르게 된다
+  delete s.opener;
   const w = s.wait; if (!w) return;
   const m = s.msgs[w.m];
   if (m && (m.who === 'form' || m.who === 'list')) { m.done = true; m.abandoned = true; if (m.who === 'form') { m.closed = 'abandoned'; delete m.remote; delete m.lists; delete m.idv; } }

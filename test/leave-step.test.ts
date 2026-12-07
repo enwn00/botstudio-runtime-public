@@ -95,3 +95,51 @@ test('선택 대기 — 대답 표시가 없어도 여기까지 · 끝내기 꼴
     assert.ok(t.botTexts().includes(`「${to}」로 갔어요`), `${said} → ${JSON.stringify(t.botTexts())}`);
   }
 });
+
+/** 모듈 안의 목록 — 시작 인사가 모듈을 부르고, 모듈이 봇 변수(rp_ask)를 넣은 뒤 목록에서 기다린다. leaveExit · 「그만둠」 연결은 고를 수 있다 */
+function moduleList(leaveExit: boolean, edge: boolean): Snapshot {
+  const snap = fixture();
+  const rows = [{ name: '강남점' }, { name: '판교점' }];
+  const mod = {
+    id: 'f_mod', name: '지점 고르기', kind: '모듈', active: true, ver: 1,
+    graph: {
+      nodes: [
+        { id: 'd0', type: 'start', title: '시작', cfg: {} },
+        { id: 'd1', type: 'set', title: '묻는 중', cfg: { key: 'rp_ask', value: '1' } },
+        { id: 'd2', type: 'list', title: '지점', cfg: { from: 'manual', fields: [{ key: 'name', label: '지점', type: 'text' }], rows, layout: 'vertical', cols: 2, max: 0, html: '<b>{name}</b>', css: '', title: '지점을 골라 주세요', pick: 'next', ...(leaveExit ? { leaveExit: true } : {}) } },
+        msg('d3', '골랐어요'), msg('d4', '그만두셨어요. 묻던 것을 비울게요'),
+        { id: 'd8', type: 'end', title: '완료', cfg: { result: '완료' } },
+      ],
+      edges: [e('b0', 'd0', '다음', 'd1'), e('b1', 'd1', '다음', 'd2'), e('b2', 'd2', '고름', 'd3'), e('b3', 'd3', '다음', 'd8'), ...(edge ? [e('b4', 'd2', '그만둠', 'd4'), e('b5', 'd4', '다음', 'd8')] : [])],
+    },
+  };
+  const welcome = {
+    id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1,
+    graph: {
+      nodes: [{ id: 'w0', type: 'start', title: '대화 시작', cfg: {} }, { id: 'w1', type: 'module', title: '지점 모듈', cfg: { module: 'f_mod' } }, msg('w2', '모듈에서 돌아왔어요'), { id: 'w9', type: 'end', title: '끝', cfg: { text: '' } }],
+      edges: [e('a0', 'w0', '다음', 'w1'), e('a1', 'w1', '완료', 'w2'), e('a2', 'w2', '다음', 'w9')],
+    },
+  };
+  return { ...snap, intro: { ...snap.intro, use: false }, flows: [welcome, mod, ...snap.flows.filter((f) => f.kind === '폴백' || f.kind === '상담사')] } as unknown as Snapshot;
+}
+
+test('목록 대기에서 멈추면 엔진의 대기 · 되묻기 · 모듈 자리 · 시작한 말을 모두 비우고, 봇 변수는 그대로 둔다(E-5b ①)', async () => {
+  const { app, store } = await serve(moduleList(false, false));
+  const t = await talk(app);
+  const before = (await store.session(t.id))!.state;
+  assert.equal(before.wait?.type, 'list');
+  assert.equal(before.stack.length, 1, '모듈 안에서 기다린다');
+  await t.say('그만할게요');
+  const s = (await store.session(t.id))!.state;
+  assert.equal(t.botTexts().at(-1), STOPPED);
+  assert.equal(s.wait, null);
+  assert.deepEqual(s.stack, []);
+  assert.equal(s.from, undefined);
+  assert.equal(s.opener, undefined);
+  const m = s.msgs.find((x) => x.who === 'list');
+  assert.ok(m?.done && m.abandoned, '목록 말풍선은 닫힌다');
+  assert.equal(s.vars.rp_ask, '1', '봇 변수는 엔진이 지우지 않는다(결정기록 2026-12-08)');
+  // 멈춘 뒤 닫힌 목록의 항목 이름은 고르지 않는다
+  await t.say('판교점');
+  assert.ok(!t.botTexts().includes('골랐어요'), JSON.stringify(t.botTexts()));
+});
