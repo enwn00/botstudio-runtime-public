@@ -104,3 +104,75 @@ export function readTime(text: string): number | 'ampm' | null {
 
 /** 분을 「14:00」 꼴로 */
 export const clockText = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+/* ── 기간(4-10): 「어제 · 지난주 · 최근 7일 · 11월 · 12월 1일~7일」을 시작 · 끝 날짜로 ── */
+/** 읽은 기간 — 시작 · 끝(끝 포함)과 표시 글(「12/1(화)~12/7(월)」, 하루면 「12/5(토)」) */
+export interface Period { from: Date; to: Date; text: string }
+/** 기간 하나의 최대 길이(일) — 넘으면 읽지 못함 */
+export const PERIOD_MAX_DAYS = 366;
+
+const addDays = (day: Date, n: number) => new Date(day.getTime() + n * DAY);
+/** 달의 마지막 날 */
+const monthEnd = (year: number, month: number) => new Date(Date.UTC(year, month, 0, 12));
+/** n 달 앞의 같은 날 — 그 달에 그날이 없으면 그 달 마지막 날(5/31 의 석 달 전은 2/28) */
+function monthsBack(day: Date, n: number): Date {
+  const y = day.getUTCFullYear(), m = day.getUTCMonth() - n;
+  const end = new Date(Date.UTC(y, m + 1, 0, 12));
+  return new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), Math.min(day.getUTCDate(), end.getUTCDate()), 12));
+}
+
+function periodOf(from: Date | null, to: Date | null, today: Date): Period | null {
+  if (!from || !to || from > to || (to.getTime() - from.getTime()) / DAY + 1 > PERIOD_MAX_DAYS) return null;
+  const text = isoDay(from) === isoDay(to) ? dayText(from, today) : `${dayText(from, today)}~${dayText(to, today)}`;
+  return { from, to, text };
+}
+
+/** 범위의 한쪽 날 — 「12월 1일」 · 「1일」 · 「12/1」. 달이 없으면 null 달 */
+const sideOf = (t: string): { month: number | null; date: number } | null => {
+  let m = /^(?:(\d{1,2})월 ?)?(\d{1,2})일$/.exec(t);
+  if (m) return { month: m[1] ? +m[1] : null, date: +m[2] };
+  m = /^(\d{1,2})\/(\d{1,2})$/.exec(t);
+  return m ? { month: +m[1], date: +m[2] } : null;
+};
+
+/**
+ * 고객이 말한 조회 기간을 읽는다(기준은 한국 날짜). 읽지 못하면 null — 짐작해서 채우지 않는다.
+ * 이번 주 · 이번 달 · 올해 · 이번 달 이름의 끝은 오늘(조회 기간은 미래를 담지 않음). 범위로 적은 끝은 적힌 대로.
+ * 「최근 n」은 오늘 포함, 「지난 n」은 어제까지. 주는 월요일에 시작한다. 시작이 끝보다 뒤 · 366일을 넘으면 null
+ */
+export function readPeriod(text: string, now: Date = new Date()): Period | null {
+  const t = String(text).replace(/\s+/g, ' ').trim().replace(/(이요|요)$/, '').replace(/(동안|사이)$/, '').trim(), today = kstDay(now);
+  const y = today.getUTCFullYear(), mo = today.getUTCMonth() + 1;
+  let m: RegExpExecArray | null;
+  if ((m = /^(오늘|어제|그저께|그제)$/.exec(t))) { const d = addDays(today, { 오늘: 0, 어제: -1, 그저께: -2, 그제: -2 }[m[1]]!); return periodOf(d, d, today); }
+  const monday = addDays(today, -((today.getUTCDay() + 6) % 7));
+  if ((m = /^(이번|지난|지지난) ?주$/.exec(t))) {
+    const back = { 이번: 0, 지난: 1, 지지난: 2 }[m[1]]!;
+    return back ? periodOf(addDays(monday, -7 * back), addDays(monday, -7 * back + 6), today) : periodOf(monday, today, today);
+  }
+  if ((m = /^(이번|지난) ?달$/.exec(t))) {
+    if (m[1] === '이번') return periodOf(new Date(Date.UTC(y, mo - 1, 1, 12)), today, today);
+    return periodOf(new Date(Date.UTC(y, mo - 2, 1, 12)), monthEnd(y, mo - 1), today);
+  }
+  if ((m = /^(\d{1,2})월$/.exec(t))) {
+    const n = +m[1]; if (n < 1 || n > 12) return null;
+    const year = n > mo ? y - 1 : y, end = monthEnd(year, n);
+    return periodOf(new Date(Date.UTC(year, n - 1, 1, 12)), end > today ? today : end, today);
+  }
+  if (t === '올해') return periodOf(new Date(Date.UTC(y, 0, 1, 12)), today, today);
+  if (t === '작년' || t === '지난해') return periodOf(new Date(Date.UTC(y - 1, 0, 1, 12)), new Date(Date.UTC(y - 1, 11, 31, 12)), today);
+  if ((m = /^(최근|지난) ?(\d{1,3}) ?(일|주|개월|달)$/.exec(t))) {
+    const n = +m[2]; if (n < 1) return null;
+    const recent = m[1] === '최근', end = recent ? today : addDays(today, -1);
+    if (m[3] === '일' || m[3] === '주') { const days = m[3] === '일' ? n : 7 * n; return periodOf(addDays(end, -(days - 1)), end, today); }
+    return periodOf(recent ? addDays(monthsBack(today, n), 1) : monthsBack(today, n), end, today);
+  }
+  if ((m = /^(.+?) ?(?:~|-|부터) ?(.+?)(?: ?까지)?$/.exec(t))) {
+    const a = sideOf(m[1].trim()), b = sideOf(m[2].trim());
+    if (!a || !b) return null;
+    const am = a.month ?? b.month ?? mo, bm = b.month ?? am;
+    const from = dayOf(y, am, a.date), to = dayOf(bm < am ? y + 1 : y, bm, b.date);
+    return periodOf(from, to, today);
+  }
+  return null;
+}

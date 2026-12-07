@@ -29,7 +29,9 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
   switch (n.type) {
     case 'start': {
       const it = bot?.intents.find((i) => i.name === c.intent);
-      return it ? it.slots.map((s) => ({ key: s.name, label: `${entityName(bot!.entities, s.entity)}(발화에서 뽑음)`, type: 'text' as const })) : [];
+      // 기간 슬롯은 시작 · 끝 날짜도 함께 만든다(4-10) — 도구 입력 대응에서 고를 수 있게
+      return it ? it.slots.flatMap((s) => [{ key: s.name, label: `${entityName(bot!.entities, s.entity)}(발화에서 뽑음)`, type: 'text' as const },
+        ...(s.entity === 'sys.period' ? [{ key: `${s.name}_from_iso`, label: '기간 시작(YYYY-MM-DD)', type: 'text' as const }, { key: `${s.name}_to_iso`, label: '기간 끝(YYYY-MM-DD)', type: 'text' as const }] : [])]) : [];
     }
     case 'module': {
       const mf = bot?.flows.find((f) => f.id === c.module && f.kind === '모듈');
