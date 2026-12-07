@@ -189,7 +189,8 @@ const ROW_STOP = new Set(['거', '건', '것', '꺼', '걸', '걸로', '게', '�
 const ROW_JOSA = /(으로|에서|에게|까지|부터|이랑|랑|을|를|이|가|은|는|에|의|도|만|로|과|와|님|씨)$/;
 const rowWordsOf = (t: string) => String(t).toLowerCase().split(/[\s.,!?~…·"'「」()[\]/:;-]+/).filter(Boolean);
 /** 말의 낱말 — 조사 · 「님」을 떼고(남는 말이 두 글자 이상일 때만), 두 글자 이상 · 「거 · 건」 같은 말은 뺀다 */
-function saidWords(said: string): string[] {
+/** 말에서 견줄 낱말(두 글자 이상, 조사를 뗀 것) — 목록 미리 고르기가 시작 인텐트의 낱말을 뺄 때도 쓴다 */
+export function saidWords(said: string): string[] {
   return [...new Set(rowWordsOf(said).map((w) => { const x = w.replace(ROW_JOSA, ''); return x.length >= 2 ? x : w; }).filter((w) => w.length >= 2 && !ROW_STOP.has(w)))];
 }
 
@@ -206,8 +207,8 @@ export function rowByWords(said: string, rows: string[][]): { index: number; by:
  * rowByWords 와 같이 보되, 가장 많이 맞는 줄이 여럿이면 그 줄 모두(같은 이름 두 줄 — 「오순례」 둘).
  * every 는 말한 낱말이 모두 어느 줄엔가 있었는가 — 목록과 상관없는 말이 낱말 하나로 걸린 것과 가른다
  */
-export function rowsByWords(said: string, rows: string[][]): { indexes: number[]; by: string[]; every: boolean } | null {
-  const words = saidWords(said);
+export function rowsByWords(said: string, rows: string[][], skip?: Set<string>): { indexes: number[]; by: string[]; every: boolean } | null {
+  const words = saidWords(said).filter((w) => !skip?.has(w));
   if (!words.length || !rows.length) return null;
   const rowWords = rows.map((values) => values.flatMap(rowWordsOf));
   const got = rows.map(() => [] as string[]);

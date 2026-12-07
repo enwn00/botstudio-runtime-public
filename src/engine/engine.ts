@@ -14,14 +14,14 @@ import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
-import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, rowsByWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
+import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, rowsByWords, saidWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
 import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readPeriod, readTime } from './when.ts';
-import type { Bot, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
+import type { Bot, Entity, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
 
 /** 검증 상태 — 업무 실패 횟수(tries) · 부른 횟수(calls) · 지금 보일 실패 문구(error: 업무 실패 check · 시스템 오류 system) */
 export interface CheckState { tries: number; calls: number; error?: { kind: 'check' | 'system'; text: string } }
@@ -464,7 +464,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       const already = !!mine && spec.from === 'var' && (mine.narrowed ?? []).includes(spec.source);
       if (already) tr(s, '목록', `원본 「${spec.source}」은 처음 말로 좁힌 조회 결과 → 미리 고르지 않음`);
       const opener = mine && !already ? mine.text : '';
-      const found = opener ? openerRow(spec, drawn.rows as Record<string, unknown>[], opener) : null;
+      const found = opener ? openerRow(spec, drawn.rows as Record<string, unknown>[], opener, triggerWords(mine!.flow)) : null;
       const pre = found && 'index' in found ? found : null;
       if (found && 'many' in found) {
         // 시작 말이 여러 줄과 맞음 — 고르지 않고 목록을 기다리며, 맞는 줄이 몇 건인지 말한다(말로 고를 때의 안내와 같은 말)
@@ -972,7 +972,7 @@ async function answerBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extr
  * 시작 말로 목록 항목 미리 고르기 — 말풍선 칸 값을 말이 통째로 품거나, 낱말이 맞는 항목이 하나일 때. 항목이 하나뿐인 목록은 고르지 않는다
  * (검색 결과가 하나일 때 그 목록을 보지도 못하고 지나가지 않게)
  */
-function openerRow(spec: ListSpec, rows: Record<string, unknown>[], opener: string): { index: number; by: string } | { many: number[]; name: string; words: string[] } | null {
+function openerRow(spec: ListSpec, rows: Record<string, unknown>[], opener: string, trigger: Set<string>): { index: number; by: string } | { many: number[]; name: string; words: string[] } | null {
   if (rows.length < 2) return null;
   const said = tidy(opener).text;
   const names = rows.map((r) => ({ label: String(r?.[spec.echoField] ?? '') }));
@@ -986,10 +986,18 @@ function openerRow(spec: ListSpec, rows: Record<string, unknown>[], opener: stri
     const same = new Set(hit.indexes.map((i) => flat(names[i].label))).size === 1;
     return { many: hit.indexes, name: same ? names[hit.indexes[0]].label : '', words: [] };
   }
-  const w = rowsByWords(said, rows.map((r) => rowTexts(spec, r)));
+  // 낱말로 고를 때는 시나리오를 시작한 인텐트의 낱말(「실적 조회」의 「실적」)을 빼고 본다 — 그 낱말은 시나리오를 고르는 데 쓰였다
+  const w = rowsByWords(said, rows.map((r) => rowTexts(spec, r)), trigger);
   if (!w) return null;
   // 맞는 낱말이 가장 많은 줄이 하나일 때만 고른다 — 여럿이면(「치킨」 주문 둘) 고르지 않고 후보로 묻는다
   return w.indexes.length === 1 ? { index: w.indexes[0], by: w.by.join(' · ') } : { many: w.indexes, name: '', words: w.by };
+}
+
+/** 흐름을 시작한 인텐트의 이름 · 예문에 든 낱말 — 시작 말로 목록을 미리 고를 때 이 낱말은 줄을 가르는 데 쓰지 않는다 */
+function triggerWords(flowId: string): Set<string> {
+  const f = flowById(flowId), name = f ? startIntent(f) : '';
+  const it = name ? curBot().intents.find((i) => i.name === name) : undefined;
+  return new Set(it ? [it.name, ...it.examples.map((e) => (typeof e === 'string' ? e : e.text))].flatMap(saidWords) : []);
 }
 
 /** 값이 처음 말에서 왔는가 — 처음 말 그대로(sys_utterance)이거나 처음 말 안의 낱말(슬롯 값 「치킨」). 두 글자 이상만 본다(동의어로 바뀐 슬롯 값은 부르는 쪽이 엔터티 대표값으로 본다) */
@@ -1154,12 +1162,20 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
   const keys = Object.keys(got);
   if (!keys.length) return false;
   keys.forEach((k) => { values[k] = got[k]; });
-  tr(s, '나누기', `「${text}」 → 같은 시나리오 #${c.intent} → 폼 칸 ${keys.map((k) => `${k}=${got[k]}`).join(', ')}`);
+  const hid = (k: string) => { const f = open.find((x) => x.key === k); return !!(f?.echoHide || f?.mask); };
+  tr(s, '나누기', `「${text}」 → 같은 시나리오 #${c.intent} → 폼 칸 ${keys.map((k) => `${k}=${hid(k) ? ECHO_HIDDEN : got[k]}`).join(', ')}`);
   fillSlots(s, c.it, c.ents, true);
-  // 고르는 항목은 저장값 대신 보기 표시명으로 말한다
-  const shown = keys.map((k) => { const f = open.find((x) => x.key === k)!; return PICK_TYPES.includes(f.type) ? choicesFor(f, values).find((x) => x.value === got[k])?.label ?? got[k] : got[k]; });
+  // 고르는 항목은 저장값 대신 보기 표시명으로 말한다. 말풍선에서 가림 · 마스킹 칸은 값 대신 칸 이름만(「휴대폰 뒤 4자리」)
+  const parts = keys.map((k) => {
+    const f = open.find((x) => x.key === k)!;
+    if (f.echoHide || f.mask) return { text: f.label || k, hidden: true };
+    const v = PICK_TYPES.includes(f.type) ? choicesFor(f, values).find((x) => x.value === got[k])?.label ?? got[k] : got[k];
+    return { text: `「${v}」`, hidden: false };
+  });
+  const last = parts[parts.length - 1].text.replace(/[「」]/g, '');
+  const listed = `${parts.map((p) => p.text).join(' · ')}${eulreul(last)}`;
   s.msgs.splice(w.m, 1);
-  say(s, 'bot', `말씀하신 ${shown.map((x) => `「${x}」`).join(' · ')}${eulreul(shown[shown.length - 1])} 채웠어요. 확인하고 보내 주세요.`, { via: '폼 칸 채움' });
+  say(s, 'bot', `${parts.every((p) => p.hidden) ? listed : `말씀하신 ${listed}`} 채웠어요. 확인하고 보내 주세요.`, { via: '폼 칸 채움' });
   s.msgs.push(m);
   w.m = s.msgs.length - 1;
   return true;
@@ -1167,7 +1183,7 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
 
 export async function userText(s: Session, raw: string) {
   const text = String(raw).trim(); if (!text) return;
-  say(s, 'me', text);
+  say(s, 'me', echoMasked(text, curBot().entities));
   s.vars.sys_utterance = text;
   delete s.vars.sys_doc_query; // 지난 입력에서 다시 쓴 검색어는 버린다
   const bot = curBot();
@@ -1494,6 +1510,13 @@ async function fieldsChecked(s: Session, m: Msg, fields: FormField[], vis: FormF
 
 /** 말풍선에서 가린 값 자리 — 값 길이를 드러내지 않게 늘 같은 네 글자 */
 export const ECHO_HIDDEN = '●●●●';
+
+/** 고객 말풍선 — 「말풍선에서 가림」을 켠 엔터티 값(매체 코드 · 휴대폰 뒤 4자리)은 가림 표시로. 나누기 · 슬롯에는 원문을 쓴다 */
+export function echoMasked(text: string, entities: Entity[]): string {
+  const hidden = entities.filter((e) => e.echoHide);
+  if (!hidden.length) return text;
+  return extractEntities(text, hidden).sort((a, b) => b.s - a.s).reduce((t, g) => t.slice(0, g.s) + ECHO_HIDDEN + t.slice(g.e), text);
+}
 
 /**
  * 저장할 값을 만든다 — stored 는 변수에 들어갈 값(가린 값), raw 는 가리기 전 값(원본을 받는 도구에만 넘긴다), read 는 화면 값으로 바꿔 둘 읽은 값, shown 은 말풍선
