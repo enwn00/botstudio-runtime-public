@@ -207,7 +207,7 @@ test('새 버튼 노드는 그 외 먼저를 켠 채 만든다', async () => {
 /* ── 제안만(4-9): 흐름 끝의 버튼이 새 질문을 막지 않는다 ── */
 function suggestSnap(suggest: boolean, cfg: Record<string, unknown> = {}): Snapshot {
   const snap = fixture();
-  const opts = [{ label: '예약 변경' }, { label: '반품 신청', syn: ['반품'] }];
+  const opts = [{ label: '배송 조회' }, { label: '반품 신청', syn: ['반품'] }];
   const nodes: Record<string, unknown>[] = [
     { id: 'o1', type: 'start', title: '시작', cfg: { intent: '회의실 예약' } },
     { id: 'o2', type: 'message', title: '끝 안내', cfg: { text: '주문 조회를 마쳤어요.' } },
@@ -230,10 +230,10 @@ async function suggested(suggest: boolean, said: string) {
 }
 
 test('제안만 — 다른 시나리오 확신이면 「넘어갈까요?」 없이 바로 시작, 끈 노드는 지금처럼 묻는다', async () => {
-  const on = await suggested(true, '환불 요청할게요');
+  const on = await suggested(true, '예약 변경할게요');
   assert.ok(!on.texts.some((x) => x.includes('넘어갈까요')), on.texts.join(' / '));
-  assert.ok(on.t.raw().includes('환불'), on.texts.join(' / '));
-  const off = await suggested(false, '환불 요청할게요');
+  assert.equal(on.v.wait?.type, 'form', '예약 변경 시나리오의 첫 폼을 기다린다');
+  const off = await suggested(false, '예약 변경할게요');
   assert.match(off.last ?? '', /넘어갈까요/);
 });
 
