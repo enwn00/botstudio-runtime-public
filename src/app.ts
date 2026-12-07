@@ -28,6 +28,7 @@ import { knowledgeOf as snapshotKnowledge, snapshotErrors, toBot, type Snapshot 
 import { Conflict, type Store } from './store/store.ts';
 import { readTurn, statusOf, turnRoute, TurnMetrics, type TurnLog } from './turn-log.ts';
 import { StageTimer, withTimer } from './timing.ts';
+import { IMPORT_LIMITS, ImportError, importPdf, importUrl } from './knowledge/import.ts';
 
 /** 고객에게 내놓는 채널 — 이 채널이 있는 봇만 고객 목록에 보인다 */
 const WEB_CHANNEL = '웹 채팅';
@@ -414,6 +415,26 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     internal.delete<{ Params: { sessionId: string } }>('/preview/sessions/:sessionId', async (request, reply) => {
       previews.delete(request.params.sessionId);
       return reply.code(204).send();
+    });
+
+    /* ── 지식 문서 넣기: 설계 서비스가 PDF · URL 을 문서 초안으로 바꿀 때 부른다(knowledge/import.ts). 실패는 422 와 사람이 읽을 문장 ── */
+    internal.post('/knowledge/import-url', async (request, reply) => {
+      const url = (request.body as { url?: unknown } | undefined)?.url;
+      if (typeof url !== 'string' || !url.trim() || url.length > 2000) return fail(reply, 422, '가져올 주소를 2000자 안으로 넣어 주세요.');
+      try { return await importUrl(url.trim()); } catch (e) {
+        if (e instanceof ImportError) return fail(reply, 422, e.message);
+        throw e;
+      }
+    });
+    // PDF 는 base64 로 JSON 에 싣는다(10MB 파일이 base64 로 약 13.4MB)
+    internal.post('/knowledge/import-pdf', { bodyLimit: Math.ceil(IMPORT_LIMITS.pdfBytes * 1.4) + 4096 }, async (request, reply) => {
+      const body = (request.body ?? {}) as { data?: unknown; fileName?: unknown };
+      if (typeof body.data !== 'string' || !body.data) return fail(reply, 422, 'PDF 내용(data)이 없습니다.');
+      const fileName = typeof body.fileName === 'string' ? body.fileName.slice(0, 200) : '문서.pdf';
+      try { return await importPdf(new Uint8Array(Buffer.from(body.data, 'base64')), fileName); } catch (e) {
+        if (e instanceof ImportError) return fail(reply, 422, e.message);
+        throw e;
+      }
     });
 
     // 노드 하나의 미리보기 — 목록 · 웹 콘텐츠 설정 창. 저장하기 전의 설정과 시험 값으로 고객에게 보일 메시지를 돌려준다
