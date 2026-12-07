@@ -11,6 +11,7 @@ import { ClaudeQueryRewriter } from './llm/rewrite.ts';
 import { OllamaAnswerer, OllamaIntentPicker, OllamaQueryRewriter } from './llm/ollama.ts';
 import { WebhookNotifier } from './notify.ts';
 import { startSessionSweeper } from './session-sweeper.ts';
+import { AiRuns, startAiRunSweeper } from './ai-builder/runs.ts';
 import { MemoryStore } from './store/memory.ts';
 import { MysqlStore } from './store/mysql.ts';
 import type { Store } from './store/store.ts';
@@ -63,7 +64,10 @@ const knowledge = new KnowledgeService({ store, embedder, answerer, minScore: co
 const notifier = config.notify.url
   ? new WebhookNotifier({ ...config.notify, timeZone: config.usage.timeZone, log: (message) => app.log.warn(message) })
   : undefined;
+// AI 봇 만들기 실행 — 키는 내부 요청 머리로만 받아 실행이 도는 동안 메모리에 둔다
+const aiRuns = new AiRuns(store);
 const app = buildApp({
+  aiRuns,
   knowledge,
   notifier,
   store,
@@ -87,11 +91,14 @@ const app = buildApp({
 const stopSweeper = config.sessionIdleHours > 0
   ? startSessionSweeper(store, { idleMs: config.sessionIdleHours * 3_600_000, everyMs: config.sessionSweepMinutes * 60_000, log: app.log })
   : () => {};
+// 에이전트와의 대화 기록은 정한 날(기본 30일)이 지나면 지운다
+const stopAiRunSweeper = startAiRunSweeper(store, { maxAgeMs: config.aiBuilderHistoryDays * 86_400_000, everyMs: config.sessionSweepMinutes * 60_000, log: app.log });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     stopSweeper();
-    void app.close().then(() => store.close()).then(() => process.exit(0));
+    stopAiRunSweeper();
+    void aiRuns.close().then(() => app.close()).then(() => store.close()).then(() => process.exit(0));
   });
 }
 

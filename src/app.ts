@@ -31,6 +31,7 @@ import { StageTimer, withTimer } from './timing.ts';
 import { IMPORT_LIMITS, ImportError, importPdf, importUrl } from './knowledge/import.ts';
 import { logoInfo, logoOf, publicSkin } from './logo.ts';
 import { AI_KEY_REDACT, aiKeyOf, last4, ollamaProbe, type AiBuilderOptions } from './ai-builder/keys.ts';
+import { AI_PROMPT_MAX, AI_RUN_MODES, AiRunBusy, AiRuns, type AiRunMode } from './ai-builder/runs.ts';
 
 /** 고객에게 내놓는 채널 — 이 채널이 있는 봇만 고객 목록에 보인다 */
 const WEB_CHANNEL = '웹 채팅';
@@ -43,6 +44,8 @@ export interface AppOptions {
   logger?: boolean | { level?: string; stream: { write(line: string): void } };
   /** AI 봇 만들기 — Ollama 모드를 쓸 수 있는지 볼 곳. 없으면 Ollama 는 꺼진 것으로 본다 */
   aiBuilder?: AiBuilderOptions;
+  /** AI 봇 만들기 실행(반복 · 기록). 없으면 이 저장소로 새로 만든다 */
+  aiRuns?: AiRuns;
   /** 대화 턴 지표(GET /internal/metrics). 없으면 새로 만든다 */
   metrics?: TurnMetrics;
   /** 대화 API(/v1/*) 호출 제한. 없으면 제한하지 않는다 */
@@ -213,7 +216,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics(), idvProvider = 'mock', handoffProvider = 'mock', resumeHours = 24, aiBuilder }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics(), idvProvider = 'mock', handoffProvider = 'mock', resumeHours = 24, aiBuilder, aiRuns = new AiRuns(store) }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -292,6 +295,38 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     internal.get('/ai-builder/status', async (request) => {
       const key = aiKeyOf(request);
       return { ollama: await probeOllama(), key: { received: key !== '', last4: last4(key) } };
+    });
+
+    // AI 봇 만들기 실행 — 시작하면 id 를 바로 돌려주고 뒤에서 돈다. 진행 · 결과는 실행 기록으로 읽는다(30일 뒤 지움)
+    internal.post('/ai-builder/runs', async (request, reply) => {
+      const body = (request.body ?? {}) as { botId?: unknown; prompt?: unknown; mode?: unknown };
+      const errors: string[] = [];
+      if (typeof body.botId !== 'string' || !/^[A-Za-z0-9_]{1,40}$/.test(body.botId)) errors.push('botId 는 영문 · 숫자 · 밑줄 1~40자여야 합니다.');
+      const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+      if (!prompt || prompt.length > AI_PROMPT_MAX) errors.push(`요청 문장은 ${AI_PROMPT_MAX}자 안으로 넣어 주세요.`);
+      if (!AI_RUN_MODES.includes(body.mode as AiRunMode)) errors.push(`mode 는 ${AI_RUN_MODES.join(' · ')} 가운데 하나여야 합니다.`);
+      if (errors.length) return fail(reply, 422, errors[0], errors);
+      const mode = body.mode as AiRunMode;
+      const key = aiKeyOf(request);
+      if (mode === 'claude' && !key) return fail(reply, 422, 'Claude 모드에는 키(X-AI-Key)가 필요합니다.');
+      try {
+        const { id } = await aiRuns.start({ botId: body.botId as string, prompt, mode, key: mode === 'claude' ? key : '' });
+        return reply.code(202).send({ id });
+      } catch (e) {
+        if (e instanceof AiRunBusy) return fail(reply, 409, e.message);
+        throw e;
+      }
+    });
+    internal.get<{ Params: { runId: string } }>('/ai-builder/runs/:runId', async (request, reply) => {
+      const run = /^[a-f0-9]{32}$/.test(request.params.runId) ? await store.aiRun(request.params.runId) : null;
+      if (!run) return fail(reply, 404, '없는 실행 기록입니다(30일이 지나 지워졌을 수 있습니다).');
+      return { id: run.id, botId: run.botId, status: run.status, createdAt: run.createdAt, updatedAt: run.updatedAt, ...run.state };
+    });
+    internal.post<{ Params: { runId: string } }>('/ai-builder/runs/:runId/stop', async (request) => ({ stopping: aiRuns.stop(request.params.runId) }));
+    internal.get<{ Params: { botId: string }; Querystring: { limit?: string } }>('/ai-builder/bots/:botId/runs', async (request) => {
+      const limit = Math.min(100, Math.max(1, Number(request.query.limit) || 20));
+      const runs = await store.recentAiRuns(request.params.botId, limit);
+      return { runs: runs.map((r) => ({ id: r.id, status: r.status, createdAt: r.createdAt, updatedAt: r.updatedAt })) };
     });
 
     // 릴리스에는 지식 문서의 조각까지 실리므로 대화 API 보다 크게 받는다
