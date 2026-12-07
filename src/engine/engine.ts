@@ -5,6 +5,7 @@ import { foldOf, listRows, listSpec, pickValues, safeLink, type ListLayout, type
 import { renderList, scopeCss } from '../render/list.ts';
 import { richBytes, type Rich } from '../render/rich.ts';
 import { DEFAULT_FAIL_TEXT, webSpec, webUrlError } from './web.ts';
+import { CHART_EMPTY_TEXT, CHART_FAIL_TEXT, chartSpec, drawChart, type ChartShown } from './chart.ts';
 import { richTextOf, youtubeIdOf, type RenderedPage } from '../render/web.ts';
 import { RenderError, runRenderPage } from '../render/web-run.ts';
 import { fetchPage } from '../fetch/page.ts';
@@ -25,7 +26,7 @@ import type { Bot, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
 /** 검증 상태 — 업무 실패 횟수(tries) · 부른 횟수(calls) · 지금 보일 실패 문구(error: 업무 실패 check · 시스템 오류 system) */
 export interface CheckState { tries: number; calls: number; error?: { kind: 'check' | 'system'; text: string } }
 export interface Msg {
-  who: 'me' | 'bot' | 'sys' | 'form' | 'list' | 'web';
+  who: 'me' | 'bot' | 'sys' | 'form' | 'list' | 'web' | 'chart';
   text?: string;
   via?: string;
   /** 대표 근거(관리자 화면에는 근거 점수까지 — 임베딩이 있으면 유사도, 낱말로만 찾았으면 낱말 겹침) */
@@ -73,6 +74,8 @@ export interface Msg {
   list?: { title: string; layout: ListLayout; cols: number; fold: number; pick: ListPick; css: string; scope: string; cards: Rich[][]; names: string[]; links: string[]; compacted?: boolean };
   /** 웹 콘텐츠: 노드가 실행될 때 한 번 가져와 정리한 결과(캐시 없음). 이미지 주소는 원래 주소 — 볼 때 서명한다 */
   web?: WebShown;
+  /** 차트: 노드가 실행될 때 그린 데이터(가로축 이름 · 계열 값 · 요약) — 그래프를 고쳐도 대화 기록이 그때 모습 그대로 */
+  chart?: ChartShown;
 }
 
 /**
@@ -380,6 +383,26 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       compactRich(s);
       if (spec.pick !== 'next') return { port: '다음' };
       s.wait = { type: 'list', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
+    }
+    case 'chart': {
+      const spec = chartSpec(c);
+      const plain = (t: string) => fill(s, t).replace(/\(값 없음\)/g, '').trim();
+      const data = s.vars[spec.source];
+      // 원본이 배열이 아니거나 모든 값을 못 읽으면 「불러오지 못함」, 비었으면 「0건」 — 문구를 비우면 기본 문구를 말한다
+      const out = (port: '0건' | '불러오지 못함', why: string): StepResult => {
+        say(s, 'bot', plain(port === '0건' ? spec.emptyText || CHART_EMPTY_TEXT : spec.failText || CHART_FAIL_TEXT), { via });
+        tr(s, '차트', why);
+        return { port, quiet: true };
+      };
+      if (!Array.isArray(data)) return out('불러오지 못함', `원본 「${spec.source}」이 목록이 아님`);
+      if (!data.length) return out('0건', '항목 0개');
+      const shown = drawChart(spec, data, plain(spec.title), plain(spec.desc));
+      if (!shown) return out('불러오지 못함', '숫자로 읽을 수 있는 값이 없음');
+      const blank = shown.series.reduce((n, x) => n + x.values.filter((v) => v === null).length, 0);
+      tr(s, '차트', `점 ${shown.labels.length}개 · 계열 ${shown.series.length}개${blank ? ` · 못 읽은 값 ${blank}개는 비움` : ''}${data.length > shown.labels.length ? ` · 앞 ${shown.labels.length}개만` : ''}`);
+      s.msgs.push({ who: 'chart', flow: flow.id, node: n.id, chart: shown });
+      compactRich(s);
+      return { port: '다음' };
     }
     case 'web': {
       const spec = webSpec(c);
@@ -1810,7 +1833,7 @@ export async function pickItem(s: Session, mi: number, j: number, typed = false)
  */
 export const SESSION_RICH_BUDGET = 192 * 1024;
 export function compactRich(s: Session): void {
-  const sizeOf = (m: Msg) => (m.list ? richBytes(m.list.cards) + m.list.css.length + richBytes(m.items ?? []) : 0) + (m.web ? richBytes(m.web.body) + (m.web.css?.length ?? 0) : 0);
+  const sizeOf = (m: Msg) => (m.list ? richBytes(m.list.cards) + m.list.css.length + richBytes(m.items ?? []) : 0) + (m.web ? richBytes(m.web.body) + (m.web.css?.length ?? 0) : 0) + (m.chart ? richBytes([m.chart.labels, m.chart.series]) : 0);
   let total = s.msgs.reduce((sum, m) => sum + sizeOf(m), 0);
   for (const [i, m] of s.msgs.entries()) {
     if (total <= SESSION_RICH_BUDGET) break;
@@ -1823,6 +1846,9 @@ export function compactRich(s: Session): void {
     } else if (m.web && !m.web.compacted && m.web.body.length) {
       // 웹 본문은 입구(제목 · 앞부분 · 원문 링크)만 남긴다
       m.web = { ...m.web, body: [], compacted: true };
+    } else if (m.chart && !m.chart.compacted && m.chart.labels.length) {
+      // 차트는 한 줄 요약만 남긴다(제목 · 설명 · 요약)
+      m.chart = { ...m.chart, labels: [], series: [], compacted: true };
     } else continue;
     total -= before - sizeOf(m);
   }
