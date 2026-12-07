@@ -379,7 +379,10 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       s.wait = { type: 'choice', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
     }
     case 'form': {
-      const { values, filled } = prefilled(formSpec(c).fields, s.vars);
+      // 같은 폼을 다시 열면 앞에서 이 폼에 낸 값은 채우지 않는다(새로 받는다) — 그 뒤 대화에서 바뀐 값만 미리 채운다
+      const own = typedBefore(s, flow.id, n.id);
+      const { values, filled } = prefilled(formSpec(c).fields.filter((f) => !own.has(f.key)), s.vars);
+      if (own.size) tr(s, '채움', `같은 폼을 다시 엶 — 앞에서 낸 값(${[...own].join(', ')})은 비워 둠`);
       if (filled.length) tr(s, '채움', `${filled.join(', ')} — 대화에서 이미 받은 값을 미리 채움`);
       s.msgs.push({ who: 'form', flow: flow.id, node: n.id, values, ...(filled.length ? { pre: { ...values } } : {}), errors: {}, verify: {}, done: false });
       openLists(s, s.msgs.length - 1, formSpec(c).fields);
@@ -1330,6 +1333,16 @@ function prefilled(fields: FormField[], vars: Record<string, unknown>): { values
     values[f.key] = v; filled.push(`${f.label}=${v}`);
   });
   return { values, filled };
+}
+
+/** 이 대화에서 같은 폼 노드가 앞서 받은 값 가운데 지금 변수에 그대로 남은 항목 키 — 다시 열 때 그 값을 칸에 채우지 않으려는 것 */
+function typedBefore(s: Session, flowId: string, nodeId: string): Set<string> {
+  const keys = new Set<string>();
+  for (const x of s.msgs) {
+    if (x.who !== 'form' || x.flow !== flowId || x.node !== nodeId || !x.done || !x.values) continue;
+    for (const [k, v] of Object.entries(x.values)) if (String(v ?? '').trim() && String(s.vars[k] ?? '').trim() === String(v).trim()) keys.add(k);
+  }
+  return keys;
 }
 
 /** 한 항목의 값 검사 — 오류 문장, 없으면 null */

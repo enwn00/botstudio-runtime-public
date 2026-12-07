@@ -207,6 +207,30 @@ test('말풍선에서 가림 — 켠 칸은 고객 말풍선에 「이름 ●●
   assert.deepEqual([v.emp, v.tail], ['CC2041', '1234']);
 });
 
+test('같은 폼을 다시 열면 앞에서 낸 값은 칸에 채우지 않는다, 그 뒤 바뀐 값은 채운다(시연 요청 20)', async () => {
+  const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
+  const snap = fixture();
+  const fields = [field({ key: 'emp', label: '사번', maxLength: 6 }), field({ key: 'dept', label: '부서', required: false })];
+  const flow = {
+    id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1,
+    graph: {
+      nodes: [{ id: 'a', type: 'start', title: '시작', cfg: {} }, { id: 'f', type: 'form', title: '사번 확인', cfg: { title: '사번 확인', desc: '', fields } },
+        { id: 'c', type: 'choice', title: '다시', cfg: { text: '다시 확인할까요?', options: [{ label: '다시' }, { label: '부서 바꿔 다시' }] } },
+        { id: 's', type: 'set', title: '부서', cfg: { key: 'dept', value: '영업' } }],
+      edges: [e('c0', 'a', '다음', 'f'), e('c1', 'f', '완료', 'c'), e('c2', 'c', '다시', 'f'), e('c3', 'c', '부서 바꿔 다시', 's'), e('c4', 's', '다음', 'f')],
+    },
+  };
+  const { app } = await serve({ ...snap, intro: { ...snap.intro, use: false }, flows: [flow] } as unknown as Snapshot);
+  const t = await talk(app);
+  const formOf = () => t.view().messages.findLast((m) => m.type === 'form') as Extract<ViewMessage, { type: 'form' }>;
+  await t.send({ type: 'form', values: { emp: 'CC2041', dept: '개발' } });
+  await t.choose('다시');
+  assert.deepEqual(formOf().values, {}, '앞에서 낸 사번 · 부서는 비운다');
+  await t.send({ type: 'form', values: { emp: 'CC2042', dept: '개발' } });
+  await t.choose('부서 바꿔 다시');
+  assert.deepEqual(formOf().values, { dept: '영업' }, '그 뒤 대화에서 바뀐 값은 미리 채운다');
+});
+
 test('인증 설정 — 횟수 · 다시 받기 간격을 항목마다, 남은 횟수 · 기다릴 초를 화면에 보낸다', async () => {
   const { t, formOf } = await formTalk([field({ key: 'phone', label: '휴대폰', type: 'phone_verify', verify: { tries: 5, resendSec: 30, ttlMin: 1 } })]);
   await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' });
