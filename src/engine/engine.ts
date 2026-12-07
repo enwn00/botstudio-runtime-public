@@ -174,7 +174,7 @@ export interface Session {
    * 시나리오(또는 「못 알아들었을 때」 흐름)를 시작하게 한 고객의 말. 그 흐름의 첫 목록에서 말에 든 항목을 미리 고르고,
    * 「못 알아들었을 때」 흐름에서 시나리오로 넘어갈 때 슬롯을 채우는 데 쓴다
    */
-  opener?: { text: string; flow: string };
+  opener?: { text: string; flow: string; narrowed?: string[] };
 }
 
 export function newSession(id: Session['id'], version: Session['version'], toolResults: Record<string, string>): Session {
@@ -405,6 +405,18 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       const miss = part.inputs.find((i) => i.req && !(c.inputs || {})[i.label]);
       if (miss) { say(s, 'sys', `「${n.title}」의 입력 「${miss.label}」${iga(miss.label)} 연결되지 않아 부를 수 없어요(검사 오류).`, { tone: 'err' }); return { end: true }; }
       const sent = part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => `${i.label}=${s.vars[c.inputs[i.label]] ?? '(없음)'}`).join(', ');
+      // 처음 말(또는 처음 말에서 채운 값)을 입력으로 보내는 조회 — 그 결과 목록은 이미 그 말로 좁힌 것이라 처음 말로 다시 미리 고르지 않는다
+      const opener = s.opener?.flow === (s.stack[0]?.flow ?? flow.id) ? s.opener : undefined;
+      const openerValues = opener ? extractEntities(opener.text, curBot().entities).map((g) => flat(g.value)) : [];
+      const byOpener = !!opener && part.inputs.some((i) => {
+        const v = String(s.vars[(c.inputs || {})[i.label]] ?? '');
+        return !!(c.inputs || {})[i.label] && (fromOpener(v, opener.text) || (flat(v).length >= 2 && openerValues.includes(flat(v))));
+      });
+      const narrowed = (vars: Record<string, unknown>) => {
+        if (!opener || !byOpener) return;
+        opener.narrowed = [...new Set([...(opener.narrowed ?? []), ...Object.keys(vars)])];
+        tr(s, '도구', `처음 말로 좁힌 조회 → ${Object.keys(vars).join(', ') || '(변수 없음)'} 목록은 미리 고르지 않음`);
+      };
       // 실제로 부르는 도구(관리자가 등록한 API 도구)는 결과를 그대로 쓴다. 관리자 테스트에서 결과를 골라 두었으면(toolResults) 그것이 먼저다
       if (part.call && !s.toolResults[part.id]) {
         // 바깥 API 로 보내기 전에 개인정보(휴대폰 번호 · 사업자등록번호 · 이메일)를 가린다 — 언어 모델로 보낼 때와 같은 규칙
@@ -415,11 +427,12 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
           .catch((error: unknown) => ({ result: '시스템 오류', vars: {}, why: error instanceof Error ? error.message : String(error) }));
         Object.assign(s.vars, out.vars);
         tr(s, '도구', `${part.name}(${sent}) → ${out.result}${out.why ? ` · ${out.why}` : ''}`);
+        narrowed(out.vars);
         return { port: out.result };
       }
       const res = s.toolResults[part.id] || '성공';
       tr(s, '도구', `${part.name}(${sent}) → ${res}`);
-      if (res === '성공') Object.assign(s.vars, part.mock(s.vars));
+      if (res === '성공') { const vars = part.mock(s.vars); Object.assign(s.vars, vars); narrowed(vars); }
       else if (part.id === 'reservation_list' && res === '대상 없음') Object.assign(s.vars, { reservations: [], reservation_count: 0 });
       return { port: res };
     }
@@ -445,8 +458,12 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       compactRich(s);
       if (spec.pick !== 'next') return { port: '다음' };
       // 시작 말에 항목 이름이 들어 있으면(「유산균 200개 발주」) 그 항목을 고른 것으로 — 흐름의 첫 목록 한 번만
-      const opener = s.opener?.flow === (s.stack[0]?.flow ?? flow.id) ? s.opener.text : '';
+      const mine = s.opener?.flow === (s.stack[0]?.flow ?? flow.id) ? s.opener : undefined;
       delete s.opener;
+      // 처음 말로 좁힌 조회의 결과면 다시 고르지 않는다(이중 적용) — 직접 입력 목록 · 처음 말을 쓰지 않은 조회는 그대로
+      const already = !!mine && spec.from === 'var' && (mine.narrowed ?? []).includes(spec.source);
+      if (already) tr(s, '목록', `원본 「${spec.source}」은 처음 말로 좁힌 조회 결과 → 미리 고르지 않음`);
+      const opener = mine && !already ? mine.text : '';
       const found = opener ? openerRow(spec, drawn.rows as Record<string, unknown>[], opener) : null;
       const pre = found && 'index' in found ? found : null;
       if (found && 'many' in found) {
@@ -973,6 +990,12 @@ function openerRow(spec: ListSpec, rows: Record<string, unknown>[], opener: stri
   if (!w) return null;
   // 맞는 낱말이 가장 많은 줄이 하나일 때만 고른다 — 여럿이면(「치킨」 주문 둘) 고르지 않고 후보로 묻는다
   return w.indexes.length === 1 ? { index: w.indexes[0], by: w.by.join(' · ') } : { many: w.indexes, name: '', words: w.by };
+}
+
+/** 값이 처음 말에서 왔는가 — 처음 말 그대로(sys_utterance)이거나 처음 말 안의 낱말(슬롯 값 「치킨」). 두 글자 이상만 본다(동의어로 바뀐 슬롯 값은 부르는 쪽이 엔터티 대표값으로 본다) */
+function fromOpener(value: string, opener: string): boolean {
+  const v = flat(value), o = flat(opener);
+  return v.length >= 2 && !!o && (o.includes(v) || v.includes(o));
 }
 
 /** 목록 항목을 말로 고를 때 견줄 값 — 이미지 · 링크를 뺀 칸과 코드 값을 바꾼 글자({칸}_label) */
