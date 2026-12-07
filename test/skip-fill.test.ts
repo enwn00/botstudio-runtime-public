@@ -185,3 +185,13 @@ test('보기와 맞는 말에 하던 조건과 다른 값이 섞이면 버리지
   assert.equal(fill.t.botTexts().at(-1), DONE, fill.t.raw());
 });
 
+test('보기 대기 중 슬롯 값만 말하면 넣은 조건을 말하고 하던 보기로 돌아온다, 하던 값과 다르면 다시 볼지 묻는다(QA T8)', async () => {
+  const filled = await run(coatBot(), ['코트 주문할래요', '라지']);
+  assert.equal(filled.vars.size, 'L');
+  const texts = filled.t.botTexts();
+  assert.match(texts.at(-2)!, /^말씀하신 「L」[을를] 조건에 넣었어요\.$/, filled.t.raw());
+  assert.equal(texts.at(-1), '이어서 골라 주세요.');
+  const changed = await run(coatBot(), ['코트 미디엄 사이즈 주문할래요', '라지']);
+  assert.equal(changed.vars.size, 'M');
+  assert.equal(changed.t.botTexts().at(-1), '「L」로 「코트 주문」을 처음부터 다시 볼까요?', changed.t.raw());
+});

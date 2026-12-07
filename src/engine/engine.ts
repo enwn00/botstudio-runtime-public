@@ -14,7 +14,7 @@ import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
-import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, rowByWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
+import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, rowByWords, rowsByWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
@@ -819,8 +819,18 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
     const rows = m.items as Record<string, unknown>[];
     // 항목 이름 — 말풍선에 쓸 칸(echoField) 값. 정확 일치 · 품기(맞는 항목이 하나일 때만)
     const names: ChoiceOption[] = rows.map((r) => ({ label: String(r?.[spec.echoField] ?? '') }));
-    const hit = matchOption(names, said.text);
+    const found = matchOption(names, said.text);
+    // 정확히 같은 이름이 여러 줄이면(「판교점」 둘) 첫 줄로 고르지 않고 여러 줄과 맞은 것으로 본다
+    const twins = found && found.how !== 'many' ? names.flatMap((x, i) => (flat(x.label) === flat(names[found.index].label) ? [i] : [])) : [];
+    const hit: typeof found = twins.length > 1 ? { how: 'many', indexes: twins } : found;
     if (hit && hit.how !== 'many') { tr(s, '목록', `항목 이름 「${names[hit.index].label}」 → ${hit.index + 1}번째`); await pickItem(s, w.m, hit.index, true); return true; }
+    if (hit) {
+      // 같은 이름이 여러 줄(「오순례」 둘) — 어느 줄인지 말로는 못 고르니 까닭을 말하고 눌러 고르게 한다
+      const name = names[hit.indexes[0]].label, same = new Set(hit.indexes.map((i) => names[i].label)).size === 1;
+      tr(s, '목록', `항목 이름이 여러 줄과 맞음(${hit.indexes.map((i) => i + 1).join(' · ')}번째)`);
+      say(s, 'bot', same ? `「${name}」${iga(name)} 목록에 ${hit.indexes.length}건 있어요. 위 목록에서 맞는 줄을 눌러 골라 주세요.` : `말씀하신 것과 맞는 줄이 ${hit.indexes.length}건이에요. 위 목록에서 맞는 줄을 눌러 골라 주세요.`, { via: '목록 · 여러 줄과 맞음' });
+      return true;
+    }
     const k = hit ? null : ordinal(said.text, names.some((x) => /^\d+$/.test(flat(x.label))));
     if (k != null) {
       const j = ordinalIndex(k, rows.length);
@@ -831,8 +841,14 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
     }
     if (short) { tr(s, '목록', `짧은 대답 「${text}」 → 하던 단계로`); resumePending(s); return true; }
     // 항목 값의 일부 — 글자 칸 여러 개의 낱말과 견줘 맞는 항목이 하나면 고른다(물음꼴은 새 문의로)
-    const byWords = hit || isQuestion(text) ? null : rowByWords(said.text, rows.map((r) => rowTexts(spec, r)));
-    if (byWords) { tr(s, '목록', `항목 낱말 「${byWords.by.join(' · ')}」 → ${byWords.index + 1}번째`); await pickItem(s, w.m, byWords.index, true); return true; }
+    const byWords = hit || isQuestion(text) ? null : rowsByWords(said.text, rows.map((r) => rowTexts(spec, r)));
+    if (byWords?.indexes.length === 1) { const i = byWords.indexes[0]; tr(s, '목록', `항목 낱말 「${byWords.by.join(' · ')}」 → ${i + 1}번째`); await pickItem(s, w.m, i, true); return true; }
+    if (byWords?.every) {
+      // 같은 낱말이 여러 줄에 똑같이 맞음(같은 이름 두 줄) — 말로는 못 고르니 까닭을 말하고 눌러 고르게 한다
+      tr(s, '목록', `항목 낱말 「${byWords.by.join(' · ')}」 · 여러 줄과 맞음(${byWords.indexes.map((i) => i + 1).join(' · ')}번째)`);
+      say(s, 'bot', `말씀하신 ${byWords.by.map((x) => `「${x}」`).join(' · ')}${wagwa(byWords.by[byWords.by.length - 1])} 맞는 줄이 ${byWords.indexes.length}건이에요. 위 목록에서 맞는 줄을 눌러 골라 주세요.`, { via: '목록 · 여러 줄과 맞음' });
+      return true;
+    }
     return false;
   }
   // 입력 폼 — 「말로 보내기」가 켜져 있으면 「네 보내 주세요」로 낸다(검사는 [확인]을 누른 것과 같음 — 빈 칸 · 오류가 있으면 폼을 다시 붙인다)
@@ -1183,11 +1199,20 @@ export async function userText(s: Session, raw: string) {
       const slotEnts = c.ents.filter((g) => c.it.slots.some((slot) => slot.entity === g.entity));
       if (slotEnts.length && !tokens(text, bot.entities).length) {
         // 슬롯 값만 말함(주문번호만 침) — 빈 슬롯을 채우고, 버튼 대기의 「그 외 먼저」가 켜져 있으면 그 외로(물음꼴 제외)
+        const changed = w.type !== 'form' ? slotConflict(s, bot, w.flow, slotEnts) : null;
+        if (changed) { askRestart(s, w, changed, text); return; }
+        const filled = slotEnts.filter((x) => { const slot = c.it.slots.find((sl) => sl.entity === x.entity); return !!slot && !String(s.vars[slot.name] ?? '').trim(); }).map((x) => hideEntity(x.entity, x.value));
         const got = fillSlots(s, c.it, c.ents, true);
         const g = gOf(s, flowById(w.flow)!), n = w.type === 'choice' ? g.nodes.find((x) => x.id === w.node) : undefined;
         if (got && n?.cfg.elseFirst && !isQuestion(text) && edgeFrom(g, w.node, '그 외')) {
           tr(s, '보기', '같은 시나리오 · 슬롯만 채움 → 그 외 먼저');
           s.wait = null; await follow(s, w.flow, w.node, '그 외'); return;
+        }
+        if (got && filled.length) {
+          // 채운 것을 말해 둔다 — 다음 목록이 그 조건으로 줄어드는 까닭을 고객이 알게
+          const last = filled[filled.length - 1];
+          say(s, 'bot', `말씀하신 ${filled.map((x) => `「${x}」`).join(' · ')}${eulreul(last)} 조건에 넣었어요.`, { via: '같은 시나리오 · 슬롯만 채움' });
+          resumePending(s); return;
         }
       } else if (w.type !== 'form' && slotEnts.some((x) => { const slot = c.it.slots.find((sl) => sl.entity === x.entity)!; return String(s.vars[slot.name] ?? '') !== hideEntity(x.entity, x.value); })) {
         // 같은 시나리오를 지금과 다른 조건과 함께 다시 말함(버튼 · 목록 대기) — 새 조건으로 처음부터 다시 볼지 묻는다(하던 것을 말없이 버리지 않음).

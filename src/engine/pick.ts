@@ -182,17 +182,28 @@ function saidWords(said: string): string[] {
  * 맞은 낱말이 가장 많은 항목이 하나일 때만 고른다. 규칙만 쓴다 — 같은 말엔 늘 같은 결과
  */
 export function rowByWords(said: string, rows: string[][]): { index: number; by: string[] } | null {
+  const r = rowsByWords(said, rows);
+  return r && r.indexes.length === 1 ? { index: r.indexes[0], by: r.by } : null;
+}
+
+/**
+ * rowByWords 와 같이 보되, 가장 많이 맞는 줄이 여럿이면 그 줄 모두(같은 이름 두 줄 — 「오순례」 둘).
+ * every 는 말한 낱말이 모두 어느 줄엔가 있었는가 — 목록과 상관없는 말이 낱말 하나로 걸린 것과 가른다
+ */
+export function rowsByWords(said: string, rows: string[][]): { indexes: number[]; by: string[]; every: boolean } | null {
   const words = saidWords(said);
   if (!words.length || !rows.length) return null;
   const rowWords = rows.map((values) => values.flatMap(rowWordsOf));
   const got = rows.map(() => [] as string[]);
+  let every = true;
   for (const w of words) {
     const hit = rowWords.flatMap((rw, i) => (rw.some((x) => x.includes(w)) ? [i] : []));
+    if (!hit.length) every = false;
     if (!hit.length || (rows.length > 1 && hit.length === rows.length)) continue;
     hit.forEach((i) => got[i].push(w));
   }
   const best = Math.max(...got.map((x) => x.length));
   if (!best) return null;
   const top = got.flatMap((x, i) => (x.length === best ? [i] : []));
-  return top.length === 1 ? { index: top[0], by: got[top[0]] } : null;
+  return { indexes: top, by: got[top[0]], every };
 }
