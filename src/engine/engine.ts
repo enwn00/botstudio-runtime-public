@@ -1600,9 +1600,17 @@ export const ECHO_HIDDEN = '●●●●';
 export function echoMasked(text: string, entities: Entity[]): string {
   const hidden = entities.filter((e) => e.echoHide);
   if (!hidden.length) return text;
-  // 기본 엔터티(날짜 · 전화 …)도 함께 잡히므로 가림을 켠 엔터티의 자리만 가린다
+  // 기본 엔터티(날짜 · 기간 · 전화 …)도 함께 잡히므로 가림을 켠 엔터티의 자리만 가린다(4-DD3).
+  // 기본 날짜가 읽지 못하는 연도(「2026년」 · 「2026-12-01」)도 날짜로 보고 가리지 않는다 — 숫자 4자리 가림이 연도를 ●●●● 로 바꾸던 오탐(고칠목록 E-6)
   const ids = new Set(hidden.map((e) => e.id));
-  return extractEntities(text, hidden).filter((g) => ids.has(g.entity)).sort((a, b) => b.s - a.s).reduce((t, g) => t.slice(0, g.s) + ECHO_HIDDEN + t.slice(g.e), text);
+  return extractEntities(text, hidden).filter((g) => ids.has(g.entity) && !yearAt(text, g.s, g.e)).sort((a, b) => b.s - a.s).reduce((t, g) => t.slice(0, g.s) + ECHO_HIDDEN + t.slice(g.e), text);
+}
+
+/** text[s..e] 가 연도 자리인가 — 숫자 4자리 바로 뒤에 「년」이 오거나 「-12-01 · .12.1 · /12」처럼 월(일)이 이어진다 */
+function yearAt(text: string, s: number, e: number): boolean {
+  if (!/^(19|20)\d{2}$/.test(text.slice(s, e))) return false;
+  const after = text.slice(e);
+  return /^\s?년/.test(after) || /^[-./](0?[1-9]|1[0-2])(?![0-9])/.test(after);
 }
 
 /** 화면(디버그 변수 표 · 실행 기록)에 보일 변수 사본 — 마지막 발화의 가림 엔터티 값만 ●●●● 로. 변수 자체와 도구에 넘기는 값은 그대로 */
