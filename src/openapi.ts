@@ -110,9 +110,9 @@ export const openapi = {
       },
       BotCard: {
         type: 'object',
-        required: ['id', 'name', 'channels'],
+        required: ['id', 'name', 'channels', 'public'],
         additionalProperties: false,
-        properties: { id: text, name: text, channels: { type: 'array', items: text } },
+        properties: { id: text, name: text, channels: { type: 'array', items: text }, public: { type: 'boolean', description: '고객에게 내놓은 봇(「웹 채팅」 채널이 있음). false 면 사내용이라 고객 목록에서 뺀다' } },
       },
       BotInfo: {
         type: 'object',

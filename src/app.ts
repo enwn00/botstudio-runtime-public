@@ -29,6 +29,9 @@ import { Conflict, type Store } from './store/store.ts';
 import { readTurn, statusOf, turnRoute, TurnMetrics, type TurnLog } from './turn-log.ts';
 import { StageTimer, withTimer } from './timing.ts';
 
+/** 고객에게 내놓는 채널 — 이 채널이 있는 봇만 고객 목록에 보인다 */
+const WEB_CHANNEL = '웹 채팅';
+
 export interface AppOptions {
   store: Store;
   /** 설계 서비스와 나눠 가진 비밀. 내부 API 는 이 값이 X-Internal-Secret 헤더에 있어야 받는다 */
@@ -644,10 +647,12 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     // 이 API 의 계약 문서 — 응답 모양을 이 문서의 스키마로 검사하는 테스트가 있어 코드와 따로 놀지 않는다(openapi.ts)
     v1.get('/openapi.json', async () => openapi);
 
-    // 대화할 수 있는 봇 — 지금 릴리스에 흐름이 하나라도 있는 봇
+    // 대화할 수 있는 봇 — 지금 릴리스에 흐름이 하나라도 있는 봇. 순서는 관리자 목록과 같게(봇을 만든 때 → id).
+    // public: 고객에게 내놓은 봇 — 「웹 채팅」 채널이 있는 봇. 사내 채널(MS Teams 등)에만 붙인 봇은 false 라 고객 목록에서 뺀다
     v1.get('/bots', async () => (await store.currentReleases())
       .filter((s) => s.flows.length > 0)
-      .map((s) => ({ id: s.botId, name: s.name, channels: s.channels })));
+      .sort((a, b) => (a.botCreatedAt ?? '').localeCompare(b.botCreatedAt ?? '') || (a.botId < b.botId ? -1 : a.botId > b.botId ? 1 : 0))
+      .map((s) => ({ id: s.botId, name: s.name, channels: s.channels, public: s.channels.includes(WEB_CHANNEL) })));
 
     v1.get<{ Params: { botId: string } }>('/bots/:botId', async (request, reply) => {
       const snapshot = await store.currentRelease(request.params.botId);

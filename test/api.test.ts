@@ -81,7 +81,16 @@ test('봇 목록에는 지금 릴리스에 흐름이 있는 봇만 나온다', a
   const response = await app.inject({ method: 'GET', url: '/v1/bots' });
 
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.json(), [{ id: 'b1', name: '공유오피스 고객센터', channels: ['웹 채팅', '카카오톡'] }]);
+  assert.deepEqual(response.json(), [{ id: 'b1', name: '공유오피스 고객센터', channels: ['웹 채팅', '카카오톡'], public: true }]);
+});
+
+test('봇 목록은 관리자처럼 봇을 만든 차례로 놓고, 웹 채팅이 없는 사내 봇은 public 이 false 다', async () => {
+  const { app, put } = await serve({ ...fixture(), botCreatedAt: '2026-11-02T00:00:00+09:00' });
+  await put({ ...fixture(), botId: 'z_team', name: '사내 IT', channels: ['MS Teams'], botCreatedAt: '2026-11-01T00:00:00+09:00' });
+
+  const list = (await app.inject({ method: 'GET', url: '/v1/bots' })).json() as { id: string; public: boolean }[];
+
+  assert.deepEqual(list.map((b) => [b.id, b.public]), [['z_team', false], ['b1', true]]);
 });
 
 test('봇을 내리면 목록에서 빠지고 새 대화를 시작할 수 없다', async () => {
