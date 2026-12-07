@@ -231,6 +231,20 @@ test('같은 폼을 다시 열면 앞에서 낸 값은 칸에 채우지 않는�
   assert.deepEqual(formOf().values, { dept: '영업' }, '그 뒤 대화에서 바뀐 값은 미리 채운다');
 });
 
+test('폼 대기 중 「그냥 안 할래요 · 그만할게요」는 [나가기]와 같다, 물음 · 다른 말은 그대로(시연 요청 21)', async () => {
+  for (const said of ['그냥 안 할래요', '그만할게요', '취소할게요']) {
+    const { t, formOf } = await formTalk([field({})]);
+    await t.say(said);
+    const f = formOf();
+    assert.equal(f.done, true, said);
+    assert.equal(f.closedBy, 'exit', said);
+    assert.equal(t.view().wait, null, said);
+  }
+  const ask = await formTalk([field({})]);
+  await ask.t.say('그만두면 어떻게 되나요?');
+  assert.equal(ask.formOf().done, false, '물음꼴은 나가지 않는다');
+});
+
 test('인증 설정 — 횟수 · 다시 받기 간격을 항목마다, 남은 횟수 · 기다릴 초를 화면에 보낸다', async () => {
   const { t, formOf } = await formTalk([field({ key: 'phone', label: '휴대폰', type: 'phone_verify', verify: { tries: 5, resendSec: 30, ttlMin: 1 } })]);
   await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' });

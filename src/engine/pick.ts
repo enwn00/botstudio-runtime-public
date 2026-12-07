@@ -171,6 +171,13 @@ export function submitAnswer(text: string): boolean {
   return shortAnswer(text) === 'yes' || /^(네|넵|예|응|좋아요)*(이대로|그대로)?(보내|제출해|접수해|신청해|등록해)(주세요|줘요|줘|요|주시면돼요)?$/.test(f);
 }
 
+/** 폼을 그만두는 말 — 「(그냥) 안 할래요 · 그만할게요 · 취소할게요 · 나갈게요」. 폼을 기다리는 중에만 쓴다(말 전체가 이 꼴일 때만) */
+export function exitAnswer(text: string): boolean {
+  const f = flat(String(text).replace(/[.,!?~…]/g, ''));
+  if (!f || f.length > 16) return false;
+  return /^(그냥|이제|저)?(안할(래요|게요|래|게)|안해요|그만(할래요|할게요|둘래요|둘게요|할래|할게|하기|요)?|취소(할래요|할게요|해주세요|해줘요|해줘|요)?|나갈(래요|게요)|나가기|나갈래|안하고싶어요)$/.test(f);
+}
+
 /** 물음꼴 — 물음표, 또는 「나요 · 까요 · 인가요 · 뭐예요 · 얼마」로 끝남. 「그 외 먼저」가 켜져 있어도 물음꼴은 지금처럼 답한다 */
 export const isQuestion = (text: string): boolean => {
   const t = String(text).trim();

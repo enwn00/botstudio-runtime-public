@@ -14,7 +14,7 @@ import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
-import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, rowByWords, rowsByWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
+import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, rowByWords, rowsByWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
@@ -867,6 +867,15 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       return true;
     }
     return false;
+  }
+  // 입력 폼 — 「그만할게요 · 안 할래요」는 [나가기]를 누른 것과 같다(말풍선은 고객이 한 말 그대로)
+  if (w.type === 'form' && exitAnswer(text)) {
+    const m = s.msgs[w.m];
+    if (m && !m.done && formNodeOf(s, m)) {
+      tr(s, '폼', `그만두는 말 「${text}」 → 나가기`);
+      closeForm(m, 'exit'); s.wait = null; await follow(s, m.flow!, m.node!, '나가기');
+      return true;
+    }
   }
   // 입력 폼 — 「말로 보내기」가 켜져 있으면 「네 보내 주세요」로 낸다(검사는 [확인]을 누른 것과 같음 — 빈 칸 · 오류가 있으면 폼을 다시 붙인다)
   if (w.type === 'form' && submitAnswer(text)) {

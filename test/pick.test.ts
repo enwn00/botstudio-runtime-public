@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, serve, talk } from './helpers.ts';
-import { isQuestion, matchOption, ordinal, ordinalIndex, shortAnswer, submitAnswer, tidy, type ChoiceOption } from '../src/engine/pick.ts';
+import { isQuestion, matchOption, ordinal, ordinalIndex, shortAnswer, exitAnswer, submitAnswer, tidy, type ChoiceOption } from '../src/engine/pick.ts';
 import type { Snapshot } from '../src/snapshot.ts';
 
 const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
@@ -44,6 +44,9 @@ test('짧은 대답 · 물음꼴', () => {
   for (const t of ['네', '넵', '네 진행해 주세요', '이대로 신청해 주세요', '좋아요']) assert.equal(shortAnswer(t), 'yes', t);
   for (const t of ['아니요', '다음에 할게요', '나중에요', '괜찮아요', '됐어요']) assert.equal(shortAnswer(t), 'no', t);
   for (const t of ['판매량이요', '네 그런데 수수료는 얼마나 드나요 알려 주세요']) assert.equal(shortAnswer(t), null, t);
+  // 폼을 그만두는 말(시연 요청 21)
+  for (const t of ['그냥 안 할래요', '그만할게요', '안 할게요', '취소해 주세요', '나갈게요', '그만']) assert.ok(exitAnswer(t), t);
+  for (const t of ['그만두면 어떻게 돼요', '취소 수수료 있어요?', '안 해 본 건데요', '아니요']) assert.ok(!exitAnswer(t), t);
   // 부정만 남는 대답(시연 요청 22)
   for (const t of ['그거 말고요', '그건 아니고요', '이거 말고', '그거 빼고요']) assert.equal(shortAnswer(t), 'no', t);
   for (const t of ['카드 말고 계좌이체요', '그거 말고 다른 거요']) assert.equal(shortAnswer(t), null, t);
