@@ -2,6 +2,7 @@
 // 실행 서비스는 설계 서비스의 DB 를 읽지 않고 이 스냅샷만 본다. 모양은 botstudio-docker/docs/설계_MSA_전환.md 의 계약 1 과 같다.
 import { normalizeGraph } from './engine/graph.ts';
 import type { ApiTool, Bot, Entity, FlowKind, Graph, Slot } from './engine/types.ts';
+import { logoErrors } from './logo.ts';
 
 /** 지식 문서의 조각 하나 — 설계 서비스(KnowledgeChunker)가 제목 단위로 나눈 것. hash 가 같으면 내용이 같다 */
 export interface KnowledgeChunk { id: string; doc: string; heading: string; text: string; hash: string }
@@ -56,6 +57,7 @@ export function snapshotErrors(input: unknown, { preview = false }: { preview?: 
   if (!preview && (!Number.isInteger(input.release) || (input.release as number) < 1)) errors.push('release 는 1 이상의 정수여야 합니다.');
   if (!isText(input.name) || !input.name.trim()) errors.push('name(봇 이름)이 비어 있습니다.');
   if (!isObject(input.skin)) errors.push('skin 이 없습니다.');
+  else errors.push(...logoErrors(input.skin));
   if (!isObject(input.intro) || typeof input.intro.use !== 'boolean' || !Array.isArray(input.intro.menus)) errors.push('intro 의 모양이 맞지 않습니다(use · menus).');
   else if (input.intro.guide !== undefined && !isGuide(input.intro.guide)) errors.push('intro.guide 의 모양이 맞지 않습니다(use · title · flow · ask · resume).');
   const nlu = input.nlu;

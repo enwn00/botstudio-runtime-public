@@ -41,6 +41,14 @@ export const openapi = {
         responses: { 200: json(ref('BotInfo'), '이름 · 릴리스 · 스킨 · 인트로'), 404: error('이 주소의 챗봇이 없다'), 429: tooMany },
       },
     },
+    '/v1/bots/{botId}/logo': {
+      get: {
+        summary: '봇 로고 그림',
+        description: 'png · jpg · webp 그대로. ?v= 가 지금 로고의 해시와 같으면 1년 동안 두고 쓴다(immutable). nosniff · sandbox CSP',
+        parameters: [{ name: 'botId', in: 'path', required: true, schema: text }, { name: 'v', in: 'query', required: false, schema: text }],
+        responses: { 200: { description: '그림', content: { 'image/png': {}, 'image/jpeg': {}, 'image/webp': {} } }, 404: error('봇이 없거나 로고가 없다'), 429: tooMany },
+      },
+    },
     '/v1/bots/{botId}/sessions': {
       post: {
         summary: '대화 시작',
@@ -116,13 +124,20 @@ export const openapi = {
       },
       BotInfo: {
         type: 'object',
-        required: ['id', 'name', 'release', 'skin', 'intro', 'docs', 'handoffMock'],
+        required: ['id', 'name', 'release', 'skin', 'logo', 'intro', 'docs', 'handoffMock'],
         additionalProperties: false,
         properties: {
           id: text,
           name: text,
           release: { type: 'integer', description: '지금 고객에게 나가는 릴리스 번호' },
-          skin: { type: 'object', description: '채팅창의 색 · 둥글기 · 글자 크기' },
+          skin: { type: 'object', description: '채팅창의 색 · 둥글기 · 글자 크기(로고 그림은 빠져 있다)' },
+          logo: {
+            description: '봇 로고. 없으면 null — 화면은 봇 얼굴 + 봇 이름을 보인다',
+            oneOf: [
+              { type: 'null' },
+              { type: 'object', required: ['url', 'width', 'height'], additionalProperties: false, properties: { url: { ...text, description: '그림 주소(/runtime/v1/bots/{botId}/logo?v=해시). 로고가 바뀌면 주소도 바뀐다' }, width: { type: 'integer', minimum: 1 }, height: { type: 'integer', minimum: 1 } } },
+            ],
+          },
           intro: ref('Intro'),
           notice: { ...text, description: '화면 맨 위에 띄울 안내(공개 데모용). 설정했을 때만 있다' },
           docs: { type: 'integer', minimum: 0, description: '공개된 지식 문서 수. 0 이면 「문서에서 찾아 답해요」 안내를 뺀다' },

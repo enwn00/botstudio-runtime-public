@@ -49,13 +49,13 @@ test('주소와 본문의 릴리스가 다르면 422 로 거절한다', async ()
   assert.equal(response.json().message, '주소의 봇 · 릴리스와 본문의 botId · release 가 다릅니다.');
 });
 
-test('채팅창용 봇 정보에는 이름 · 스킨 · 인트로 · 공개 문서 수 · 상담사 흉내 여부만 있고 그래프와 인텐트는 없다', async () => {
+test('채팅창용 봇 정보에는 이름 · 스킨 · 로고 · 인트로 · 공개 문서 수 · 상담사 흉내 여부만 있고 그래프와 인텐트는 없다', async () => {
   const { app } = await serve();
 
   const response = await app.inject({ method: 'GET', url: '/v1/bots/b1' });
 
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(Object.keys(response.json()), ['id', 'name', 'release', 'skin', 'intro', 'docs', 'handoffMock']);
+  assert.deepEqual(Object.keys(response.json()), ['id', 'name', 'release', 'skin', 'logo', 'intro', 'docs', 'handoffMock']);
   assert.equal(response.json().name, '공유오피스 고객센터');
   assert.equal(response.json().docs, fixture().knowledge?.docs.length ?? 0);
   assert.equal(response.json().handoffMock, true);
