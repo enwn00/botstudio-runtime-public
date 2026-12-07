@@ -204,6 +204,11 @@ export class AiRuns {
     this.options = options;
   }
 
+  /** 새 실행에 붙는 한도 — 실행 기록의 limits 와 같은 값 */
+  limits(): AiLimits {
+    return this.options.limits ?? AI_LIMITS;
+  }
+
   /**
    * 실행을 시작하고 바로 id 를 돌려준다. 한 봇에 도는 실행은 하나 — 확인을 기다리는 실행이 있으면 닫고(cancelled) 시작한다.
    * agent 는 만들기 도구가 부를 설계 서비스의 도구 경로와 그 차례에만 쓰는 토큰(AIB-26). 없으면 계획 도구만 쓴다.
@@ -215,7 +220,7 @@ export class AiRuns {
     const slot = { botId, ctrl: new AbortController(), done: Promise.resolve() };
     this.running.set(id, slot);
     let state: AiRunState = {
-      mode, prompt, phase: 'planning', waitingFor: null, plan: null, stop: null, usage: emptyUsage(), limits: this.options.limits ?? AI_LIMITS,
+      mode, prompt, phase: 'planning', waitingFor: null, plan: null, stop: null, usage: emptyUsage(), limits: this.limits(),
       calls: 0, toolRounds: 0, messages: [{ role: 'user', content: withMaterials(prompt, materials) }], events: [], lastSeq: 0, report: null, made: emptyMade(), mockAt: 0,
     };
     state = pushEvent(state, { type: 'user', kind: 'prompt', text: prompt, materials });

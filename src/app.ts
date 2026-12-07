@@ -302,7 +302,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     // AI 봇 만들기 — 지금 쓸 수 있는 모드의 재료(Ollama 켜짐)와, 키가 실려 왔는지(끝 4자리만). 키는 담아 두지 않는다
     internal.get('/ai-builder/status', async (request) => {
       const key = aiKeyOf(request);
-      return { ollama: await probeOllama(), key: { received: key !== '', last4: last4(key) } };
+      return { ollama: await probeOllama(), key: { received: key !== '', last4: last4(key) }, limits: aiRuns.limits() };
     });
 
     // AI 봇 만들기 실행 — 시작하면 id 를 바로 돌려주고 뒤에서 돈다. 진행 · 결과는 실행 기록의 진행 줄로 읽는다(30일 뒤 지움)
