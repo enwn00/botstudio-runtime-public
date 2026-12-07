@@ -165,17 +165,33 @@ export function maskForModel(text: string): string {
 /** 출처 표시 줄 — 「출처: …」 · 「자료 출처: …」 · 「Source: …」(줄 머리, 글머리표 허용) */
 const SOURCE_LINE = /^\s*(?:[-*·•]\s*)?(?:출처|자료\s*출처|참고\s*자료|source)\s*[:：]/i;
 
+/** 출처 줄에 이어 붙는 안내 줄 — 「공개된 홈페이지로 만든 … 회사와 관계없음」 같은 비공식 자료 안내 */
+const NOTICE_LINE = /관계\s*(?:없|이\s*없)|무관|비공식|공개된\s*(?:자료|홈페이지|정보|문서)/;
+
 /**
- * 문서 답 본문에서 출처 줄을 뺀다(고칠목록 E-8) — 근거는 답 아래 근거 표시(sources)로만 보인다.
- * 출처 줄 뒤에 짧은 꼬리말(두 줄 · 200자 이하, 「비공식 자료 · 회사와 관계없음」 같은 문서 끝 안내)만 남으면 함께 뺀다.
- * 그 뒤에 본문이 더 있으면 출처 줄만 뺀다. 빼고 나서 남는 것이 없으면 원문 그대로
+ * 문서 답 본문에서 출처 줄을 뺀다(고칠목록 E-8 · G-1) — 근거는 답 아래 근거 표시(sources)로만 보인다.
+ * - 본문 뒤의 출처 줄: 그 뒤에 짧은 꼬리말(두 줄 · 200자 이하)만 남으면 함께 뺀다
+ * - 그 밖(맨 앞 머리말 · 본문 가운데): 출처 줄과 바로 이어지는 안내 줄(「… 회사와 관계없음」)만 빼고 본문은 남긴다
+ * 빼고 나서 남는 것이 없으면 원문 그대로
  */
 export function dropSourceLines(text: string): string {
   const lines = text.split('\n');
   const at = lines.findIndex((l) => SOURCE_LINE.test(l));
   if (at < 0) return text;
+  const head = lines.slice(0, at).every((l) => !l.trim());
   const rest = lines.slice(at + 1).filter((l) => l.trim());
-  const tail = rest.length <= 2 && rest.join('').length <= 200;
-  const out = (tail ? lines.slice(0, at) : lines.filter((l) => !SOURCE_LINE.test(l))).join('\n').replace(/\s+$/, '');
+  const tail = !head && rest.length <= 2 && rest.join('').length <= 200;
+  const keep: string[] = [];
+  if (tail) keep.push(...lines.slice(0, at));
+  else {
+    let after = false;
+    for (const l of lines) {
+      if (SOURCE_LINE.test(l)) { after = true; continue; }
+      if (after && l.trim() && l.length <= 200 && NOTICE_LINE.test(l)) continue;
+      if (l.trim()) after = false;
+      keep.push(l);
+    }
+  }
+  const out = keep.join('\n').replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '');
   return out.trim() ? out : text;
 }
