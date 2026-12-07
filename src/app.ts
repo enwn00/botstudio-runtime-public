@@ -14,13 +14,14 @@ import { IDV_PAGE_TEXT, IdvTxTable, idvPage, idvPageHeaders, newNonce } from './
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
-import { bodyShown, idvCheck, idvFinish, type IdvAnswer, probeAddress, probeOptions, takeRanNodes, type Session } from './engine/engine.ts';
+import { bodyShown, idvCheck, idvFinish, type IdvAnswer, probeAddress, probeOptions, takeRanNodes, takeWalked, type Session } from './engine/engine.ts';
 import { mediaTarget, openMedia, setMediaKey } from './fetch/media.ts';
 import { FetchError, setPrivateHosts } from './fetch/safe-fetch.ts';
 import { setWebHosts } from './fetch/page.ts';
 import { noNotifier, type Notifier } from './notify.ts';
 import { openapi } from './openapi.ts';
 import { PreviewSessions, type PreviewOptions } from './preview.ts';
+import { botTestSeed, contextOf, turnOf } from './bot-test.ts';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
 import { snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
 import { Conflict, type Store } from './store/store.ts';
@@ -363,11 +364,16 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const bot = toBot(body.snapshot as Snapshot);
       const from = typeof body.from === 'string' && body.from ? body.from : null;
       if (from && !bot.flows.some((f) => f.id === from)) return fail(reply, 422, `시작할 흐름 「${from}」이 스냅샷에 없습니다.`);
+      // 봇 테스트의 시작 변수 · 테스트 입력값 — sys_ 이름은 시스템 값이라 받지 않는다
+      const seeded = botTestSeed(body);
+      if ('errors' in seeded) return fail(reply, 422, seeded.errors[0], seeded.errors);
       const snapshot = body.snapshot as Snapshot;
       knowledge.warm(snapshot); // 인텐트 예시 · 보기 글 벡터 만들기 시작(기다리지 않음)
       // fetch: false — 읽기 전용 데모(설계 서비스가 붙인다). 웹 콘텐츠를 가져오지 않고 이미지 주소도 서명하지 않는다
-      const record = previews.create(bot, await startPreview(bot, from, toolResults, knowledgeOf(snapshot), body.fetch === false), snapshot);
-      return reply.code(201).send({ sessionId: record.id, ...view(bot, record.state, { debug: true }) });
+      const state = await startPreview(bot, from, toolResults, knowledgeOf(snapshot), body.fetch === false, seeded.seed);
+      const record = previews.create(bot, state, snapshot);
+      const turn = await turnOf(bot, state, null, knowledgeOf(snapshot), 0);
+      return reply.code(201).send({ sessionId: record.id, ...view(bot, record.state, { debug: true }), turn, context: contextOf(state) });
     });
 
     internal.post<{ Params: { sessionId: string } }>('/preview/sessions/:sessionId/input', async (request, reply) => {
@@ -380,18 +386,28 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       if (!record) return fail(reply, 404, '미리보기 대화가 끝났거나 오래되어 지워졌어요. 처음부터 다시 시작해 주세요.');
       if (record.busy) return fail(reply, 409, '앞의 입력을 아직 처리하고 있어요.');
       record.busy = true;
+      const traceFrom = record.state.trace.length;
+      let turn;
       try {
         // 시험 상황은 테스트 중에도 바꿀 수 있다 — 보낸 것이 있으면 이번 입력부터 쓴다
         if (body.toolResults !== undefined) record.state.toolResults = toolResults;
+        takeWalked(record.state); // 앞 턴이 실패(409)로 끝나 남은 지나간 노드를 버린다
         await apply(record.bot, record.state, input, knowledgeOf(record.snapshot, record.state));
         noteIdv(input, record.state, 'preview', record.id);
+        turn = await turnOf(record.bot, record.state, input, knowledgeOf(record.snapshot), traceFrom);
       } catch (error) {
         if (error instanceof NotApplicable) return fail(reply, 409, error.message);
         throw error;
       } finally {
         record.busy = false;
       }
-      return view(record.bot, record.state, { debug: true });
+      return { ...view(record.bot, record.state, { debug: true }), turn, context: contextOf(record.state) };
+    });
+
+    // 봇 테스트 창을 닫았을 때 — 미리보기 대화를 바로 지운다(없으면 이미 지워진 것이라 그대로 204)
+    internal.delete<{ Params: { sessionId: string } }>('/preview/sessions/:sessionId', async (request, reply) => {
+      previews.delete(request.params.sessionId);
+      return reply.code(204).send();
     });
 
     // 노드 하나의 미리보기 — 목록 · 웹 콘텐츠 설정 창. 저장하기 전의 설정과 시험 값으로 고객에게 보일 메시지를 돌려준다

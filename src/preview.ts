@@ -47,6 +47,9 @@ export class PreviewSessions {
     return record;
   }
 
+  /** 봇 테스트 창을 닫았을 때 — 있었으면 참 */
+  delete(id: string): boolean { return this.records.delete(id); }
+
   get size(): number { return this.records.size; }
 
   private sweep(): void {

@@ -148,11 +148,12 @@ export function start(bot: Bot, useIntro: boolean, knowledge: Knowledge): Promis
  * 미리보기 대화를 시작한다. 관리자 테스트 탭처럼 인트로 없이 「시작 인사」 흐름(또는 고른 흐름)부터 돌린다. 시험 상황(toolResults)은 도구가 돌려줄 결과다.
  * offline 이면 바깥 가져오기를 하지 않는다(읽기 전용 데모 — 로그인하지 않은 방문자가 고른 주소를 서버가 가져오지 않게)
  */
-export function startPreview(bot: Bot, from: string | null, toolResults: Record<string, string>, knowledge: Knowledge, offline = false): Promise<Session> {
+/** seed 는 봇 테스트의 시작 변수 · 테스트 입력값(bot-test.ts botTestSeed) */
+export function startPreview(bot: Bot, from: string | null, toolResults: Record<string, string>, knowledge: Knowledge, offline = false, seed: Record<string, string> = {}): Promise<Session> {
   return withBot(bot, async () => {
     const s = newSession('test', 'draft', { ...toolResults });
     if (offline) s.offline = true;
-    await sessStart(s, from);
+    await sessStart(s, from, seed);
     return s;
   }, knowledge);
 }

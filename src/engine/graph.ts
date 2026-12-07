@@ -175,7 +175,7 @@ export function simpleWelcome(text: string): Graph {
   return b.g;
 }
 
-export interface NewFlowPayload { id: string; name: string; kind: FlowKind; active: boolean; graph: Graph; live?: { ver: number; graph: Graph } }
+export interface NewFlowPayload { id: string; name: string; kind: FlowKind; active: boolean; archived?: boolean; graph: Graph; live?: { ver: number; graph: Graph } }
 
 /** 새 봇의 기본 흐름 3개(시작 인사 · 못 알아들었을 때 · 상담사 연결) — 처음부터 v1 로 공개된 상태. 종류 값(kind)은 '폴백' 그대로다. */
 export function systemFlowPayloads(welcomeText: string): NewFlowPayload[] {

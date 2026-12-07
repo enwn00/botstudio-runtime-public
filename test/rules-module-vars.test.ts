@@ -41,3 +41,19 @@ test('모듈 바깥 변수 — 부르는 쪽도 모듈이면 그 바깥 변수�
   const loop = flowOf('m', '모듈', [...mod.graph.nodes, node('mloop', 'module', { module: 'mid' })]);
   assert.doesNotThrow(() => allVars(loop, botOf([loop, mid, top])));
 });
+
+test('넘어오는 흐름의 변수도 바깥 변수 — 넘어오는 곳이 모두 만들면 문제 없음, 일부만 만들면 「넘어오면 없습니다」 경고', () => {
+  /** 상담사 연결처럼 다른 흐름이 넘어와 member_no 를 넘기는 흐름 */
+  const desk = flowOf('H', '상담사', [node('Hs', 'start', { event: '' }), node('Hh', 'handoff', { message: '연결', pass: ['member_no'] })]);
+  const jumper = (id: string, makes: boolean) => flowOf(id, '일반', [node(`${id}s`, 'start', { intent: '' }), ...(makes ? [node(`${id}set`, 'set', { key: 'member_no', value: '1' })] : []), node(`${id}j`, 'jump', { flow: 'H' })]);
+  const deskTexts = (bot: Bot) => problems(desk, bot).map((p) => `${p.level}:${p.text}`).filter((x) => x.includes('member_no'));
+
+  const all = botOf([desk, jumper('A', true), jumper('B', true)]);
+  assert.deepEqual(allVars(desk, all).member_no.outer, { flows: ['A', 'B'], missing: [], jump: true });
+  assert.deepEqual(deskTexts(all), []);
+
+  const some = deskTexts(botOf([desk, jumper('A', true), jumper('B', false)]));
+  assert.ok(some.length === 1 && some[0].startsWith('warn:') && some[0].includes('「B」에서 넘어오면 없습니다'), some.join(' / '));
+  // 넘어오는 곳이 없으면 지금처럼 다른 흐름에서 만든다는 안내
+  assert.equal(allVars(desk, botOf([desk])).member_no, undefined);
+});
