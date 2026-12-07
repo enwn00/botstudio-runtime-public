@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import type { ClassifyResult, Input, PreviewView } from '../src/conversation.ts';
 import type { Snapshot } from '../src/snapshot.ts';
+import type { TestContext, Turn } from '../src/bot-test.ts';
 import { SECRET, dayAfter, fixture, serve, shownCode } from './helpers.ts';
 
 const headers = { 'x-internal-secret': SECRET };
@@ -137,4 +138,78 @@ test('미리보기도 내부 비밀이 있어야 받고, 모양이 틀리거나 
 
   const tooMany = await app.inject({ method: 'POST', url: '/internal/preview/classify', headers, payload: { snapshot: draft(), texts: Array(101).fill('안녕') } });
   assert.equal(tooMany.statusCode, 422);
+});
+
+/* ── 봇 테스트(흐름 지도 · 편집기 위쪽 막대의 「테스트 대화」) ── */
+type TestView = PreviewView & { turn: Turn; context: TestContext };
+
+test('봇 테스트는 시작 변수 · 테스트 입력값을 받아, 저장 변수와 시스템 값을 나눠 돌려준다', async () => {
+  const { app } = await serve();
+  const { started } = await startPreview(app, { snapshot: draft(), vars: { member_no: 'M-1', grade: 3 }, caller: '01012345678', customerId: 'C-9', startCode: 'event' });
+  const { context, turn } = started as unknown as TestView;
+
+  assert.deepEqual(context.saved, { member_no: 'M-1', grade: '3' });
+  const sys = Object.fromEntries(context.system.map((v) => [v.key, v.value]));
+  assert.equal(sys.sys_caller, '01012345678');
+  assert.equal(sys.sys_customer_id, 'C-9');
+  assert.equal(sys.sys_start_code, 'event');
+  assert.equal(sys.sys_channel, '웹 채팅');
+  assert.ok(context.system.every((v) => v.label && v.when), '시스템 값마다 이름과 「언제 정해지나」가 있다');
+  assert.match(context.note, /저장하거나 바꿀 수 없/);
+  assert.equal(turn.input, null, '대화를 열 때는 입력이 없다');
+  assert.equal(turn.path[0].type, 'start', '시작 인사 흐름의 시작 노드부터 지나간다');
+  assert.ok(turn.flows.length >= 1);
+});
+
+test('시작 변수에 sys_ 이름이나 틀린 이름을 넣으면 막는다', async () => {
+  const { app } = await serve();
+  const sys = await app.inject({ method: 'POST', url: '/internal/preview/sessions', headers, payload: { snapshot: draft(), vars: { sys_channel: '카카오톡' } } });
+  assert.equal(sys.statusCode, 422);
+  assert.match(sys.json().message, /sys_ 로 시작하는 이름은 시스템 값/);
+  const bad = await app.inject({ method: 'POST', url: '/internal/preview/sessions', headers, payload: { snapshot: draft(), vars: { 'Member No': '1' }, caller: 123 } });
+  assert.equal(bad.statusCode, 422);
+  assert.equal(bad.json().errors.length, 2);
+});
+
+test('턴마다 입력 · 낱말 · 인텐트 · 엔터티 · 말 모양 · 지나간 노드와 고른 출구를 돌려준다', async () => {
+  const { app } = await serve();
+  const { send } = await startPreview(app, { snapshot: draft() });
+
+  const changed = await send({ type: 'text', text: '예약 바꾸고 싶어요' }) as unknown as TestView;
+  assert.deepEqual(changed.turn.input, { type: 'text', text: '예약 바꾸고 싶어요' });
+  const nlu = changed.turn.nlu!;
+  assert.ok(nlu.tokens.length > 0);
+  assert.equal(nlu.intents[0].intent, '예약 변경');
+  assert.equal(nlu.result.kind, 'intent');
+  assert.equal(nlu.belowThreshold, false);
+  assert.ok(changed.turn.flows.includes('f_change'), '지나간 흐름에 예약 변경이 있다');
+  assert.ok(changed.turn.path.every((w) => w.flowName && w.title && w.port), '지나간 노드마다 흐름 이름 · 노드 이름 · 나간 출구가 있다');
+  assert.equal(changed.turn.path.at(-1)!.port, '기다림');
+  assert.ok(changed.turn.trace.length > 0 && changed.turn.trace.length < changed.debug.trace.length, '실행 기록은 이번 턴에 더해진 줄만');
+
+  const odd = await send({ type: 'text', text: '오늘 점심 뭐 먹지' }) as unknown as TestView;
+  assert.equal(odd.turn.nlu!.belowThreshold, true, '기준에 못 미치면 화면이 「예문 추가」를 띄울 수 있다');
+});
+
+test('보기를 누른 턴은 낱말 분석 없이 고른 출구가 남는다', async () => {
+  const { app } = await serve();
+  const { started, send } = await startPreview(app, { snapshot: draft() });
+  const menu = started.messages.find((m) => m.type === 'bot' && m.replies?.length);
+  assert.ok(menu && menu.type === 'bot');
+
+  const picked = await send({ type: 'choice', label: menu.replies![0] }) as unknown as TestView;
+  assert.equal(picked.turn.nlu, null);
+  assert.equal(picked.turn.path[0].port, menu.replies![0], '보기를 기다리던 노드가 고른 보기 출구로 나간다');
+});
+
+test('봇 테스트 창을 닫으면 미리보기 대화를 지운다', async () => {
+  const { app } = await serve();
+  const { started } = await startPreview(app, { snapshot: draft() });
+
+  const closed = await app.inject({ method: 'DELETE', url: `/internal/preview/sessions/${started.sessionId}`, headers });
+  assert.equal(closed.statusCode, 204);
+  const after = await app.inject({ method: 'POST', url: `/internal/preview/sessions/${started.sessionId}/input`, headers, payload: { input: { type: 'text', text: '안녕' } } });
+  assert.equal(after.statusCode, 404);
+  assert.equal((await app.inject({ method: 'DELETE', url: `/internal/preview/sessions/${started.sessionId}`, headers })).statusCode, 204, '이미 지운 것을 다시 닫아도 된다');
+  assert.equal((await app.inject({ method: 'DELETE', url: `/internal/preview/sessions/${started.sessionId}` })).statusCode, 401, '내부 비밀이 없으면 닫지 못한다');
 });

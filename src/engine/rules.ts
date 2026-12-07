@@ -18,6 +18,10 @@ export const SYS_VARS: Omit<VarInfo, 'from'>[] = [
   { key: 'sys_utterance', label: '마지막 발화', type: 'text' },
   { key: 'sys_channel', label: '채널', type: 'choice', options: ['웹 채팅', '카카오톡', 'MS Teams'] },
   { key: 'sys_today', label: '오늘 날짜', type: 'text' },
+  // 채널이 대화를 열 때 넘겨 주는 값 — 봇 테스트에서는 위쪽 막대의 테스트 입력값으로 넣는다. 넘겨 주지 않으면 비어 있다
+  { key: 'sys_caller', label: '발신 번호', type: 'text' },
+  { key: 'sys_customer_id', label: '고객 식별값', type: 'text' },
+  { key: 'sys_start_code', label: '시작 코드', type: 'text' },
 ];
 
 type Produced = Omit<VarInfo, 'from' | 'sys'>;

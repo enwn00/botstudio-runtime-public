@@ -185,6 +185,27 @@ export function takeRanNodes(s: Session): NodeType[] {
   ranNodes.delete(s);
   return got ? [...got] : [];
 }
+
+/**
+ * 이번 턴에 지나간 노드와 나간 출구 — 봇 테스트의 분석 로그(지나간 노드 · 고른 분기)와 흐름 지도의 불 켜기에 쓴다.
+ * port 는 나간 출구 이름이고, 흐름이 바뀐 곳은 「부름」 · 「넘어감」, 멈춘 곳은 「기다림」 · 「끝」이다. 모듈에서 돌아오면 부른 노드를 그 결과 출구로 한 번 더 적는다.
+ * ranNodes 와 같이 대화 상태에는 넣지 않고 세션 객체를 열쇠로 따로 든다. takeWalked 로 꺼내며 비운다
+ */
+export interface Walk { flow: string; node: string; type: NodeType; title: string; port?: string }
+const walked = new WeakMap<Session, Walk[]>();
+const walk = (s: Session, flow: Flow, n: GNode, port?: string) => {
+  (walked.get(s) ?? walked.set(s, []).get(s)!).push({ flow: flow.id, node: n.id, type: n.type, title: n.title, ...(port ? { port } : {}) });
+};
+/** 지금 노드(맨 끝에 적은 것)의 나간 출구를 적는다 — 이미 적었으면 두지 않는다 */
+const walkedOut = (s: Session, port: string) => {
+  const last = walked.get(s)?.at(-1);
+  if (last && last.port === undefined) last.port = port;
+};
+export function takeWalked(s: Session): Walk[] {
+  const got = walked.get(s);
+  walked.delete(s);
+  return got ?? [];
+}
 const fill = (s: Session, t: unknown) => String(t || '').replace(/\{([a-z_][a-z0-9_]*)\}/g, (_m, k: string) => {
   const v = s.vars[k];
   return v == null || v === '' ? '(값 없음)' : Array.isArray(v) ? v.length + '건' : String(v);
@@ -196,8 +217,10 @@ export function resetSession(s: Session) {
   Object.assign(s, { msgs: [], vars: { sys_channel: '웹 채팅', sys_today: isoDay(kstDay()) }, wait: null, at: null, stack: [], trace: [], ended: false });
 }
 
-export async function sessStart(s: Session, flowId: string | null) {
+/** seed 는 처음 변수 — 봇 테스트의 시작 변수 · 테스트 입력값(sys_caller 등). 인사 흐름이 돌기 전에 넣는다 */
+export async function sessStart(s: Session, flowId: string | null, seed: Record<string, string> = {}) {
   resetSession(s);
+  Object.assign(s.vars, seed);
   const bot = curBot();
   const f = flowId ? flowById(flowId) : bot.flows.find((x) => x.kind === '시작' && x.active);
   if (!f) { say(s, 'sys', '시작 인사 흐름이 없어요.', { tone: 'warn' }); return; }
@@ -244,22 +267,25 @@ async function run(s: Session, flowId: string, nodeId: string) {
     if (++guard > 60) { say(s, 'sys', '60단계를 넘었어요. 같은 곳을 맴도는 연결이 없는지 확인해 주세요.', { tone: 'err' }); s.ended = true; return; }
     s.at = { flow: flow.id, node: node.id };
     const r: StepResult = await step(s, flow, node);
-    if (r.wait) return;
-    if (r.end) { delete s.from; s.wait = null; s.ended = true; s.endedIn = flow.kind; return; }
+    if (r.wait) { walkedOut(s, '기다림'); return; }
+    if (r.end) { walkedOut(s, '끝'); delete s.from; s.wait = null; s.ended = true; s.endedIn = flow.kind; return; }
     if (r.call) {
       const mf = flowById(r.call);
       if (!mf || mf.kind !== '모듈') { say(s, 'sys', '부를 모듈이 없어요.', { tone: 'err' }); s.ended = true; return; }
       if (s.stack.length >= MAX_MODULE_DEPTH) { say(s, 'sys', `모듈을 ${MAX_MODULE_DEPTH}번 넘게 겹쳐 불렀어요. 서로 부르는 모듈이 없는지 확인해 주세요.`, { tone: 'err' }); s.ended = true; return; }
       s.stack.push({ flow: flow.id, node: node.id });
+      walkedOut(s, '부름');
       tr(s, '모듈', `「${mf.name}」 부름 (${flow.name} › ${node.title})`);
       flow = mf; g = gOf(s, flow); node = startOf(g); continue;
     }
     if (r.ret) {
+      walkedOut(s, `결과 ${r.ret}`);
       const from = s.stack.pop()!, back = flowById(from.flow);
       const caller = back && gOf(s, back).nodes.find((n) => n.id === from.node);
       if (!back || !caller) { say(s, 'sys', '모듈을 부른 자리를 찾지 못해 대화가 끝났어요.', { tone: 'err' }); s.wait = null; s.ended = true; return; }
       tr(s, '모듈', `「${flow.name}」 끝 · 결과 「${r.ret}」 → 「${back.name}」${euro(back.name)} 돌아감`);
       flow = back; g = gOf(s, flow);
+      walk(s, flow, caller, r.ret);
       s.at = { flow: flow.id, node: caller.id };
       tr(s, '출구', `${caller.title} → ${r.ret}`);
       const e2 = edgeFrom(g, caller.id, r.ret);
@@ -275,9 +301,11 @@ async function run(s: Session, flowId: string, nodeId: string) {
       const outerFlow = flowById(outerId);
       if (f2.kind === '시작' && outerFlow && outerFlow.kind !== '시작') s.from = s.from ?? outerFlow.id;
       else if (f2.kind !== '시작') delete s.from;
+      walkedOut(s, '넘어감');
       tr(s, '이동', `「${flow.name}」 → 「${f2.name}」`);
       flow = f2; g = gOf(s, flow); node = startOf(g); continue;
     }
+    walkedOut(s, r.port!);
     tr(s, '출구', `${node.title} → ${r.port}`);
     const e = edgeFrom(g, node.id, r.port!);
     if (!e) {
@@ -300,6 +328,7 @@ export async function runOneNode(s: Session, flow: Flow, node: GNode): Promise<s
 
 async function follow(s: Session, flowId: string, nodeId: string, port: string) {
   const flow = flowById(flowId)!, g = gOf(s, flow), node = g.nodes.find((n) => n.id === nodeId)!;
+  walk(s, flow, node, port);
   tr(s, '출구', `${node.title} → ${port}`);
   const e = edgeFrom(g, nodeId, port);
   if (!e) { say(s, 'sys', `「${node.title}」의 「${port}」 출구가 비어 있어 대화가 끝났어요.`, { tone: 'warn' }); s.wait = null; s.ended = true; return; }
@@ -308,6 +337,7 @@ async function follow(s: Session, flowId: string, nodeId: string, port: string) 
 
 async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
   (ranNodes.get(s) ?? ranNodes.set(s, new Set()).get(s)!).add(n.type);
+  walk(s, flow, n);
   const c = n.cfg || {};
   const via = `${flow.name} › ${n.title}`;
   switch (n.type) {
