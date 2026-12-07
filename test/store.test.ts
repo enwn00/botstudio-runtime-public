@@ -22,6 +22,8 @@ interface Subject {
   age: (store: Store, id: string, hours: number) => Promise<void>;
   /** 지금까지 넣은 벡터를 hours 시간 전에 넣은 것으로 돌린다 */
   ageVectors: (hours: number) => Promise<void>;
+  /** AI 봇 만들기 실행 기록이 마지막으로 바뀐 때를 hours 시간 전으로 돌린다 */
+  ageAiRun: (store: Store, id: string, hours: number) => Promise<void>;
 }
 
 /** 메모리 저장소는 시계를 바꿔 끼워 시간을 흘려 보낸다 */
@@ -37,6 +39,12 @@ const memory: Subject = {
   },
   // 시계를 앞으로 돌리면 이미 넣은 벡터가 그만큼 오래된 것이 된다
   ageVectors: async (hours) => { memoryClock += hours * HOUR; },
+  ageAiRun: async (store, id, hours) => {
+    const record = (await store.aiRun(id))!;
+    memoryClock -= hours * HOUR;
+    await store.saveAiRun(record);
+    memoryClock += hours * HOUR;
+  },
 };
 
 const subjects: Subject[] = [memory];
@@ -52,6 +60,9 @@ if (process.env.RUNTIME_DB_HOST) {
     ageVectors: async (hours) => {
       await pool.execute(`UPDATE ${TEST_PREFIX}knowledge_vectors SET created_at = created_at - INTERVAL ? HOUR`, [hours]);
     },
+    ageAiRun: async (_store, id, hours) => {
+      await pool.execute(`UPDATE ${TEST_PREFIX}ai_builder_runs SET updated_at = NOW() - INTERVAL ? HOUR WHERE id = ?`, [hours, id]);
+    },
   });
   // 테스트가 만든 것을 지운다(시험용 테이블이라 다른 데이터는 없다)
   after(async () => {
@@ -59,6 +70,7 @@ if (process.env.RUNTIME_DB_HOST) {
     await pool.query(`DELETE FROM ${TEST_PREFIX}bot_releases`);
     await pool.query(`DELETE FROM ${TEST_PREFIX}knowledge_vectors`);
     await pool.query(`DELETE FROM ${TEST_PREFIX}daily_usage`);
+    await pool.query(`DELETE FROM ${TEST_PREFIX}ai_builder_runs`);
     await pool.end();
   });
 
@@ -233,6 +245,35 @@ for (const { name, open, age, ageVectors } of subjects) {
     assert.equal(await store.session(idle.id), null);
     assert.notEqual(await store.session(recent.id), null);
     assert.notEqual(await store.session(justTouched.id), null);
+    await store.close();
+  });
+}
+
+for (const { name, open, ageAiRun } of subjects) {
+  test(`${name} 저장소: AI 봇 만들기 실행 기록을 넣고 · 고치고 · 읽고, 오래된 것만 지운다`, async () => {
+    const store = await open();
+    const botId = `bot-ai-${randomUUID().slice(0, 8)}`;
+    const id = () => randomUUID().replaceAll('-', '');
+    const fresh = { id: id(), botId, status: 'running' as const, state: { prompt: '환불 봇', messages: [{ role: 'user', content: '환불 봇' }] } };
+    const old = { id: id(), botId, status: 'ended' as const, state: { prompt: '예약 봇' } };
+    await store.createAiRun(fresh);
+    await store.createAiRun(old);
+
+    await store.saveAiRun({ ...fresh, status: 'ended', state: { ...fresh.state, stop: { reason: 'done' } } });
+    const read = (await store.aiRun(fresh.id))!;
+    assert.equal(read.status, 'ended');
+    assert.deepEqual(read.state.stop, { reason: 'done' });
+    assert.ok(read.createdAt! > 0 && read.updatedAt! >= read.createdAt!);
+
+    const list = await store.recentAiRuns(botId, 10);
+    assert.deepEqual(list.map((r) => r.id).sort(), [fresh.id, old.id].sort());
+    assert.deepEqual(list[0].state, {}); // 목록은 대화를 읽지 않는다
+
+    await ageAiRun(store, old.id, 31 * 24);
+    const removed = await store.removeOldAiRuns(30 * 24 * HOUR);
+    assert.ok(removed >= 1);
+    assert.equal(await store.aiRun(old.id), null);
+    assert.notEqual(await store.aiRun(fresh.id), null);
     await store.close();
   });
 }

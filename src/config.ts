@@ -16,6 +16,8 @@ export interface Config {
   sessionIdleHours: number;
   /** 오래된 세션을 몇 분마다 찾아 지우는지 */
   sessionSweepMinutes: number;
+  /** AI 봇 만들기 실행 기록(에이전트와의 대화)을 남겨 두는 날 수. 지나면 지운다(세션 정리와 같은 간격으로 찾는다) */
+  aiBuilderHistoryDays: number;
   /** 봇마다 남길 릴리스 수. 새 릴리스를 받을 때 그보다 오래된 것을 지운다(하던 대화가 묶인 것은 남긴다). 0 이면 지우지 않는다 */
   releaseKeep: number;
   /**
@@ -149,6 +151,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (internalSecret.length < 16) throw new Error('INTERNAL_SECRET 을 16자 이상으로 넣어 주세요(설계 서비스와 같은 값).');
   const sessionSweepMinutes = wholeNumber(env, 'SESSION_SWEEP_MINUTES', 10);
   if (sessionSweepMinutes < 1) throw new Error('SESSION_SWEEP_MINUTES 는 1 이상이어야 합니다.');
+  const aiBuilderHistoryDays = wholeNumber(env, 'AI_BUILDER_HISTORY_DAYS', 30);
+  if (aiBuilderHistoryDays < 1) throw new Error('AI_BUILDER_HISTORY_DAYS 는 1 이상이어야 합니다.');
   if (env.LLM_PROVIDER === 'anthropic' && !env.ANTHROPIC_API_KEY) throw new Error('LLM_PROVIDER=anthropic 이면 ANTHROPIC_API_KEY 를 넣어 주세요.');
   if (env.EMBEDDING_PROVIDER === 'voyage' && !env.VOYAGE_API_KEY) throw new Error('EMBEDDING_PROVIDER=voyage 이면 VOYAGE_API_KEY 를 넣어 주세요.');
   const embeddingProvider = choice(env, 'EMBEDDING_PROVIDER', ['voyage', 'ollama', 'keyword'], env.VOYAGE_API_KEY ? 'voyage' : 'keyword');
@@ -170,6 +174,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // 대화 기록이 아직 없으므로(R5) 세션을 지우면 그 대화는 다시 볼 수 없다 — 그래서 기본은 끔
     sessionIdleHours: wholeNumber(env, 'SESSION_IDLE_HOURS', 0),
     sessionSweepMinutes,
+    aiBuilderHistoryDays,
     releaseKeep: wholeNumber(env, 'RELEASE_KEEP', 5),
     llm: {
       provider: llmProvider,

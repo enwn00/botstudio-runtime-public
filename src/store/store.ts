@@ -15,6 +15,22 @@ export interface SessionRecord {
   updatedAt?: number;
 }
 
+/**
+ * AI 봇 만들기 한 번의 실행 기록(에이전트와의 대화). 키는 담지 않는다.
+ * state 는 실행이 정하는 모양(ai-builder/runs.ts 의 AiRunState) — 저장소는 JSON 으로만 다룬다.
+ * 정한 날(기본 30일)이 지나면 지운다(removeOldAiRuns).
+ */
+export interface AiRunRecord {
+  id: string;
+  botId: string;
+  /** running: 도는 중 · ended: 끝남(까닭은 state 에) */
+  status: 'running' | 'ended';
+  state: Record<string, unknown>;
+  /** 저장소가 읽어 줄 때만 있다(ms) */
+  createdAt?: number;
+  updatedAt?: number;
+}
+
 /** 다른 요청이 먼저 이 세션을 바꿨다 */
 export class Conflict extends Error {}
 
@@ -63,6 +79,14 @@ export interface Store {
   takeDaily(day: string, kind: string, limit: number): Promise<{ ok: boolean; used: number }>;
   /** 그날의 종류별 사용량 */
   daily(day: string): Promise<Record<string, number>>;
+  /** AI 봇 만들기 실행 기록 — 만들기 · 덮어쓰기 · 읽기 */
+  createAiRun(record: AiRunRecord): Promise<void>;
+  saveAiRun(record: AiRunRecord): Promise<void>;
+  aiRun(id: string): Promise<AiRunRecord | null>;
+  /** 이 봇의 실행 기록을 최근 순으로 limit 개까지(state 는 빼고) */
+  recentAiRuns(botId: string, limit: number): Promise<AiRunRecord[]>;
+  /** 마지막으로 바뀐 지 maxAgeMs 가 지난 실행 기록을 지운다. 지운 수를 돌려준다 */
+  removeOldAiRuns(maxAgeMs: number): Promise<number>;
   close(): Promise<void>;
 }
 
