@@ -37,6 +37,10 @@ before(async () => {
       res.end('<html><head><title>이용 안내</title></head><body><nav>메뉴</nav><main><h1>주차</h1><p>지하 2층에 주차할 수 있어요.</p><ul><li>평일 9시~18시</li><li>주말 휴무</li></ul></main></body></html>');
     } else if (req.url === '/empty') {
       res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html><body><main></main></body></html>');
+    } else if (req.url === '/files/%EC%95%88%EB%82%B4%EC%84%9C.pdf') {
+      res.writeHead(200, { 'content-type': 'application/pdf' }); res.end(Buffer.from(makePdf(['Parking B2', 'Refund 7 days'])));
+    } else if (req.url === '/big') {
+      res.writeHead(200, { 'content-type': 'text/html' }); res.end(`<html><body><main><p>${'가'.repeat(800_000)}</p></main></body></html>`);
     } else { res.writeHead(404); res.end(); }
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -44,6 +48,16 @@ before(async () => {
 });
 after(() => server.close());
 afterEach(() => setPrivateHosts([]));
+
+test('URL 이 PDF 파일이면 PDF 처럼 쪽마다 글로 — 파일 이름이 제목, HTML 은 여전히 2MB 까지', async () => {
+  setPrivateHosts([`127.0.0.1:${port}`]);
+  const got = await importUrl(`http://127.0.0.1:${port}/files/%EC%95%88%EB%82%B4%EC%84%9C.pdf`);
+  assert.equal(got.title, '안내서');
+  assert.equal(got.pages, 2);
+  assert.equal(got.url, `http://127.0.0.1:${port}/files/%EC%95%88%EB%82%B4%EC%84%9C.pdf`);
+  assert.ok(got.body.includes('## 2쪽') && got.body.includes('Refund 7 days'), got.body);
+  await assert.rejects(importUrl(`http://127.0.0.1:${port}/big`), /KB 를 넘습니다/);
+});
 
 test('글 나무를 마크다운으로 — 머리말 · 목록 · 문단', () => {
   assert.equal(richToMarkdown([{ t: 'h2', c: ['요금'] }, { t: 'p', c: ['시간당 ', { t: 'b', c: ['1만 원'] }] }, { t: 'ol', c: [{ t: 'li', c: ['첫째'] }, { t: 'li', c: ['둘째'] }] }]),
