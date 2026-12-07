@@ -69,7 +69,8 @@ test('흉내 모드 실행 — 계획을 보이면 멈추고 확인을 기다리
   assert.equal(built.calls, steps);
   assert.deepEqual({ input: built.usage.input, output: built.usage.output }, { input: 1000 * steps, output: 200 * steps });
   assert.ok(built.report, '끝 보고가 있어야 합니다');
-  assert.match(built.report.summary, /초안을 만들었습니다/);
+  // 설계 서비스 없이 돌려 저장된 것이 없다 — 첫 줄은 계획이 아니라 저장 결과, 그 뒤에 대본의 마지막 글
+  assert.equal(built.report.summary, '저장한 것이 없습니다.\n만들기를 마쳤습니다. 학습과 공개는 관리자가 기존 화면에서 합니다.');
   assert.deepEqual(built.events.slice(-2).map((e: { type: string }) => e.type), ['report', 'stopped']);
 
   // 끝난 실행은 이어 가지도 · 멈추지도 않는다

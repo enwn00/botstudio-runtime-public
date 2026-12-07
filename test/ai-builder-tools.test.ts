@@ -7,7 +7,7 @@ import { AgentApi } from '../src/ai-builder/agent-api.ts';
 import { BUILDER_TOOL_NAMES, NOT_CONFIRMED, WRITE_TOOL_NAMES, builderTools } from '../src/ai-builder/builder-tools.ts';
 import { runAgent } from '../src/ai-builder/loop.ts';
 import { MOCK_SCRIPTS, mockModel, type MockStep } from '../src/ai-builder/mock.ts';
-import { AiRuns } from '../src/ai-builder/runs.ts';
+import { AiRuns, buildReport } from '../src/ai-builder/runs.ts';
 import { MemoryStore } from '../src/store/memory.ts';
 import { SECRET, testKnowledge } from './helpers.ts';
 
@@ -98,12 +98,15 @@ test('흉내 대본(환불)으로 처음부터 초안을 만든다 — 읽기 ·
     '저장한 회귀 시험이 없습니다', '시나리오 ai_refund_request 판 비교(운영 판(아직 공개 안 함) → 초안): 노드 더함 2 · 뺌 0 · 바뀜 0',
   ]);
   // 끝 보고 — 판 비교 링크 · 평가 정답률 · 쓴 토큰, 공개 단추는 없다
-  assert.deepEqual(state.report.flows, [{ key: 'ai_refund_request', name: '환불 접수', live: false, link: '/b/bot_1/flows/ai_refund_request?versions=1' }]);
+  assert.deepEqual(state.report.flows, [{ key: 'ai_refund_request', name: '환불 접수', live: false, liveVersion: null, link: '/b/bot_1/flows/ai_refund_request?versions=1' }]);
   assert.deepEqual(state.report.docs, [{ key: 'doc_1', title: '환불 규정', live: false, link: '/b/bot_1/knowledge' }]);
   assert.deepEqual(state.report.intents, { added: ['환불 요청', '환불 진행 상황'], extended: [] });
   assert.deepEqual(state.report.entities, ['order_no']);
   assert.deepEqual(state.report.evals, { total: 3, correct: 3, rate: 100, wrong: [] });
   assert.deepEqual(state.report.unresolved, []);
+  assert.deepEqual(state.report.notSaved, []);
+  // 첫 줄은 계획이 아니라 실제로 저장된 것
+  assert.equal(String(state.report.summary).split('\n')[0], '초안을 만들었습니다: 인텐트 「환불 요청」 · 「환불 진행 상황」, 엔터티 「order_no」, 시나리오 「환불 접수」, 지식 문서 「환불 규정」, 평가 문장 3개.');
   assert.equal((state.report.usage as { input: number }).input, 1000 * MOCK_SCRIPTS.refund.steps.length);
   // 시나리오는 새로 만들기(초안)로, 그래프는 JSON 글을 풀어 보낸다
   const flow = api.seen.find((s) => s.path === '/flows')!.body as { id: string; kind: string; graph: { nodes: unknown[] } };
@@ -114,7 +117,37 @@ test('흉내 대본(환불)으로 처음부터 초안을 만든다 — 읽기 ·
   assert.equal((api.seen.find((s) => s.path === '/entities')!.body as { entities: { desc: string }[] }).entities[0].desc, '');
   assert.deepEqual((api.seen.find((s) => s.path === '/intents')!.body as { intents: { slots: unknown[] }[] }).intents[0].slots, []);
   // 마지막 답에 끝 보고
-  assert.match(JSON.stringify(state.messages.at(-1)), /초안을 만들었습니다/);
+  assert.match(JSON.stringify(state.messages.at(-1)), /만들기를 마쳤습니다/);
+});
+
+test('끝 보고 — 저장이 거절된 시나리오는 목록 · 첫 줄에서 빠지고 「저장 못 함」으로 따로 적는다', async () => {
+  const api = fakeApi({ 'POST /flows': () => ({ status: 422, body: { message: '이미 있는 시나리오 키입니다.', errors: { id: ['이미 있는 시나리오 키입니다.'] } } }) });
+  const store = new MemoryStore();
+  const id = await build(new AiRuns(store, { agentFetch: api.fetchImpl }), '환불 문의 받는 봇 만들어 줘');
+  const report = ((await store.aiRun(id))!.state as { report: { flows: unknown[]; notSaved: string[]; summary: string } }).report;
+  assert.deepEqual(report.flows, []);
+  assert.deepEqual(report.notSaved, ['시나리오 「환불 접수」']);
+  const [first, second] = report.summary.split('\n');
+  assert.ok(first.startsWith('초안을 만들었습니다: ') && !first.includes('시나리오'), first);
+  assert.equal(second, '저장 못 함: 시나리오 「환불 접수」.');
+});
+
+test('끝 보고 — 이미 공개한 시나리오를 이번 실행이 고쳤으면 운영 판 번호(liveVersion)를 함께 싣는다', async () => {
+  // 흉내 대본은 새 시나리오만 만들어(같은 키가 있으면 거절) 이 경우를 화면에서 만들 수 없다 — 서버 시험으로 확인한다
+  const api = fakeApi({ 'GET ': () => ({ status: 200, body: { data: { name: '시험 봇', intents: [], entities: [], flows: [{ id: 'ai_refund_request', published: true, liveVersion: 3 }], knowledge: [], evals: [] } } }) });
+  const store = new MemoryStore();
+  const id = await build(new AiRuns(store, { agentFetch: api.fetchImpl }), '환불 문의 받는 봇 만들어 줘');
+  const report = ((await store.aiRun(id))!.state as { report: { flows: unknown[] } }).report;
+  assert.deepEqual(report.flows, [{ key: 'ai_refund_request', name: '환불 접수', live: true, liveVersion: 3, link: '/b/bot_1/flows/ai_refund_request?versions=1' }]);
+});
+
+test('끝 보고 — 멈춘 실행은 첫 줄을 「멈추기 전까지 저장한」으로 적는다', () => {
+  const made = { flows: { f1: '환불 접수' }, docs: {}, intentsAdded: [], intentsExtended: [], entities: [], evals: null, failures: {}, rejected: {}, evalsAdded: 0 };
+  const state = (reason: string) => ({ made, stop: { reason, message: '' }, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }) as unknown as Parameters<typeof buildReport>[1];
+  const live = { flows: new Map(), docs: new Map() };
+  assert.equal(buildReport('bot_1', state('cancelled'), null, live).summary, '멈추기 전까지 저장한 초안: 시나리오 「환불 접수」.');
+  assert.equal(buildReport('bot_1', state('done'), null, live).summary, '초안을 만들었습니다: 시나리오 「환불 접수」.');
+  assert.equal(buildReport('bot_1', { ...state('cancelled'), made: { ...made, flows: {} } }, null, live).summary, '멈추기 전까지 저장한 것이 없습니다.');
 });
 
 test('도구에는 공개 · 학습 · 삭제 · 설정이 없고, 어떤 도구도 그런 경로를 부르지 않는다', async () => {
@@ -252,6 +285,7 @@ test('확인 전에는 쓰기 도구가 거절된다(AIB-12) — 계획보다 �
   // 확인 전 거절된 save_intents 는 끝내 되지 않아 고치지 못한 것으로 남는다
   assert.equal(report.unresolved.length, 1);
   assert.match(report.unresolved[0], /인텐트 저장 거절/);
+  assert.deepEqual((report as unknown as { notSaved: string[] }).notSaved, ['인텐트 「환불 요청」']);
 });
 
 test('쓰기 도구 목록과 막는 문구 — 확인 상태를 주지 않으면 늘 쓸 수 있다(도구만 시험할 때)', async () => {
