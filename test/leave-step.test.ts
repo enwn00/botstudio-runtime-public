@@ -72,3 +72,26 @@ test('목록 대기 — 그만두는 말은 하던 단계를 멈추고 [처음�
   await p.say('판교점');
   assert.ok(p.botTexts().some((x) => x.includes('갔어요')), JSON.stringify(p.botTexts()));
 });
+
+test('선택 대기 — 그만두는 말과 같은 낱말이 든 보기가 하나면 그 보기로 간다(G-2)', async () => {
+  for (const said of ['취소할게요', '취소해 주세요']) {
+    const { app } = await serve(choice(['주문 취소하기', '그대로 둘게요']));
+    const t = await talk(app);
+    await t.say(said);
+    assert.ok(t.botTexts().includes('「주문 취소하기」로 갔어요'), `${said} → ${JSON.stringify(t.botTexts())}`);
+  }
+  // 같은 낱말이 든 보기가 여럿이면 지금처럼 멈춘다
+  const { app } = await serve(choice(['주문 취소하기', '예약 취소하기']));
+  const t = await talk(app);
+  await t.say('취소할게요');
+  assert.equal(t.botTexts().at(-1), STOPPED);
+});
+
+test('선택 대기 — 대답 표시가 없어도 여기까지 · 끝내기 꼴의 보기는 나가는 보기(G-3)', async () => {
+  for (const [labels, said, to] of [[['상담 신청', '조건 바꾸기', '여기까지'], '그만할게요', '여기까지'], [['다시 보기', '끝내기'], '아니요', '끝내기'], [['예약', '오늘은 여기까지만'], '그만할게요', '오늘은 여기까지만']] as const) {
+    const { app } = await serve(choice([...labels]));
+    const t = await talk(app);
+    await t.say(said);
+    assert.ok(t.botTexts().includes(`「${to}」로 갔어요`), `${said} → ${JSON.stringify(t.botTexts())}`);
+  }
+});

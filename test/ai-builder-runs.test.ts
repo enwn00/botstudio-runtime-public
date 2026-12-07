@@ -89,6 +89,7 @@ test('계획을 기다리는 실행을 멈추면 바로 닫힌다', async () => 
   assert.deepEqual((await call('POST', `/internal/ai-builder/runs/${id}/stop`)).json(), { stopping: true });
   const closed = (await call('GET', `/internal/ai-builder/runs/${id}`)).json();
   assert.deepEqual([closed.status, closed.stop.reason], ['ended', 'cancelled']);
+  assert.equal(closed.events.at(-1).saved, false, '계획만 보이고 멈췄으면 저장한 것이 없다(AIB L)');
   assert.equal((await call('POST', `/internal/ai-builder/runs/${id}/continue`, { kind: 'message', text: '더 해 줘' })).statusCode, 409);
 });
 

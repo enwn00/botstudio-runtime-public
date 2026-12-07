@@ -148,6 +148,10 @@ test('끝 보고 — 멈춘 실행은 첫 줄을 「멈추기 전까지 저장�
   assert.equal(buildReport('bot_1', state('cancelled'), null, live).summary, '멈추기 전까지 저장한 초안: 시나리오 「환불 접수」.');
   assert.equal(buildReport('bot_1', state('done'), null, live).summary, '초안을 만들었습니다: 시나리오 「환불 접수」.');
   assert.equal(buildReport('bot_1', { ...state('cancelled'), made: { ...made, flows: {} } }, null, live).summary, '멈추기 전까지 저장한 것이 없습니다.');
+  // 멈춘 실행의 마지막 모델 글은 진행 줄이라 본문에 넣지 않는다(AIB K). 마친 실행은 지금처럼 붙인다
+  const last = { content: [{ type: 'text', text: '인텐트와 예시를 넣습니다.' }] } as unknown as Parameters<typeof buildReport>[2];
+  assert.equal(buildReport('bot_1', state('cancelled'), last, live).summary, '멈추기 전까지 저장한 초안: 시나리오 「환불 접수」.');
+  assert.equal(buildReport('bot_1', state('done'), last, live).summary, '초안을 만들었습니다: 시나리오 「환불 접수」.\n인텐트와 예시를 넣습니다.');
 });
 
 test('도구에는 공개 · 학습 · 삭제 · 설정이 없고, 어떤 도구도 그런 경로를 부르지 않는다', async () => {
@@ -442,5 +446,7 @@ test('흉내 만들기 중 [멈추기] — 차례 사이에 멈추고 「멈추�
   assert.deepEqual([run.status, state.stop.reason], ['ended', 'cancelled']);
   assert.match(state.report.summary, /^멈추기 전까지 저장한/);
   assert.deepEqual(state.events.slice(-2).map((e) => e.type), ['report', 'stopped']);
+  // 멈춤 이벤트의 saved — 화면이 「이미 저장한 초안은 남아 있습니다」를 붙일지 가른다(AIB L)
+  assert.equal((state.events.at(-1) as { saved?: boolean }).saved, /^멈추기 전까지 저장한 초안/.test(state.report.summary));
   assert.ok(!api.seen.some((s) => s.path === '/evals/run'), '멈춘 뒤의 도구는 부르지 않는다');
 });

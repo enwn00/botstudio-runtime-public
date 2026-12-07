@@ -52,7 +52,8 @@ export type AiEvent = { seq: number; at: string } & (
   | { type: 'tool'; tool: string; ok: boolean; line: string }
   | { type: 'waiting'; for: AiWaitingFor }
   | { type: 'report'; report: AiReport }
-  | { type: 'stopped'; stop: AiStop }
+  /** saved: 멈추기 전까지 저장한 초안이 있는가(화면이 「이미 저장한 초안은 남아 있습니다」를 붙일지 가른다, 옛 기록에는 없음) */
+  | { type: 'stopped'; stop: AiStop; saved?: boolean }
 );
 type NewEvent = AiEvent extends infer E ? E extends AiEvent ? Omit<E, 'seq' | 'at'> : never : never;
 
@@ -306,7 +307,7 @@ export class AiRuns {
   /** 기다리는 실행을 닫는다(멈춤) — 저장한 초안은 그대로 */
   private async closeRecord(record: AiRunRecord): Promise<void> {
     let state = record.state as unknown as AiRunState;
-    state = pushEvent({ ...state, waitingFor: null, stop: stopOf('cancelled') }, { type: 'stopped', stop: stopOf('cancelled') });
+    state = pushEvent({ ...state, waitingFor: null, stop: stopOf('cancelled') }, { type: 'stopped', stop: stopOf('cancelled'), saved: savedAny(state.made) });
     await this.store.saveAiRun({ id: record.id, botId: record.botId, status: 'ended', state: { ...state } });
   }
 
@@ -433,7 +434,7 @@ export class AiRuns {
       status = 'waiting';
     } else {
       state = { ...state, waitingFor: null, stop };
-      add({ type: 'stopped', stop });
+      add({ type: 'stopped', stop, saved: savedAny(state.made) });
     }
     try { await save(status); } finally { this.running.delete(id); }
   }
@@ -510,6 +511,11 @@ function rejectedOf(name: string, input: unknown): string[] {
   }
 }
 
+/** 이 실행이 저장한 것이 하나라도 있는가 */
+function savedAny(m: Made | undefined): boolean {
+  return !!m && (m.intentsAdded.length + m.intentsExtended.length + m.entities.length + Object.keys(m.flows).length + Object.keys(m.docs).length + (m.evalsAdded ?? 0)) > 0;
+}
+
 /** 끝 보고 첫 줄 — 계획이 아니라 실제로 저장된 것 */
 function savedLine(m: Made, stopped: boolean): string {
   const quoted = (xs: string[]) => xs.map((x) => `「${x}」`).join(' · ');
@@ -541,7 +547,8 @@ export function buildReport(botId: string, state: AiRunState, final: BetaMessage
       ...Object.values(m.failures),
     ],
     notSaved,
-    summary: [savedLine(m, stopped), notSaved.length ? `저장 못 함: ${notSaved.join(', ')}.` : '', textOf(final)].filter(Boolean).join('\n'),
+    // 멈춘 실행의 마지막 모델 글은 진행 줄(「인텐트와 예시를 넣습니다.」)이라 본문에 넣지 않는다(AIB K)
+    summary: [savedLine(m, stopped), notSaved.length ? `저장 못 함: ${notSaved.join(', ')}.` : '', stopped ? '' : textOf(final)].filter(Boolean).join('\n'),
     usage: state.usage,
   };
 }

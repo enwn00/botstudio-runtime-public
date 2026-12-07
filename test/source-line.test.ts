@@ -22,6 +22,18 @@ test('출처 줄과 그 뒤 짧은 꼬리말은 빼고, 뒤에 본문이 더 있
   assert.equal(dropSourceLines('이 표의 출처: 칸은 비워 두세요'), '이 표의 출처: 칸은 비워 두세요', '줄 머리가 아닌 「출처:」는 본문');
 });
 
+test('맨 앞 출처 줄(머리말)과 이어지는 안내 줄은 빼고 본문은 남긴다(G-1)', () => {
+  const HEAD = '출처: https://example.test/ (홈페이지 첫 화면, 2026-12-07 읽음)\n공개된 홈페이지로 만든 비공식 시연 자료예요. 회사와 관계없음.';
+  assert.equal(dropSourceLines(`${HEAD}\n${BODY}`), BODY, '본문이 짧아도(두 줄 · 200자 이하) 본문은 남는다');
+  assert.equal(dropSourceLines(`${HEAD}\n\n${BODY}`), BODY, '사이 빈 줄');
+  const long = `${BODY}\n${'타임할인은 정해진 시간에만 열려요. '.repeat(10).trim()}`;
+  assert.equal(dropSourceLines(`${HEAD}\n${long}`), long, '본문이 길어도 안내 줄까지 뺀다');
+  assert.equal(dropSourceLines(`출처: 시연용 가정\n${BODY}`), BODY, '안내 줄 없는 머리말');
+  assert.equal(dropSourceLines(`\n출처: a\n${BODY}`), BODY, '앞의 빈 줄');
+  assert.equal(dropSourceLines(`출처: a\n공개된 홈페이지 자료예요. 회사와 관계없음.`), '출처: a\n공개된 홈페이지 자료예요. 회사와 관계없음.', '남는 것이 없으면 원문 그대로');
+  assert.equal(dropSourceLines(`첫 문단\n출처: 메모\n관계없는 일은 묻지 마세요.\n둘째 문단입니다.\n셋째 문단입니다.\n넷째 문단도 있어요.`), '첫 문단\n둘째 문단입니다.\n셋째 문단입니다.\n넷째 문단도 있어요.', '가운데 출처 줄 바로 뒤 안내 꼴 줄도 뺀다');
+});
+
 test('문서 답 — 본문에서 출처 · 꼬리말이 빠지고 근거 표시는 그대로', async () => {
   const text = `${BODY}\n\n출처: https://example.test/a.pdf (제안서)\n${FOOTER}`;
   const base = fixture();

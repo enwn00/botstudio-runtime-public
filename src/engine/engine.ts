@@ -647,8 +647,13 @@ function clearNote(spec: ClearSpec, had: string[]): string {
  * 목록(상품 카드 등)은 옮기지 않고 「위 목록에서 이어서 골라 주세요」만 붙인다: 목록은 그 자리에서 계속 누를 수 있고(기다리는 자리 w.m 그대로),
  * 다른 질문에 답할 때마다 카드 묶음이 대화 맨 아래로 다시 따라오면 답보다 카드가 눈에 띈다.
  */
-function resumePending(s: Session) {
+function resumePending(s: Session, quiet = false) {
   const w = s.wait; if (!w || w.type === 'confirm') return;
+  if (quiet && w.type === 'form') {
+    // 안내를 이미 했으면(약한 근거 안내) 「이어서 입력해 주세요」 없이 폼만 맨 아래로(G-4)
+    const m = s.msgs[w.m];
+    s.msgs.splice(w.m, 1); s.msgs.push(m); w.m = s.msgs.length - 1; return;
+  }
   if (w.type === 'list') { say(s, 'bot', '위 목록에서 이어서 골라 주세요.', { via: '하던 단계로' }); return; }
   if (w.type === 'choice') { const m = s.msgs[w.m]; say(s, 'bot', '이어서 골라 주세요.', { via: '하던 단계로', replies: m.replies }); w.m = s.msgs.length - 1; return; }
   const m = s.msgs[w.m];
@@ -874,7 +879,12 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       if (o) { tr(s, '보기', `대답 말 「${text}」 → ${o.label}`); await choose(s, o.label, true); return true; }
     }
     // 그만두는 말(「아니요 · 그만할게요 · 처음으로」) — 폼의 [나가기]와 같은 규칙. 보기와 맞는 말 · 대답 표시가 먼저고(「처음으로」는 순서 말 「처음」보다 먼저), 제안 버튼은 아래 끝맺음 그대로
-    if (n.cfg.suggest !== true && leaveAnswer(text)) return leaveStep(s, w, text);
+    if (n.cfg.suggest !== true && leaveAnswer(text)) {
+      // 지금 보기와 맞는 말이 먼저 — 「주문 취소하기」 앞의 「취소할게요」는 그 보기를 고른 것(G-2, E-1 과 같은 원칙)
+      const j = leaveWordOption(text, labels);
+      if (j >= 0) { tr(s, '보기', `그만두는 말 「${text}」 · 보기와 같은 낱말 → ${labels[j]}`); await choose(s, labels[j], true); return true; }
+      return leaveStep(s, w, text);
+    }
     const k = ordinal(said.text, labels.some((l) => /^\d+$/.test(flat(l))));
     if (k != null) {
       const j = ordinalIndex(k, options.length);
@@ -924,7 +934,11 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       return true;
     }
     // 그만두는 말 — 목록에는 나가는 출구가 없으니 하던 단계를 멈추고 [처음으로] 안내(「처음으로」는 순서 말 「처음」보다 먼저)
-    if (leaveAnswer(text)) return leaveStep(s, w, text);
+    if (leaveAnswer(text)) {
+      const j = leaveWordOption(text, names.map((x) => x.label));
+      if (j >= 0) { tr(s, '목록', `그만두는 말 「${text}」 · 항목 이름과 같은 낱말 → ${j + 1}번째`); await pickItem(s, w.m, j, true); return true; }
+      return leaveStep(s, w, text);
+    }
     const k = hit ? null : ordinal(said.text, names.some((x) => /^\d+$/.test(flat(x.label))));
     if (k != null) {
       const j = ordinalIndex(k, rows.length);
@@ -983,6 +997,22 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
   return false;
 }
 
+/** 끝맺는 보기 이름 — 「여기까지 · 끝내기 · 그만하기」 꼴(대답 표시가 없어도 나가는 보기, G-3) */
+const closingLabel = (label: string): boolean =>
+  /^(?:오늘은|이번엔|이제)?(?:여기까지(?:만)?(?:할게요|할래요|하기|요)?|끝내기|끝낼게요|끝낼래요|끝|마치기|마칠게요|종료(?:하기)?|그만하기|그만할게요)$/.test(flat(label.replace(/[.,!?~…]/g, '')));
+
+/**
+ * 그만두는 말의 알맹이 낱말(취소 · 그만 · 나가 · 처음)이 보기 이름에 든 보기 — 하나뿐일 때만 그 자리(G-2). 없거나 여럿이면 -1.
+ * 「주문 취소하기 · 그대로 둘게요」 앞의 「취소할게요」 → 「주문 취소하기」
+ */
+function leaveWordOption(text: string, labels: string[]): number {
+  const core = flat(text).match(/취소|그만|나가|나갈|처음/)?.[0];
+  if (!core) return -1;
+  const word = core === '나갈' ? '나가' : core;
+  const hits = labels.flatMap((l, i) => (flat(l).includes(word) ? [i] : []));
+  return hits.length === 1 ? hits[0] : -1;
+}
+
 const LEAVE_REPLY = '진행하던 단계를 멈췄어요. 다른 문의를 말씀해 주시거나, 처음부터 하시려면 [처음으로]를 눌러 주세요.';
 
 /** 버튼 · 목록 대기에서 그만두는 말 — 나가는 보기(「아니요 · 그만 · 처음으로」 꼴의 보기)가 있으면 그 보기, 없으면 기다림을 버리고 안내 */
@@ -991,7 +1021,7 @@ async function leaveStep(s: Session, w: StepWait, text: string): Promise<boolean
     const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node);
     const options: ChoiceOption[] = (n?.cfg.options || []).filter((o: ChoiceOption) => o && String(o.label ?? '').trim());
     // 「아니오」처럼 대답 표시 없이 거절을 뜻하는 보기 — 짧은 거절이면 그 보기를 고른다
-    const out = options.find((o) => leaveAnswer(o.label) || (shortAnswer(text) === 'no' && /^아니|^아뇨/.test(flat(o.label))));
+    const out = options.find((o) => leaveAnswer(o.label) || closingLabel(o.label) || (shortAnswer(text) === 'no' && /^아니|^아뇨/.test(flat(o.label))));
     if (out) { tr(s, '보기', `그만두는 말 「${text}」 → 나가는 보기 ${out.label}`); await choose(s, out.label, true); return true; }
   }
   tr(s, w.type === 'list' ? '목록' : '보기', `그만두는 말 「${text}」 → 나가는 길이 없어 하던 단계를 멈춤`);
@@ -1453,7 +1483,7 @@ export async function userText(s: Session, raw: string) {
     if (c.kind === 'doc' && w.type === 'form' && belowFormFloor(c.doc)) {
       tr(s, '검색', `폼 대기 중 · 근거 점수 ${c.doc.score} < 하한 ${formFloor(c.doc.basis!)}${c.doc.basis!.by === 'vector' ? '(낱말 근거 없음)' : ''} → 답하지 않고 입력 먼저 안내`);
       say(s, 'bot', FORM_ASIDE_REPLY, { via: '폼 대기 · 근거 약함' });
-      resumePending(s); return;
+      resumePending(s, true); return;
     }
     if (c.kind === 'doc') say(s, 'bot', c.doc.answer, { src: `${c.doc.source} · 근거 점수 ${c.doc.score}`, srcs: c.doc.sources, via: '문서 검색 · 하던 단계는 그대로' });
     else if (w.type === 'choice' && edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그 외')) { s.wait = null; await follow(s, w.flow, w.node, '그 외'); return; }
