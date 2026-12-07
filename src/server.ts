@@ -67,7 +67,7 @@ const notifier = config.notify.url
 // AI 봇 만들기 실행 — 키는 내부 요청 머리로만 받아 실행이 도는 동안 메모리에 둔다
 // Ollama 모드 — 답 만들기와 같은 Ollama. 모델은 답 만들기가 Ollama 면 그 모델, 아니면 qwen3:8b
 const aiOllamaModel = config.llm.provider === 'ollama' ? config.llm.model : 'qwen3:8b';
-const aiRuns = new AiRuns(store, { ollama: { url: config.embedding.ollamaUrl, model: aiOllamaModel, numCtx: config.aiBuilderOllamaCtx, keepAlive: config.llm.keepAlive } });
+const aiRuns = new AiRuns(store, { mockStepMs: config.aiBuilderMockStepMs, ollama: { url: config.embedding.ollamaUrl, model: aiOllamaModel, numCtx: config.aiBuilderOllamaCtx, keepAlive: config.llm.keepAlive } });
 const app = buildApp({
   aiRuns,
   knowledge,
