@@ -600,6 +600,37 @@ test('목록 대기 — 목록에 이은 엔터티의 다른 값(담당 밖 브�
   assert.equal(none.view().wait?.type, 'list', none.raw());
 });
 
+/**
+ * 시연 봇 배달과 같은 꼴 — 처음 말을 기억(q0 = {sys_utterance}) → 폼 → 예약 조회(입력 회원번호 = keyVar) → 목록.
+ * keyVar 가 q0 이면 조회가 처음 말로 좁힌 결과다
+ */
+function viaForm(keyVar: string): Snapshot {
+  const snap = byIntent({ from: 'var', source: 'reservations', fields: [{ key: 'branch', label: '지점', type: 'text' }, { key: 'room', label: '방', type: 'text' }], html: '<b>{branch}</b> {room}', pick: 'next', as: 'picked', echoField: 'branch', failExit: true }) as unknown as { flows: { id: string; graph: { nodes: { id: string; type: string; title: string; cfg: Record<string, unknown> }[]; edges: unknown[] } }[] };
+  const g = snap.flows.find((f) => f.id === 'f_list')!.graph;
+  g.nodes.find((n) => n.id === 'l2')!.cfg = { key: 'q0', value: '{sys_utterance}' };
+  g.nodes.find((n) => n.id === 'l3')!.cfg = { part: 'reservation_list', inputs: { 회원번호: keyVar } };
+  g.nodes.push({ id: 'lf', type: 'form', title: '확인', cfg: { title: '확인', desc: '', fields: [{ key: 'memo', label: '메모', type: 'text', required: false }] } });
+  g.edges = (g.edges as { id: string; from: string; port: string; to: string }[]).filter((x) => x.id !== 'le2');
+  g.edges.push(e('lf1', 'l2', '다음', 'lf'), e('lf2', 'lf', '완료', 'l3'), e('lf3', 'lf', '나가기', 'l8'));
+  return snap as unknown as Snapshot;
+}
+
+test('시작 말로 미리 고르기 — 처음 말로 좁힌 조회의 목록은 폼을 거쳐도 다시 고르지 않는다(시연 버그)', async () => {
+  const narrowed = await talk((await serve(viaForm('q0'))).app);
+  await narrowed.say('강남점 지점 보여줘');
+  assert.ok(narrowed.view().messages.some((m) => m.type === 'form'), narrowed.raw());
+  await narrowed.send({ type: 'form', values: { memo: '' } });
+  assert.equal(listOf(narrowed.view())?.chosen, null, narrowed.raw());
+  assert.equal(narrowed.view().wait?.type, 'list');
+  assert.ok(!narrowed.botTexts().some((x) => x.includes('골랐어요')), narrowed.raw());
+  // 처음 말을 쓰지 않은 조회는 지금처럼 미리 고른다
+  const plain = await talk((await serve(viaForm('member_no'))).app);
+  await plain.say('강남점 지점 보여줘');
+  await plain.send({ type: 'form', values: { memo: '' } });
+  assert.equal(listOf(plain.view())?.chosen, 0, plain.raw());
+  assert.ok(plain.botTexts().includes('말씀하신 「강남점」을 골랐어요.'), plain.raw());
+});
+
 test('말로 고르기 — 누르지 않는 목록은 순서 말을 쓰지 않는다', async () => {
   const t = await talk((await serve(snapWith({ ...BRANCHES, pick: 'link' }, '다음'))).app);
   await t.say('첫 번째');
