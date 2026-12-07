@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { fixture, serve, talk } from './helpers.ts';
 import type { Snapshot } from '../src/snapshot.ts';
 import { SWITCH_REPLIES } from '../src/engine/engine.ts';
-import { botVarUsage, evalRow, setLines, varsProduced, varsUsed } from '../src/engine/rules.ts';
+import { readFileSync } from 'node:fs';
+import { botVarUsage, ctxNodeErrors, evalRow, problems, setLines, varsProduced, varsUsed } from '../src/engine/rules.ts';
 import type { Bot, Flow, GNode } from '../src/engine/types.ts';
 
 const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
@@ -154,11 +155,51 @@ test('실행 기록 — 가림 엔터티 값은 값 넣기 줄 · 비우기 줄�
   assert.ok(trace.some((x) => x.kind === '값' && x.text === 'memo = ●●●● 코트'));
 });
 
-/* ── 쓰는 곳(시험 9) ── */
-const ruleBot = (nodes: Record<string, unknown>[]): { bot: Bot } => {
-  const flow = { id: 'f1', name: '흐름', kind: '일반', active: false, live: null, graph: { nodes: [{ id: 'n0', type: 'start', title: '시작', cfg: { intent: '문의' } }, ...nodes], edges: [] } } as unknown as Flow;
-  return { bot: { id: 'b', name: '봇', intents: [], entities: [], contexts: [], flows: [flow], tools: [] } as unknown as Bot };
+/* ── 검사 · 쓰는 곳(시험 8 · 9) — 설계 서비스 SetRulesTest 와 같은 사례 · 같은 문장 ── */
+const ruleBot = (nodes: Record<string, unknown>[], kind = '일반', more: Partial<Bot> = {}): { flow: Flow; bot: Bot } => {
+  const flow = { id: 'f1', name: '흐름', kind, active: false, live: null, graph: { nodes: [{ id: 'n0', type: 'start', title: '시작', cfg: kind === '일반' ? { intent: '문의' } : {} }, ...nodes], edges: [] } } as unknown as Flow;
+  const bot = { id: 'b', name: '봇', intents: [{ name: '문의', desc: '', examples: [], slots: [], answer: '' }], entities: [], contexts: [], flows: [flow], tools: [], nlu: { ok: 0.8, ask: 0.5 }, ...more } as unknown as Bot;
+  return { flow, bot };
 };
+const texts = (nodes: Record<string, unknown>[], level: 'err' | 'warn', kind?: string) => { const { flow, bot } = ruleBot(nodes, kind); return problems(flow, bot).filter((p) => p.level === level && !/들어오는 길|출구가 비어/.test(p.text)).map((p) => p.text); };
+
+test('검사 — 저장 막는 오류의 사례 파일(설계 서비스 · 관리자 앱이 같은 파일을 읽는다)(시험 8)', () => {
+  const { cases } = JSON.parse(readFileSync(new URL('./fixtures/set-rules.json', import.meta.url), 'utf8')) as { cases: { name: string; node: Pick<GNode, 'type' | 'cfg' | 'clear'>; errors: string[] }[] };
+  for (const c of cases) assert.deepEqual(ctxNodeErrors(c.node, '「T」'), c.errors, c.name);
+});
+
+test('검사 — 새 모양의 저장 막는 오류 문장(시험 8)', () => {
+  assert.deepEqual(texts([setNode('s', [])], 'err'), ['「s」: 값 설정 줄이 없습니다']);
+  const many = Array.from({ length: 21 }, (_, i) => ({ op: 'set', key: `k${i}`, value: '' }));
+  assert.deepEqual(texts([setNode('s', many)], 'err'), ['「s」: 값 설정은 20줄까지입니다']);
+  assert.deepEqual(texts([setNode('s', [{ op: 'set', key: 'Bad', value: '' }, { op: 'set', key: 'sys_today', value: '' }, { op: 'clear', keys: [] }, { op: 'clear', keys: ['sys_caller', '1x'] }, { op: 'clear', scope: 'room' }, { op: 'move' }])], 'err'), [
+    '「s」 1번째 줄: 저장 이름을 영문 소문자로 넣어 주세요',
+    '「s」 2번째 줄: 「sys_」로 시작하는 시스템 값에는 넣을 수 없습니다',
+    '「s」 3번째 줄: 비울 이름을 고르세요',
+    '「s」 4번째 줄: 「sys_caller」는 시스템 값이라 비울 수 없습니다',
+    '「s」 4번째 줄: 비울 이름 「1x」 — 저장 이름 규칙(영문 소문자로 시작)에 맞지 않습니다',
+    '「s」 5번째 줄: 비우기 범위는 고른 이름 · 이 흐름 값 · 시스템 값 빼고 전부 중 하나입니다',
+    '「s」 6번째 줄: 값 넣기 · 비우기 중 하나여야 합니다',
+  ]);
+  assert.deepEqual(texts([setNode('s', [{ op: 'clear', keys: Array.from({ length: 51 }, (_, i) => `k${i}`) }])], 'err'), ['「s」 1번째 줄: 비울 이름은 50개까지입니다']);
+  // 옛 모양은 지금까지의 문장 그대로
+  assert.deepEqual(texts([setNode('s', null, { key: '', value: '' })], 'err'), ['「s」: 저장 이름을 영문 소문자로 넣어 주세요']);
+  // 들어갈 때 비우기 — 시작 노드에는 둘 수 없고, 다른 노드는 비우기 줄과 같은 규칙
+  const { flow, bot } = ruleBot([{ id: 'm', type: 'message', title: 'm', cfg: { text: '안녕' }, clear: { scope: 'flow', keep: ['Bad'] } }]);
+  (flow.graph.nodes[0] as GNode).clear = { keys: ['a'] };
+  assert.deepEqual(problems(flow, bot).filter((p) => p.level === 'err').map((p) => p.text), [
+    '「시작」: 시작 노드에는 「들어갈 때 비우기」를 둘 수 없습니다 — 시작 다음 노드에 두세요',
+    '「m」 들어갈 때 비우기: 남길 이름 「Bad」 — 저장 이름 규칙(영문 소문자로 시작)에 맞지 않습니다',
+  ]);
+});
+
+test('검사 — 경고: 어디에서도 만들지 않는 이름, 모듈 안의 「시스템 값 빼고 전부」, 같은 이름에 두 번 넣기(시험 8)', () => {
+  assert.deepEqual(texts([setNode('s', [{ op: 'set', key: 'a', value: '1' }, { op: 'set', key: 'a', value: '2' }, { op: 'clear', keys: ['a', 'typo'] }])], 'warn'), [
+    '「s」: 「a」에 값을 두 번 넣습니다 — 뒤 줄 값이 남습니다',
+    '「s」 3번째 줄: 「typo」는 이 봇 어디에서도 만들지 않습니다 — 이름이 틀렸을 수 있습니다',
+  ]);
+  assert.deepEqual(texts([setNode('s', [{ op: 'clear', scope: 'all' }]), { id: 'e', type: 'end', title: 'e', cfg: {} }], 'warn', '모듈').filter((x) => x.includes('비우')), ['「s」 1번째 줄: 모듈 안에서 「시스템 값 빼고 전부」를 비우면 부른 시나리오의 값까지 지웁니다']);
+});
 
 test('쓰는 곳 — 값 넣기 줄은 만드는 곳, 비우기 줄 · 들어갈 때 비우기의 이름은 쓰는 곳(쓰지 않는 변수 지우기가 지우지 않는다)(시험 9)', () => {
   const s = setNode('s', [{ op: 'set', key: 'a', value: '{b}' }, { op: 'clear', keys: ['c'] }, { op: 'clear', scope: 'flow', keep: ['d'] }]) as unknown as GNode;
