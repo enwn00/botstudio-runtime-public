@@ -1396,6 +1396,9 @@ async function fieldsChecked(s: Session, m: Msg, fields: FormField[], vis: FormF
   return remote;
 }
 
+/** 말풍선에서 가린 값 자리 — 값 길이를 드러내지 않게 늘 같은 네 글자 */
+export const ECHO_HIDDEN = '●●●●';
+
 /**
  * 저장할 값을 만든다 — stored 는 변수에 들어갈 값(가린 값), raw 는 가리기 전 값(원본을 받는 도구에만 넘긴다), read 는 화면 값으로 바꿔 둘 읽은 값, shown 은 말풍선
  */
@@ -1447,6 +1450,8 @@ function storedValues(m: Msg, vis: FormField[], { labels, keeps }: Picked) {
       if (f.keepRaw) stored[f.key + '_masked'] = raw[f.key + '_masked'] = masked; else v = masked;
       show = masked;
     }
+    // 말풍선에서 가림 — 값은 그대로 저장하고 말풍선에만 이름과 가림 표시
+    if (f.echoHide && show) show = `${f.label} ${ECHO_HIDDEN}`;
     stored[f.key] = v;
     if (show) shown.push(show);
   });

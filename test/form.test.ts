@@ -198,6 +198,15 @@ test('마스킹 — 기본은 가린 값만 변수 · 대화 상태 · 말풍선
   assert.ok(!kept.t.view().messages.some((m) => m.type === 'user'), '말풍선을 끄면 완료 카드만');
 });
 
+test('말풍선에서 가림 — 켠 칸은 고객 말풍선에 「이름 ●●●●」로, 변수에는 낸 값 그대로(시연 요청 19)', async () => {
+  const { t, vars } = await formTalk([field({ key: 'emp', label: '사번', echoHide: true }), field({ key: 'tail', label: '휴대폰 뒤 4자리', echoHide: true }), field({ key: 'nm', label: '이름' })]);
+  await t.send({ type: 'form', values: { emp: 'CC2041', tail: '1234', nm: '홍길동' } });
+  const bubble = t.view().messages.findLast((m) => m.type === 'user') as { text: string };
+  assert.equal(bubble.text, '사번 ●●●● · 휴대폰 뒤 4자리 ●●●● · 홍길동');
+  const v = await vars();
+  assert.deepEqual([v.emp, v.tail], ['CC2041', '1234']);
+});
+
 test('인증 설정 — 횟수 · 다시 받기 간격을 항목마다, 남은 횟수 · 기다릴 초를 화면에 보낸다', async () => {
   const { t, formOf } = await formTalk([field({ key: 'phone', label: '휴대폰', type: 'phone_verify', verify: { tries: 5, resendSec: 30, ttlMin: 1 } })]);
   await t.send({ type: 'send_code', field: 'phone', phone: '01012345678' });

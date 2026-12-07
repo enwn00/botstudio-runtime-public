@@ -143,6 +143,8 @@ export interface FormField {
   mask: string;
   /** 원본도 보관 — 켜면 {key} 는 원본, {key}_masked 는 가린 값(원본이 대화 기록에 남는다) */
   keepRaw: boolean;
+  /** 말풍선에서 가림 — 켜면 낸 값을 고객 말풍선에 「이름 ●●●●」로 보인다(변수 · 도구에는 그대로). 사번 · 휴대폰 뒤 4자리 같은 확인용 칸 */
+  echoHide: boolean;
   /** 선택 버튼 배치 — 0 이면 자동 */
   columns: number;
   /** 여러 개 고르기: 최소 개수(0~보기 수) · 최대 개수(0 이면 제한 없음) */
@@ -256,7 +258,7 @@ function readField(f: Record<string, unknown>): FormField {
     maxLength: int(f.maxLength, 1, FORM_LIMITS.value, FORM_LIMITS.value),
     digits: d ? { min: int(d.min, 1, FORM_LIMITS.digits, 1), max: int(d.max, 1, FORM_LIMITS.digits, FORM_LIMITS.digits) } : null,
     range: f.range === 'any' ? 'any' : 'future',
-    mask: str(f.mask), keepRaw: f.keepRaw === true,
+    mask: str(f.mask), keepRaw: f.keepRaw === true, echoHide: f.echoHide === true,
     columns: int(f.columns, 1, 4, 0),
     min: int(f.min, 0, FORM_LIMITS.options, 0), max: int(f.max, 1, FORM_LIMITS.options, 0),
     verify: { tries: int(vf.tries, 1, FORM_LIMITS.tries, VERIFY_DEFAULTS.tries), ttlMin: int(vf.ttlMin, 1, FORM_LIMITS.ttlMin, VERIFY_DEFAULTS.ttlMin), resendSec: int(vf.resendSec, 0, FORM_LIMITS.resendSec, VERIFY_DEFAULTS.resendSec) },
