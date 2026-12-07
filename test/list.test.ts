@@ -453,6 +453,31 @@ test('말로 고르기(4-8-a) — 항목 이름 · 순서 말이면 누른 것�
   assert.equal(many.view().wait?.type, 'list', '여러 항목이 맞으면 고르지 않는다');
 });
 
+test('말로 고르기 — 항목 값의 일부 낱말 · 다른 글자 칸으로도 맞는 항목이 하나면 고른다', async () => {
+  const after = '{picked_name} · {selected_branch}';
+  const ELDERS = { ...BRANCHES, fields: [...BRANCHES.fields, { key: 'owner', label: '받는 분', type: 'text' }, { key: 'item', label: '품목', type: 'text' }],
+    rows: [
+      { name: '주문 1', owner: '김영희 어르신', item: '욕창예방 방석', state: '01' },
+      { name: '주문 2', owner: '박철수 어르신', item: '보행 보조기', state: '01' },
+      { name: '주문 3', owner: '이순자 어르신', item: '목욕 의자', state: '02' },
+    ] };
+  const byOwner = await talk((await serve(snapWith(ELDERS, after))).app);
+  await byOwner.say('박철수 어르신 거요');
+  assert.equal(byOwner.botTexts().at(-1), '주문 2 · 2', byOwner.raw());
+  const byItem = await talk((await serve(snapWith(ELDERS, after))).app);
+  await byItem.say('방석 건요');
+  assert.equal(byItem.botTexts().at(-1), '주문 1 · 1');
+  const byLabel = await talk((await serve(snapWith(ELDERS, after))).app);
+  await byLabel.say('공사 중인 거');
+  assert.equal(byLabel.botTexts().at(-1), '주문 3 · 3', '코드 값을 바꾼 글자로도 견준다');
+  const all = await talk((await serve(snapWith(ELDERS, after))).app);
+  await all.say('어르신 거요');
+  assert.equal(all.view().wait?.type, 'list', '모든 항목에 맞는 낱말로는 고르지 않는다');
+  const ask = await talk((await serve(snapWith(ELDERS, after))).app);
+  await ask.say('방석 언제 와요?');
+  assert.equal(listOf(ask.view())!.chosen, null, '물음꼴은 고르지 않는다');
+});
+
 test('말로 고르기 — 누르지 않는 목록은 순서 말을 쓰지 않는다', async () => {
   const t = await talk((await serve(snapWith({ ...BRANCHES, pick: 'link' }, '다음'))).app);
   await t.say('첫 번째');

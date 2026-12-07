@@ -14,7 +14,7 @@ import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
-import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
+import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, rowByWords, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
@@ -789,6 +789,9 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       return true;
     }
     if (short) { tr(s, '목록', `짧은 대답 「${text}」 → 하던 단계로`); resumePending(s); return true; }
+    // 항목 값의 일부 — 글자 칸 여러 개의 낱말과 견줘 맞는 항목이 하나면 고른다(물음꼴은 새 문의로)
+    const byWords = hit || isQuestion(text) ? null : rowByWords(said.text, rows.map((r) => rowTexts(spec, r)));
+    if (byWords) { tr(s, '목록', `항목 낱말 「${byWords.by.join(' · ')}」 → ${byWords.index + 1}번째`); await pickItem(s, w.m, byWords.index, true); return true; }
     return false;
   }
   // 입력 폼 — 짧은 대답만 문서로 보내지 않고 하던 단계로(폼 칸 채우기는 4-8-b)
@@ -823,6 +826,12 @@ async function answerBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extr
   coFill(s, curBot(), w.flow, n.id, without(text, c.ents.filter((g) => g.entity === slot.entity && g.value === value).map((g) => g.text)));
   await choose(s, options[index].label, true);
   return true;
+}
+
+/** 목록 항목을 말로 고를 때 견줄 값 — 이미지 · 링크를 뺀 칸과 코드 값을 바꾼 글자({칸}_label) */
+function rowTexts(spec: ListSpec, row: Record<string, unknown>): string[] {
+  const keys = spec.fields.filter((f) => f.type !== 'image' && f.type !== 'link').flatMap((f) => [f.key, `${f.key}_label`]);
+  return [...new Set([spec.echoField, ...keys])].map((k) => row?.[k]).filter((v): v is string | number => typeof v === 'string' || typeof v === 'number').map(String);
 }
 
 /** 버튼 선택 노드의 보기(이름이 빈 것은 뺌) */
