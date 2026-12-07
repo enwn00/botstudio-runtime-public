@@ -1162,12 +1162,20 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
   const keys = Object.keys(got);
   if (!keys.length) return false;
   keys.forEach((k) => { values[k] = got[k]; });
-  tr(s, '나누기', `「${text}」 → 같은 시나리오 #${c.intent} → 폼 칸 ${keys.map((k) => `${k}=${got[k]}`).join(', ')}`);
+  const hid = (k: string) => { const f = open.find((x) => x.key === k); return !!(f?.echoHide || f?.mask); };
+  tr(s, '나누기', `「${text}」 → 같은 시나리오 #${c.intent} → 폼 칸 ${keys.map((k) => `${k}=${hid(k) ? ECHO_HIDDEN : got[k]}`).join(', ')}`);
   fillSlots(s, c.it, c.ents, true);
-  // 고르는 항목은 저장값 대신 보기 표시명으로 말한다
-  const shown = keys.map((k) => { const f = open.find((x) => x.key === k)!; return PICK_TYPES.includes(f.type) ? choicesFor(f, values).find((x) => x.value === got[k])?.label ?? got[k] : got[k]; });
+  // 고르는 항목은 저장값 대신 보기 표시명으로 말한다. 말풍선에서 가림 · 마스킹 칸은 값 대신 칸 이름만(「휴대폰 뒤 4자리」)
+  const parts = keys.map((k) => {
+    const f = open.find((x) => x.key === k)!;
+    if (f.echoHide || f.mask) return { text: f.label || k, hidden: true };
+    const v = PICK_TYPES.includes(f.type) ? choicesFor(f, values).find((x) => x.value === got[k])?.label ?? got[k] : got[k];
+    return { text: `「${v}」`, hidden: false };
+  });
+  const last = parts[parts.length - 1].text.replace(/[「」]/g, '');
+  const listed = `${parts.map((p) => p.text).join(' · ')}${eulreul(last)}`;
   s.msgs.splice(w.m, 1);
-  say(s, 'bot', `말씀하신 ${shown.map((x) => `「${x}」`).join(' · ')}${eulreul(shown[shown.length - 1])} 채웠어요. 확인하고 보내 주세요.`, { via: '폼 칸 채움' });
+  say(s, 'bot', `${parts.every((p) => p.hidden) ? listed : `말씀하신 ${listed}`} 채웠어요. 확인하고 보내 주세요.`, { via: '폼 칸 채움' });
   s.msgs.push(m);
   w.m = s.msgs.length - 1;
   return true;

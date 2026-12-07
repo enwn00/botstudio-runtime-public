@@ -122,10 +122,10 @@ for (const c of INSIDE) {
 }
 
 // 9-5 — 입력 폼을 기다리는 중 같은 시나리오의 인텐트로 나뉜 말로 빈 칸을 채운다(제출은 고객이)
-function formBot(): Snapshot {
+function formBot(hide: string[] = []): Snapshot {
   const base = insideBot();
   const consult = base.flows.find((f) => f.id === 'f_consult')!;
-  const field = (f: Record<string, unknown>) => ({ required: true, visible: null, ...f });
+  const field = (f: Record<string, unknown>) => ({ required: true, visible: null, ...f, ...(hide.includes(String(f.key)) ? { echoHide: true } : {}) });
   const form = { id: 'mc', type: 'form', title: '조건', cfg: { fields: [
     field({ key: 'industry', label: '업종', type: 'radio', choices: [['beauty', '뷰티'], ['food', '식품'], ['fashion', '패션']].map(([value, label]) => ({ value, label })) }),
     field({ key: 'budget', label: '월 예산', type: 'text' }),
@@ -143,8 +143,8 @@ function formBot(): Snapshot {
   return { ...base, entities, intents } as unknown as Snapshot;
 }
 
-async function atForm() {
-  const { app, store } = await serve(formBot());
+async function atForm(hide: string[] = []) {
+  const { app, store } = await serve(formBot(hide));
   const t = await talk(app);
   await t.say('광고 대행 상담');
   await t.choose('국내');
@@ -162,6 +162,20 @@ test('폼 칸 채우기 — 기다리는 중 「뷰티고 월 천만 원이요�
   assert.ok(t.botTexts().includes('말씀하신 「뷰티」 · 「월 1,000만 원」을 채웠어요. 확인하고 보내 주세요.'), t.raw());
   const trace = (await store.session(t.id))!.state.trace;
   assert.ok(trace.some((x) => x.kind === '나누기' && x.text.includes('폼 칸 industry=beauty, budget=월 1,000만 원')));
+});
+
+test('폼 칸 채우기 — 말풍선에서 가림 칸은 안내에 값 대신 칸 이름만, 실행 기록에도 값을 남기지 않는다(시연 요청 26)', async () => {
+  const mixed = await atForm(['budget']);
+  await mixed.t.say('뷰티 광고 대행이고 월 천만 원이요');
+  assert.ok(mixed.t.botTexts().includes('말씀하신 「뷰티」 · 월 예산을 채웠어요. 확인하고 보내 주세요.'), mixed.t.raw());
+  const all = await atForm(['industry', 'budget']);
+  await all.t.say('뷰티 광고 대행이고 월 천만 원이요');
+  const form = all.t.last();
+  assert.deepEqual(form.type === 'form' && form.values, { industry: 'beauty', budget: '월 1,000만 원' }, '값은 그대로 채운다');
+  assert.ok(all.t.botTexts().includes('업종 · 월 예산을 채웠어요. 확인하고 보내 주세요.'), all.t.raw());
+  assert.ok(!all.t.botTexts().some((x) => x.includes('뷰티') || x.includes('1,000만')), all.t.raw());
+  const trace = (await all.store.session(all.t.id))!.state.trace;
+  assert.ok(trace.some((x) => x.kind === '나누기' && x.text.includes('폼 칸 industry=●●●●, budget=●●●●')), JSON.stringify(trace.slice(-3)));
 });
 
 test('폼 칸 채우기 — 이미 든 칸은 덮어쓰지 않고, 휴대폰 인증 칸은 채우지 않는다', async () => {
