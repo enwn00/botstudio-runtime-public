@@ -117,20 +117,30 @@ const KOR_NUM: Record<string, number> = {
 };
 
 /**
- * 순서 말 — 다듬은 말 전체가 이 꼴일 때만(뒤에 다른 말이 붙으면 순서 말이 아님). 1부터 센 자리, 마지막은 'last'.
+ * 순서 말 — 다듬은 말 전체가 이 꼴일 때만(뒤에 다른 말이 붙으면 순서 말이 아님). 1부터 센 자리, 마지막은 'last', 끝에서 n번째는 -n.
+ * 꼬리 「있는 거」 · 「거」 · 「걸로」와 「위에서 · 아래에서 · 끝에서 n번째」, 「맨 · 제일 · 가장 + 위 · 아래 · 끝」을 받는다(규칙만 — 같은 말엔 늘 같은 결과).
  * numericLabels 가 참이면(보기 이름에 숫자뿐인 것이 있으면) 숫자만 친 말은 순서로 보지 않는다(정확 일치가 먼저)
  */
 export function ordinal(said: string, numericLabels = false): number | 'last' | null {
-  const f = flat(said).replace(/(거|것|꺼|걸로|걸|으로|로)$/, '');
+  let f = flat(said).replace(/(?:에)?(?:있는|있던|나온|보이는)?(?:거|것|꺼|걸로|걸|건|게|으로|로)?$/, '');
+  const fromEnd = /^(아래|밑|끝|뒤)에서(부터)?./.test(f);
+  f = f.replace(/^(위|앞|아래|밑|끝|뒤)에서(부터)?(?=.)/, '');
   if (!f) return null;
-  if (/^(맨앞|처음|맨위|맨처음)(에|의)?$/.test(f)) return 1;
-  if (/^(마지막|맨끝|맨아래|맨마지막|끝에|끝)(에|의)?$/.test(f)) return 'last';
+  if (/^((맨|제일|가장)(앞|위|처음)|처음|맨처음)(에|의)?$/.test(f)) return fromEnd ? null : 1;
+  if (/^((맨|제일|가장)(끝|아래|밑|뒤|마지막)|마지막|끝에|끝)(에|의)?$/.test(f)) return fromEnd ? null : 'last';
+  let n: number | null = null;
   let m = /^(\d{1,2})(번째|번|째)$/.exec(f);
-  if (m) return Number(m[1]) || null;
-  m = /^(.+?)(번째|째)$/.exec(f);
-  if (m && KOR_NUM[m[1]]) return KOR_NUM[m[1]];
-  if (!numericLabels && /^\d{1,2}$/.test(f)) return Number(f) || null;
-  return null;
+  if (m) n = Number(m[1]) || null;
+  else if ((m = /^(.+?)(번째|째)$/.exec(f)) && KOR_NUM[m[1]]) n = KOR_NUM[m[1]];
+  else if (!fromEnd && !numericLabels && /^\d{1,2}$/.test(f)) n = Number(f) || null;
+  if (n == null) return null;
+  return fromEnd ? (n === 1 ? 'last' : -n) : n;
+}
+
+/** 순서 말을 0부터 센 자리로(범위 밖이면 -1) */
+export function ordinalIndex(k: number | 'last', size: number): number {
+  const j = k === 'last' ? size - 1 : k < 0 ? size + k : k - 1;
+  return j >= 0 && j < size ? j : -1;
 }
 
 /**
@@ -145,8 +155,44 @@ export function shortAnswer(text: string): 'yes' | 'no' | null {
   return null;
 }
 
+/** 폼을 내라는 짧은 말 — 긍정 짧은 대답, 또는 「(네) (이대로) 보내 · 제출해 · 접수해 · 신청해 (주세요)」 */
+export function submitAnswer(text: string): boolean {
+  const f = flat(String(text).replace(/[.,!?~…]/g, ''));
+  if (!f || f.length > 16) return false;
+  return shortAnswer(text) === 'yes' || /^(네|넵|예|응|좋아요)*(이대로|그대로)?(보내|제출해|접수해|신청해|등록해)(주세요|줘요|줘|요|주시면돼요)?$/.test(f);
+}
+
 /** 물음꼴 — 물음표, 또는 「나요 · 까요 · 인가요 · 뭐예요 · 얼마」로 끝남. 「그 외 먼저」가 켜져 있어도 물음꼴은 지금처럼 답한다 */
 export const isQuestion = (text: string): boolean => {
   const t = String(text).trim();
   return /[?？]\s*$/.test(t) || /(나요|까요|가요|인가요|뭐예요|뭔가요|얼마(예요|에요|인가요|죠)?|어때요|있어요|되나요|돼요)$/.test(t.replace(/[.!~\s]+$/, ''));
 };
+
+/* ── 목록 항목을 낱말로 고르기 — 「○○ 어르신 거요」 · 「방석 건요」처럼 항목 값의 일부만 말할 때 ── */
+const ROW_STOP = new Set(['거', '건', '것', '꺼', '걸', '걸로', '게', '이거', '그거', '저거', '이것', '그것', '저것', '좀', '제', '저', '그']);
+const ROW_JOSA = /(으로|에서|에게|까지|부터|이랑|랑|을|를|이|가|은|는|에|의|도|만|로|과|와|님|씨)$/;
+const rowWordsOf = (t: string) => String(t).toLowerCase().split(/[\s.,!?~…·"'「」()[\]/:;-]+/).filter(Boolean);
+/** 말의 낱말 — 조사 · 「님」을 떼고(남는 말이 두 글자 이상일 때만), 두 글자 이상 · 「거 · 건」 같은 말은 뺀다 */
+function saidWords(said: string): string[] {
+  return [...new Set(rowWordsOf(said).map((w) => { const x = w.replace(ROW_JOSA, ''); return x.length >= 2 ? x : w; }).filter((w) => w.length >= 2 && !ROW_STOP.has(w)))];
+}
+
+/**
+ * 말의 낱말이 항목 값(글자 칸 여러 개)의 낱말에 들어 있는 항목을 고른다. 모든 항목에 맞는 낱말(「어르신」)은 가르는 힘이 없어 세지 않고(항목이 둘 이상일 때),
+ * 맞은 낱말이 가장 많은 항목이 하나일 때만 고른다. 규칙만 쓴다 — 같은 말엔 늘 같은 결과
+ */
+export function rowByWords(said: string, rows: string[][]): { index: number; by: string[] } | null {
+  const words = saidWords(said);
+  if (!words.length || !rows.length) return null;
+  const rowWords = rows.map((values) => values.flatMap(rowWordsOf));
+  const got = rows.map(() => [] as string[]);
+  for (const w of words) {
+    const hit = rowWords.flatMap((rw, i) => (rw.some((x) => x.includes(w)) ? [i] : []));
+    if (!hit.length || (rows.length > 1 && hit.length === rows.length)) continue;
+    hit.forEach((i) => got[i].push(w));
+  }
+  const best = Math.max(...got.map((x) => x.length));
+  if (!best) return null;
+  const top = got.flatMap((x, i) => (x.length === best ? [i] : []));
+  return top.length === 1 ? { index: top[0], by: got[top[0]] } : null;
+}

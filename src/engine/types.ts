@@ -42,6 +42,8 @@ export interface Flow {
   savedName: string;
   live: LiveVersion | null;
   updated: string;
+  /** 서버가 준 판 — 저장할 때 baseRev 로 돌려보낸다(다른 곳에서 먼저 저장했으면 409) */
+  rev?: string;
   dirty: boolean;
 }
 
