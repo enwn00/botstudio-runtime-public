@@ -423,3 +423,24 @@ test('흉내 모드 — 요청에 주소가 있으면 지식 문서 다음에 �
   await build(new AiRuns(new MemoryStore(), { agentFetch: plain.fetchImpl }), '환불 문의 봇');
   assert.ok(!plain.seen.some((s) => s.path === '/knowledge/url'));
 });
+
+test('흉내 만들기 중 [멈추기] — 차례 사이에 멈추고 「멈추기 전까지 저장한 초안」으로 끝 보고를 남긴다', async () => {
+  // 흉내 모델이 한순간에 끝나면 멈추기가 닿지 못한다(화면에서 늘 「다 만들었습니다」) — 답마다 틈을 두면 멈춘다
+  const api = fakeApi();
+  const store = new MemoryStore();
+  const runs = new AiRuns(store, { agentFetch: api.fetchImpl, mockStepMs: 40 });
+  const { id, done } = await runs.start({ botId: 'bot_1', prompt: '환불 문의 받는 봇 만들어 줘', mode: 'mock', agent: LINK });
+  await done;
+  const { done: building } = await runs.continue(id, { kind: 'confirm', agent: LINK2 });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(await runs.stop(id), true, '도는 중에는 멈추기를 받는다');
+  const started = Date.now();
+  await building;
+  assert.ok(Date.now() - started < 200, '기다리던 답을 버리고 바로 멈춘다');
+  const run = (await store.aiRun(id))!;
+  const state = run.state as { stop: { reason: string }; report: { summary: string }; events: { type: string }[] };
+  assert.deepEqual([run.status, state.stop.reason], ['ended', 'cancelled']);
+  assert.match(state.report.summary, /^멈추기 전까지 저장한/);
+  assert.deepEqual(state.events.slice(-2).map((e) => e.type), ['report', 'stopped']);
+  assert.ok(!api.seen.some((s) => s.path === '/evals/run'), '멈춘 뒤의 도구는 부르지 않는다');
+});

@@ -20,6 +20,8 @@ export interface Config {
   aiBuilderHistoryDays: number;
   /** AI 봇 만들기 Ollama 모드의 문맥 길이(토큰) — Ollama 기본(4096)으로는 도구 설명 · 봇 읽기 결과가 들어가지 않는다 */
   aiBuilderOllamaCtx: number;
+  /** AI 봇 만들기 흉내 모드의 답마다 기다리는 시간(ms) — 한순간에 끝나 [멈추기]를 누를 틈이 없지 않게 */
+  aiBuilderMockStepMs: number;
   /** 봇마다 남길 릴리스 수. 새 릴리스를 받을 때 그보다 오래된 것을 지운다(하던 대화가 묶인 것은 남긴다). 0 이면 지우지 않는다 */
   releaseKeep: number;
   /**
@@ -164,6 +166,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (sessionSweepMinutes < 1) throw new Error('SESSION_SWEEP_MINUTES 는 1 이상이어야 합니다.');
   const aiBuilderHistoryDays = wholeNumber(env, 'AI_BUILDER_HISTORY_DAYS', 30);
   const aiBuilderOllamaCtx = wholeNumber(env, 'AI_BUILDER_OLLAMA_CTX', 16_384);
+  const aiBuilderMockStepMs = wholeNumber(env, 'AI_BUILDER_MOCK_STEP_MS', 400);
   if (aiBuilderOllamaCtx < 4096) throw new Error('AI_BUILDER_OLLAMA_CTX 는 4096 이상이어야 합니다.');
   if (aiBuilderHistoryDays < 1) throw new Error('AI_BUILDER_HISTORY_DAYS 는 1 이상이어야 합니다.');
   if (env.LLM_PROVIDER === 'anthropic' && !env.ANTHROPIC_API_KEY) throw new Error('LLM_PROVIDER=anthropic 이면 ANTHROPIC_API_KEY 를 넣어 주세요.');
@@ -189,6 +192,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sessionSweepMinutes,
     aiBuilderHistoryDays,
     aiBuilderOllamaCtx,
+    aiBuilderMockStepMs,
     releaseKeep: wholeNumber(env, 'RELEASE_KEEP', 5),
     llm: {
       provider: llmProvider,

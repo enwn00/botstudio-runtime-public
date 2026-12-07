@@ -30,11 +30,25 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'retry-after-ms': '1', 'request-id': 'req_mock' } });
 
 /** 대본대로 답하는 SDK 클라이언트. 대본이 끝나면 「끝」 답을 돌려준다 */
-export function mockModel(script: MockStep[], { maxRetries = 2 }: { maxRetries?: number } = {}): MockModel {
+/** ms 만큼 기다린다 — 그 사이 signal 이 멈추면 AbortError 로 그친다 */
+function waitOrAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = () => { clearTimeout(timer); reject(new DOMException('멈춤', 'AbortError')); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, ms);
+    if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
+/**
+ * stepMs — 답마다 기다리는 시간. 화면에서 흉내 실행이 한순간에 끝나 [멈추기]가 닿지 못하지 않게, 실제 모델처럼 차례 사이에 틈을 둔다.
+ * 기다리는 중에 멈추기 신호가 오면 바로 그친다(SDK 가 멈춤으로 본다)
+ */
+export function mockModel(script: MockStep[], { maxRetries = 2, stepMs = 0 }: { maxRetries?: number; stepMs?: number } = {}): MockModel {
   const requests: Record<string, unknown>[] = [];
   let at = 0, ids = 0;
   const fetchImpl: typeof fetch = async (_url, init) => {
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    if (stepMs > 0) await waitOrAbort(stepMs, init?.signal ?? undefined);
     requests.push(body);
     const step = script[at++] ?? { text: '흉내 대본이 끝났습니다.' };
     if ('error' in step) return json(step.error, { type: 'error', error: { type: step.error === 429 ? 'rate_limit_error' : 'api_error', message: '흉내 오류' } });

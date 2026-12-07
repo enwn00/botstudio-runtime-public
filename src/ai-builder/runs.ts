@@ -117,6 +117,8 @@ export interface AiRunsOptions {
   ollama?: OllamaModelOptions;
   /** 흉내 모드의 대본 — 시험이 바꿔 끼운다(기본: 요청 문장에 맞는 예시 대본) */
   mockScript?: (prompt: string) => MockStep[];
+  /** 흉내 모드의 답마다 기다리는 시간(ms). 기본 0 — 서버는 설정 값을 넘겨 [멈추기]가 차례 사이에 닿게 한다 */
+  mockStepMs?: number;
   limits?: AiLimits;
   effort?: AiEffort;
   model?: string;
@@ -376,7 +378,7 @@ export class AiRuns {
     const script = mode === 'mock' ? (this.options.mockScript ?? mockScriptFor)(state.prompt).slice(state.mockAt) : [];
     if (mode === 'ollama' && !this.options.ollama) throw new Error('Ollama 설정(OLLAMA_URL)이 없어 Ollama 모드로 돌 수 없습니다.');
     const client = mode === 'mock'
-      ? mockModel(script).client
+      ? mockModel(script, { stepMs: this.options.mockStepMs ?? 0 }).client
       : mode === 'ollama'
         ? ollamaModel(this.options.ollama!).client
         : (this.options.claudeClient ?? ((k: string) => new Anthropic({ apiKey: k, maxRetries: 2 })))(key);
