@@ -145,19 +145,27 @@ export function robotsAllows(robots: Robots, pathAndQuery: string): boolean {
 const DENY_WORDS = new Set([
   'api', 'graphql', 'review', 'reviews', '리뷰', '후기', 'order', 'orders', '주문', 'myshop', 'mypage', 'myinfo', 'myaccount', 'account', 'accounts',
   'member', 'members', '회원', 'cart', 'basket', '장바구니', 'checkout', 'payment', 'login', 'signin', 'logout', 'signup', 'register', 'join', 'auth', 'oauth',
-  'comment', 'comments', '댓글', 'qna', 'community', 'profile', 'wishlist', 'admin',
+  'comment', 'comments', '댓글', 'qna', 'community', 'profile', 'wishlist', 'admin', 'wp-json', 'users',
 ]);
+/** 붙은 꼴(reviewlist · member_info · 고객후기)도 막는 낱말 — 낱말 경계 안에서만 본다(preview · reviewing 은 통과) */
+const DENY_JOINED = /^(review|reviews|member|members|comment|comments|order|orders|qna|mypage|myshop|wishlist)(list|view|write|detail|details|board|info|form|page|_?\d+)$|^(my)(order|orders|review|reviews|info|account|page)$/;
+const DENY_KO_PART = /후기|리뷰|회원|댓글|장바구니/;
 const LOGIN_WORDS = new Set(['login', 'signin', 'log-in', 'sign-in', 'auth', 'oauth', 'sso', 'session', '로그인']);
 
 const wordsOf = (path: string): string[] => {
   let decoded: string;
   try { decoded = decodeURIComponent(path); } catch { decoded = path; }
-  return decoded.toLowerCase().split('/').flatMap((seg) => [seg, ...seg.split(/[^a-z0-9가-힣-]+/), ...seg.split(/[^a-z0-9가-힣]+/)]).filter(Boolean);
+  // 낙타 꼴(reviewList)은 낱말 경계로 나눈다
+  const split = decoded.replace(/([a-z0-9])([A-Z])/g, '$1/$2');
+  return split.toLowerCase().split(/[/?&=]/).flatMap((seg) => [seg, ...seg.split(/[^a-z0-9가-힣-]+/), ...seg.split(/[^a-z0-9가-힣]+/)]).filter(Boolean);
 };
 
-/** 개인 정보가 있을 법한 경로면 그 낱말 */
+const denied = (w: string) => DENY_WORDS.has(w) || DENY_JOINED.test(w) || (/[가-힣]/.test(w) && DENY_KO_PART.test(w));
+
+/** 개인 정보가 있을 법한 경로면 그 낱말 — 경로와 쿼리(이름 · 값, 예: ?bo_table=review)를 함께 본다 */
 export function deniedWord(u: URL): string | null {
-  return wordsOf(u.pathname).find((w) => DENY_WORDS.has(w)) ?? null;
+  const words = [...wordsOf(u.pathname), ...[...u.searchParams].flatMap(([k, v]) => [...wordsOf(k), ...wordsOf(v)])];
+  return words.find(denied) ?? null;
 }
 
 const looksLogin = (u: URL) => wordsOf(u.pathname).some((w) => LOGIN_WORDS.has(w)) || /(^|&)(returnurl|return_url|redirect_uri)=/i.test(u.search.slice(1));

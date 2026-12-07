@@ -5,7 +5,7 @@ import { after, test } from 'node:test';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setPrivateHosts } from '../src/fetch/safe-fetch.ts';
-import { DATA_NOTICE, WebFetchRefused, WebFetcher, asData, fetchPageTool, findInstructions, parseRobots, robotsAllows, type WebFetchOptions } from '../src/ai-builder/web-fetch.ts';
+import { DATA_NOTICE, WebFetchRefused, WebFetcher, asData, deniedWord, fetchPageTool, findInstructions, parseRobots, robotsAllows, type WebFetchOptions } from '../src/ai-builder/web-fetch.ts';
 import { AiRuns } from '../src/ai-builder/runs.ts';
 import type { MockStep } from '../src/ai-builder/mock.ts';
 import { MemoryStore } from '../src/store/memory.ts';
@@ -330,4 +330,14 @@ test('robots 규칙 읽기 — 퍼센트 이스케이프는 대소문자를 맞�
   assert.equal(robotsAllows(r, '/private%2Fdata'), false);
   assert.equal(robotsAllows(r, '/a%2Fb/c'), false, '규칙 쪽 소문자도 맞춘다');
   assert.equal(robotsAllows(r, '/private/data'), true, '%2F 는 / 로 풀지 않는다(다른 경로)');
+});
+
+/* ── QA(AIB-E) 흠 1~3 · 참고 ── */
+
+test('막는 경로 — 쿼리 값 · 붙은 낱말 · 낙타 꼴도 보고, 낱말 경계 밖의 일반 낱말은 통과시킨다', () => {
+  const at = (p: string) => deniedWord(new URL(`https://shop.example${p}`));
+  for (const p of ['/bbs/board.php?bo_table=review', '/reviewList', '/reviewlist.html', '/wp-json/wp/v2/users', '/board.php?bo_table=qna&wr_id=3', '/shop/myorder', '/event/고객후기', '/goods/view?tab=reviews', '/member_info.php'])
+    assert.ok(at(p), `${p} 는 막아야 한다`);
+  for (const p of ['/preview', '/blog/reviewing-2026', '/guide/ordering', '/bbs/board.php?bo_table=notice', '/products?page=2&sort=new', '/faq', '/apiary-honey', '/author/kim'])
+    assert.equal(at(p), null, `${p} 는 통과해야 한다`);
 });
