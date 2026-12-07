@@ -140,3 +140,16 @@ test('휴대폰 · 사업자등록번호는 더 긴 숫자의 일부를 잡지 �
   assert.deepEqual(ids('번호는1234567890 이에요'), ['sys.bizno'], '한글이 붙은 것은 그대로 잡는다');
   assert.deepEqual(ids('123-45-67890 · 010-1234-5678'), ['sys.bizno', 'sys.phone']);
 });
+
+test('숫자 정규식 엔터티는 연도 · 날짜 자리를 잡지 않는다(고칠목록 E-6b)', () => {
+  const ents = [{ id: 'phone4', name: '휴대폰 뒤 4자리', desc: '', type: 'regex', pattern: '(?<![0-9A-Za-z])\\d{4}(?![0-9])', values: [] }] as unknown as Parameters<typeof extractEntities>[1];
+  const got = (t: string) => extractEntities(t, ents).filter((g) => g.entity === 'phone4').map((g) => g.value);
+  assert.deepEqual(got('2026년 12월 실적 알려줘, 뒷자리는 1234'), ['1234']);
+  for (const t of ['2026년 실적', '2026 년 실적', '2026-12-01 주문', '2026.12.1 이후', '2026/12 정산']) assert.deepEqual(got(t), [], t);
+  assert.deepEqual(got('2026'), ['2026'], '홀로 쓴 숫자는 그대로 잡는다');
+  assert.deepEqual(got('2012-3456'), ['2012', '3456'], '월로 읽히지 않으면 연도로 보지 않는다');
+  const two = [{ id: 'n2', name: '두 자리', desc: '', type: 'regex', pattern: '\\d{2}', values: [] }] as unknown as Parameters<typeof extractEntities>[1];
+  assert.deepEqual(extractEntities('12월 1일~7일 건 중 35', two).filter((g) => g.entity === 'n2').map((g) => g.value), ['35'], '날짜 · 기간 자리와 겹치는 숫자는 뺀다');
+  const code = [{ id: 'code', name: '매체 코드', desc: '', type: 'regex', pattern: 'AD\\d{4}', values: [] }] as unknown as Parameters<typeof extractEntities>[1];
+  assert.deepEqual(extractEntities('AD2026년', code).map((g) => g.value), ['AD2026'], '숫자만이 아닌 정규식은 그대로');
+});

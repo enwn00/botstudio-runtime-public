@@ -59,13 +59,23 @@ export function extractEntities(text: string, entities: Entity[]): Found[] {
     let m: RegExpExecArray | null;
     while ((m = re.exec(t))) { if (!m[0]) { re.lastIndex++; continue; } take(m.index, m.index + m[0].length, entity, value ? value(m) : m[0].trim()); }
   };
+  // 기본 날짜 · 기간이 잡는 자리(값을 읽지 못해도 자리는 날짜 말이다)
+  let spans: [number, number][] | null = null;
+  const dateSpans = () => spans ??= SYSTEM_ENTITIES.filter((x) => x.id === 'sys.date' || x.id === 'sys.period')
+    .flatMap((x) => [...t.matchAll(new RegExp(x.re.source, 'g'))].filter((m) => m[0]).map((m): [number, number] => [m.index, m.index + m[0].length]));
   // 봇 엔터티의 후보를 모두 모아 긴 것부터 — 같은 길이면 엔터티 순서, 그다음 앞자리
   const cands: { s: number; e: number; len: number; k: number; entity: string; value: string }[] = [];
   entities.forEach((en, k) => {
     if (en.type === 'regex') {
       const re = safeRegExp(en.pattern);
       let m: RegExpExecArray | null;
-      while (re && (m = re.exec(t))) { if (!m[0]) { re.lastIndex++; continue; } cands.push({ s: m.index, e: m.index + m[0].length, len: m[0].length, k, entity: en.id, value: m[0].trim() }); }
+      while (re && (m = re.exec(t))) {
+        if (!m[0]) { re.lastIndex++; continue; }
+        const s = m.index, e = s + m[0].length;
+        // 숫자만 잡는 정규식(「휴대폰 뒤 4자리」 같은)이 연도 · 날짜 자리를 잡지 않게 한다 — 슬롯 · 가림 · 실행 기록이 같은 결과(고칠목록 E-6b)
+        if (/^\d+$/.test(m[0].trim()) && (yearAt(t, s, e) || dateSpans().some(([a, b]) => s < b && e > a))) continue;
+        cands.push({ s, e, len: m[0].length, k, entity: en.id, value: m[0].trim() });
+      }
       return;
     }
     const words = en.values.flatMap((v) => [v.value, ...v.synonyms].map((w) => ({ w: w.replace(/\s+/g, ''), value: v.value }))).filter((x) => x.w);
@@ -74,6 +84,13 @@ export function extractEntities(text: string, entities: Entity[]): Found[] {
   cands.sort((a, b) => b.len - a.len || a.k - b.k || a.s - b.s).forEach((c) => take(c.s, c.e, c.entity, c.value));
   SYSTEM_ENTITIES.forEach((en) => scan(new RegExp(en.re.source, 'g'), en.id, en.value));
   return found.sort((a, b) => a.s - b.s);
+}
+
+/** text[s..e] 가 연도 자리인가 — 19xx · 20xx 바로 뒤에 「년」이 오거나 「-12-01 · .12.1 · /12」처럼 월(일)이 이어진다 */
+export function yearAt(text: string, s: number, e: number): boolean {
+  if (!/^(19|20)\d{2}$/.test(text.slice(s, e))) return false;
+  const after = text.slice(e);
+  return /^\s?년/.test(after) || /^[-./](0?[1-9]|1[0-2])(?![0-9])/.test(after);
 }
 
 /* ── 인텐트 고르기: 엔터티를 지우고, 말끝 · 조사를 떼고, 남은 낱말(어간)끼리 얼마나 맞는지 본다 ── */
