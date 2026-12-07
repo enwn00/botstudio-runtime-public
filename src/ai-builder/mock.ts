@@ -96,10 +96,11 @@ function fullScript(p: ScriptPlan): MockStep[] {
     { text: '엔터티를 더합니다.', tools: [{ name: 'save_entities', input: { entities: [{ id: p.entity.id, name: p.entity.name, type: 'regex', values: [], pattern: p.entity.pattern }] } }] },
     { text: '인텐트와 예시를 넣습니다.', tools: [{ name: 'save_intents', input: { intents: p.intents.map((i) => ({ ...i, answer: '' })) } }] },
     { text: '시나리오 초안을 만듭니다.', tools: [{ name: 'save_flow', input: { flow_id: p.flow.id, name: p.flow.name, update: false, base_rev: '', graph_json: JSON.stringify(graph) } }] },
-    { text: '지식 문서 초안을 넣습니다.', tools: [{ name: 'save_knowledge', input: { doc_id: '', title: p.doc.title, body: p.doc.body } }] },
+    { text: '지식 문서 초안을 넣습니다.', tools: [{ name: 'save_knowledge', input: { doc_id: '', title: p.doc.title, body: p.doc.body, source_url: '' } }] },
     { text: '평가 문장을 넣고 돌려 봅니다.', tools: [{ name: 'save_evals', input: { evals: p.evals.map(([q, expect]) => ({ q, expect })) } }] },
     { tools: [{ name: 'run_evals', input: {} }] },
     { text: '고객처럼 대화해 봅니다.', tools: [{ name: 'test_chat', input: { inputs: p.chat } }] },
+    { text: '저장해 둔 회귀 시험을 돌리고, 시나리오에서 바뀐 것을 봅니다.', tools: [{ name: 'run_regression', input: { test_ids: [] } }, { name: 'diff_versions', input: { flow_id: p.flow.id, from: 'live', to: 'draft' } }] },
     { text: `초안을 만들었습니다: 인텐트 ${p.intents.length}개, 엔터티 1개, 시나리오 「${p.flow.name}」, 지식 문서 「${p.doc.title}」, 평가 문장 ${p.evals.length}개. 학습과 공개는 관리자가 기존 화면에서 합니다.` },
   ];
 }
@@ -141,8 +142,15 @@ export const MOCK_SCRIPTS: Record<string, { match: RegExp; steps: MockStep[] }> 
   },
 };
 
-/** 문장에 맞는 예시 대본(맞는 것이 없으면 되묻는 한 줄) */
+/**
+ * 문장에 맞는 예시 대본(맞는 것이 없으면 되묻는 한 줄).
+ * 요청에 웹 페이지 · PDF 주소가 있으면 지식 문서 다음에 그 주소의 본문을 문서로 넣는 걸음을 더한다(관리자가 준 주소만 — 대본이 주소를 지어내지 않는다)
+ */
 export function mockScriptFor(prompt: string): MockStep[] {
   const hit = Object.values(MOCK_SCRIPTS).find((s) => s.match.test(prompt));
-  return hit ? hit.steps : [{ text: '흉내 모드에는 환불 · 예약 변경 예시 대본만 있습니다. 둘 중 하나로 말씀해 주세요.' }];
+  if (!hit) return [{ text: '흉내 모드에는 환불 · 예약 변경 예시 대본만 있습니다. 둘 중 하나로 말씀해 주세요.' }];
+  const url = /https?:\/\/[^\s<>"'」』)]+/i.exec(prompt)?.[0];
+  if (!url) return hit.steps;
+  const at = hit.steps.findIndex((st) => 'tools' in st && st.tools?.some((t) => t.name === 'save_knowledge')) + 1;
+  return [...hit.steps.slice(0, at), { text: '요청에 있는 주소의 본문을 문서로 넣습니다.', tools: [{ name: 'save_knowledge', input: { doc_id: '', title: '', body: '', source_url: url } }] }, ...hit.steps.slice(at)];
 }

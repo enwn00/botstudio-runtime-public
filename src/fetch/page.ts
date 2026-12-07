@@ -11,6 +11,8 @@ const HTML = ['text/html', 'application/xhtml+xml'];
 const POLICY = { connectTimeoutMs: 3000, timeoutMs: 8000, maxBytes: 2 * 1024 * 1024, headers: { accept: 'text/html,application/xhtml+xml;q=0.9,image/*;q=0.5' } };
 
 export type Page = { kind: 'html'; html: string; url: string } | { kind: 'image'; url: string };
+export type DocPage = Page | { kind: 'pdf'; bytes: Buffer; url: string };
+const PDF = 'application/pdf';
 
 /** 바이트를 글자로 — 응답의 charset, 없으면 문서 앞의 <meta charset>, 그것도 없으면 UTF-8 */
 export function decodeHtml(bytes: Buffer, charset: string): string {
@@ -20,10 +22,19 @@ export function decodeHtml(bytes: Buffer, charset: string): string {
 }
 
 /** 페이지를 가져온다. 실패는 FetchError(까닭 문장) */
-export async function fetchPage(url: string): Promise<Page> {
+export const fetchPage = (url: string): Promise<Page> => fetchAny(url, 0) as Promise<Page>;
+
+/** 지식 문서 넣기 — 페이지와 함께 PDF 파일도 받는다(pdfMaxBytes 까지). HTML 은 여전히 2MB 까지다 */
+export const fetchDocument = (url: string, pdfMaxBytes: number): Promise<DocPage> => fetchAny(url, pdfMaxBytes);
+
+async function fetchAny(url: string, pdfMaxBytes: number): Promise<DocPage> {
   const hosts = webHosts.length ? webHosts : 'any' as const;
+  const pdf = pdfMaxBytes > 0;
+  const policy = pdf
+    ? { ...POLICY, timeoutMs: 20_000, maxBytes: Math.max(POLICY.maxBytes, pdfMaxBytes), headers: { accept: `${POLICY.headers.accept},${PDF};q=0.8` } }
+    : POLICY;
   // 먼저 열어 내용 종류를 본다 — 이미지면 본문을 받지 않고 닫는다(이미지는 화면이 대신 받기로 받는다)
-  const opened = await openSafe(url, { ...POLICY, hosts, types: (t) => HTML.includes(t) || t.startsWith('image/') });
+  const opened = await openSafe(url, { ...policy, hosts, types: (t) => HTML.includes(t) || t.startsWith('image/') || (pdf && t === PDF) });
   if (opened.status < 200 || opened.status >= 300) { opened.body.destroy(); throw new FetchError('network', `페이지가 ${opened.status} 로 답했습니다.`); }
   if (opened.type.startsWith('image/')) { opened.body.destroy(); return { kind: 'image', url: opened.url }; }
   const chunks: Buffer[] = [];
@@ -32,6 +43,9 @@ export async function fetchPage(url: string): Promise<Page> {
   } catch (error) {
     throw error instanceof FetchError ? error : new FetchError('network', '페이지를 끝까지 받지 못했습니다.');
   }
-  return { kind: 'html', html: decodeHtml(Buffer.concat(chunks), opened.charset), url: opened.url };
+  const bytes = Buffer.concat(chunks);
+  if (opened.type === PDF) return { kind: 'pdf', bytes, url: opened.url };
+  if (bytes.length > POLICY.maxBytes) throw new FetchError('too_large', `응답이 ${Math.round(POLICY.maxBytes / 1024)}KB 를 넘습니다.`);
+  return { kind: 'html', html: decodeHtml(bytes, opened.charset), url: opened.url };
 }
 

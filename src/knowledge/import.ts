@@ -1,10 +1,10 @@
 // 지식 문서 넣기 — 설계 서비스가 PDF 파일이나 URL 을 문서 초안으로 바꿀 때 부른다(내부 API).
-// URL: 웹 콘텐츠와 같은 안전한 가져오기(fetch/page.ts — 사설 · 내부 주소는 FETCH_PRIVATE_HOSTS 에 둔 곳만, 3초 · 8초 · 2MB)로 받고,
+// URL: 웹 콘텐츠와 같은 안전한 가져오기(주소가 PDF 파일이면 10MB · 20초까지 받아 PDF 처럼 읽는다)(fetch/page.ts — 사설 · 내부 주소는 FETCH_PRIVATE_HOSTS 에 둔 곳만, 3초 · 8초 · 2MB)로 받고,
 //      본문(main · article · body)만 골라 마크다운으로 바꾼다. 제목은 og:title → <title>.
 // PDF: 쪽마다 글을 뽑아 「## N쪽」 머리 아래 둔다 — 지식 조각이 머리말을 근거로 달아 「문서 › 3쪽」으로 보인다. 그림만 있는 쪽은 빈 쪽으로 둔다.
 import { extractText, getDocumentProxy, getMeta } from 'unpdf';
 import { FetchError } from '../fetch/safe-fetch.ts';
-import { fetchPage } from '../fetch/page.ts';
+import { fetchDocument } from '../fetch/page.ts';
 import { runRenderPage } from '../render/web-run.ts';
 import type { Rich } from '../render/rich.ts';
 
@@ -39,14 +39,22 @@ export function richToMarkdown(nodes: Rich[]): string {
 const cut = (body: string): { body: string; truncated: boolean } => (body.length > IMPORT_LIMITS.bodyChars ? { body: body.slice(0, IMPORT_LIMITS.bodyChars), truncated: true } : { body, truncated: false });
 const titleOf = (t: string, fallback: string) => (t.replace(/\s+/g, ' ').trim() || fallback).slice(0, IMPORT_LIMITS.title);
 
-/** URL 의 본문을 문서로 */
+const decodeURIComponentSafe = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+
+/** URL 의 본문을 문서로 — 웹 페이지면 본문, PDF 파일이면 쪽마다 글 */
 export async function importUrl(url: string): Promise<Imported> {
   let parsed: URL;
   try { parsed = new URL(url); } catch { throw new ImportError('주소의 모양이 맞지 않습니다. https:// 로 시작하는 주소를 넣어 주세요.'); }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new ImportError('http · https 주소만 가져올 수 있습니다.');
   let page;
-  try { page = await fetchPage(parsed.toString()); } catch (e) {
+  try { page = await fetchDocument(parsed.toString(), IMPORT_LIMITS.pdfBytes); } catch (e) {
     throw new ImportError(e instanceof FetchError ? `페이지를 가져오지 못했습니다: ${e.message}` : '페이지를 가져오지 못했습니다.');
+  }
+  // 주소가 PDF 파일이면 PDF 넣기와 같게 쪽마다 글로 — 파일 이름은 주소의 마지막 조각
+  if (page.kind === 'pdf') {
+    const last = decodeURIComponentSafe(new URL(page.url).pathname.split('/').filter(Boolean).pop() ?? '') || parsed.hostname;
+    const got = await importPdf(new Uint8Array(page.bytes), last);
+    return { ...got, url: page.url };
   }
   if (page.kind !== 'html') throw new ImportError('이 주소는 웹 페이지가 아니라 그림이라 글을 뽑을 수 없습니다.');
   const shown = await runRenderPage({ html: page.html, selector: '', base: page.url, images: false, title: '' });
