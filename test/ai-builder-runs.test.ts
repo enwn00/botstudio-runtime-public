@@ -63,26 +63,63 @@ test('흉내 모드 실행 — 계획을 보이면 멈추고 확인을 기다리
   assert.equal(confirmed.statusCode, 202);
   assert.equal(confirmed.json().phase, 'building');
   const built = (await ended(id)).json();
-  assert.deepEqual([built.status, built.phase, built.waitingFor], ['waiting', 'building', 'reply']);
+  // 끝 보고를 낸 실행은 끝난 실행이다 — 새 요청은 새 실행으로
+  assert.deepEqual([built.status, built.phase, built.waitingFor, built.stop?.reason], ['ended', 'building', null, 'done']);
   const steps = MOCK_SCRIPTS.refund.steps.length;
   assert.equal(built.calls, steps);
   assert.deepEqual({ input: built.usage.input, output: built.usage.output }, { input: 1000 * steps, output: 200 * steps });
   assert.ok(built.report, '끝 보고가 있어야 합니다');
   assert.match(built.report.summary, /초안을 만들었습니다/);
-  assert.deepEqual(built.events.at(-2).type, 'report');
+  assert.deepEqual(built.events.slice(-2).map((e: { type: string }) => e.type), ['report', 'stopped']);
 
-  // 다시 확인할 계획은 없다 — 이어 말하기만 된다
+  // 끝난 실행은 이어 가지도 · 멈추지도 않는다
   assert.equal((await call('POST', `/internal/ai-builder/runs/${id}/continue`, { kind: 'confirm' })).statusCode, 409);
-  assert.equal((await call('POST', `/internal/ai-builder/runs/${id}/continue`, { kind: 'message', text: '' })).statusCode, 422);
+  assert.equal((await call('POST', `/internal/ai-builder/runs/${id}/continue`, { kind: 'message', text: '더 해 줘' })).statusCode, 409);
+  assert.deepEqual((await call('POST', `/internal/ai-builder/runs/${id}/stop`)).json(), { stopping: false });
 
   const list = await call('GET', '/internal/ai-builder/bots/bot_1/runs');
-  assert.deepEqual(list.json().runs.map((r: { id: string; waitingFor: string; prompt: string }) => [r.id, r.waitingFor, r.prompt]), [[id, 'reply', '환불 문의 받는 봇 만들어 줘']]);
+  assert.deepEqual(list.json().runs.map((r: { id: string; status: string; waitingFor: string; prompt: string }) => [r.id, r.status, r.waitingFor, r.prompt]), [[id, 'ended', null, '환불 문의 받는 봇 만들어 줘']]);
+});
 
-  // 기다리는 실행을 멈추면 바로 닫힌다
+test('계획을 기다리는 실행을 멈추면 바로 닫힌다', async () => {
+  const { call, ended } = setup();
+  const id = (await call('POST', '/internal/ai-builder/runs', { botId: 'bot_1', prompt: '환불 문의 받는 봇 만들어 줘', mode: 'mock' })).json().id;
+  await ended(id);
   assert.deepEqual((await call('POST', `/internal/ai-builder/runs/${id}/stop`)).json(), { stopping: true });
   const closed = (await call('GET', `/internal/ai-builder/runs/${id}`)).json();
   assert.deepEqual([closed.status, closed.stop.reason], ['ended', 'cancelled']);
   assert.equal((await call('POST', `/internal/ai-builder/runs/${id}/continue`, { kind: 'message', text: '더 해 줘' })).statusCode, 409);
+});
+
+test('흉내 대본 — 끝 보고 뒤 새 요청은 새 실행이고 대본을 처음부터 다시 한다(대본 끝 문장 · 앞 보고가 나오지 않는다)', async () => {
+  const { call, ended } = setup();
+  const first = (await call('POST', '/internal/ai-builder/runs', { botId: 'bot_1', prompt: '환불 문의 받는 봇 만들어 줘', mode: 'mock' })).json().id;
+  await ended(first);
+  await call('POST', `/internal/ai-builder/runs/${first}/continue`, { kind: 'confirm' });
+  assert.equal((await ended(first)).json().status, 'ended');
+  const second = (await call('POST', '/internal/ai-builder/runs', { botId: 'bot_1', prompt: '환불 문의 받는 봇 만들어 줘', mode: 'mock' })).json().id;
+  assert.notEqual(second, first);
+  const again = (await ended(second)).json();
+  assert.deepEqual([again.status, again.phase, again.waitingFor, again.report], ['waiting', 'planning', 'confirm', null]);
+  assert.deepEqual(again.events.map((e: { type: string }) => e.type), ['user', 'assistant', 'plan', 'waiting']);
+  assert.ok(!JSON.stringify(again.events).includes('흉내 대본이 끝났습니다'));
+  // 앞 실행은 끝난 그대로(새 실행이 닫지 않는다)
+  assert.equal((await call('GET', `/internal/ai-builder/runs/${first}`)).json().stop.reason, 'done');
+});
+
+test('옛 실행 기록 — 끝 보고를 낸 뒤 waiting(reply)로 남은 기록은 ended(done)으로 읽고 이어 가지 않는다', async () => {
+  const { call, store, ended } = setup();
+  const id = 'a'.repeat(32);
+  await store.createAiRun({ id, botId: 'bot_1', status: 'waiting', state: { mode: 'mock', prompt: '옛 요청', phase: 'building', waitingFor: 'reply', stop: null, report: { summary: '끝' }, events: [], lastSeq: 0 } });
+  const got = (await call('GET', `/internal/ai-builder/runs/${id}`)).json();
+  assert.deepEqual([got.status, got.waitingFor, got.stop.reason, got.report.summary], ['ended', null, 'done', '끝']);
+  const list = (await call('GET', '/internal/ai-builder/bots/bot_1/runs')).json().runs;
+  assert.deepEqual(list.map((r: { status: string; waitingFor: string | null }) => [r.status, r.waitingFor]), [['ended', null]]);
+  assert.equal((await call('POST', `/internal/ai-builder/runs/${id}/continue`, { kind: 'message', text: '더 해 줘' })).statusCode, 409);
+  // 새 실행이 옛 기록을 「멈춤」으로 닫지 않는다
+  const next = (await call('POST', '/internal/ai-builder/runs', { botId: 'bot_1', prompt: '새 요청', mode: 'mock' })).json().id;
+  await ended(next);
+  assert.equal((await store.aiRun(id))!.status, 'waiting', '저장된 기록은 고치지 않는다');
 });
 
 test('고쳐 줘 — 확인 전 말은 계획을 다시 세우게 하고, 새로 시작하면 기다리던 실행은 닫힌다', async () => {

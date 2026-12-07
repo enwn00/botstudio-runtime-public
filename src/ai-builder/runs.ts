@@ -236,7 +236,7 @@ export class AiRuns {
    */
   async continue(id: string, { kind, text = '', materials = [], key = '', agent }: { kind: 'confirm' | 'message'; text?: string; materials?: AiMaterial[]; key?: string; agent?: AgentLink }): Promise<{ done: Promise<void> }> {
     if (this.running.has(id)) throw new AiRunBusy('이 실행은 아직 돌고 있습니다. 차례가 끝난 뒤 이어 가세요.');
-    const record = await this.store.aiRun(id);
+    const record = settledRun(await this.store.aiRun(id));
     if (!record || record.status !== 'waiting') throw new AiRunNotWaiting('기다리는 실행이 아닙니다(끝났거나 없습니다).');
     if (this.busyBot(record.botId)) throw new AiRunBusy('이 봇에서 이미 AI 봇 만들기가 돌고 있습니다.');
     let state = record.state as unknown as AiRunState;
@@ -271,7 +271,7 @@ export class AiRuns {
   async stop(id: string): Promise<boolean> {
     const run = this.running.get(id);
     if (run) { run.ctrl.abort(); return true; }
-    const record = await this.store.aiRun(id);
+    const record = settledRun(await this.store.aiRun(id));
     if (!record || record.status !== 'waiting') return false;
     await this.closeRecord(record);
     return true;
@@ -302,7 +302,7 @@ export class AiRuns {
   private async closeWaiting(botId: string): Promise<void> {
     for (const r of await this.store.recentAiRuns(botId, 20)) {
       if (r.status !== 'waiting') continue;
-      const full = await this.store.aiRun(r.id);
+      const full = settledRun(await this.store.aiRun(r.id));
       if (full?.status === 'waiting') await this.closeRecord(full);
     }
   }
@@ -407,7 +407,8 @@ export class AiRuns {
       add({ type: 'report', report });
     }
     let status: AiRunRecord['status'] = 'ended';
-    if (stop.reason === 'waiting' || stop.reason === 'done') {
+    // 끝 보고를 낸 만들기 차례는 끝난 실행이다 — 새 요청은 새 실행으로(흉내 대본도 처음부터). 확인 전 차례가 말로 끝나면 답을 기다린다
+    if (stop.reason === 'waiting' || (stop.reason === 'done' && state.phase !== 'building')) {
       const waitingFor: AiWaitingFor = stop.reason === 'waiting' ? 'confirm' : 'reply';
       state = { ...state, stop: null, waitingFor };
       add({ type: 'waiting', for: waitingFor });
@@ -419,6 +420,16 @@ export class AiRuns {
     try { await save(status); } finally { this.running.delete(id); }
   }
 
+}
+
+/**
+ * 옛 실행 기록 읽기 — 예전에는 끝 보고를 낸 만들기 차례를 waiting(reply)로 남겼다. 그런 기록은 ended(done)으로 읽는다(저장된 기록은 고치지 않는다)
+ */
+export function settledRun<T extends AiRunRecord | null | undefined>(record: T): T {
+  if (!record || record.status !== 'waiting') return record;
+  const state = record.state as unknown as Partial<AiRunState>;
+  if (state.phase !== 'building' || state.waitingFor !== 'reply' || !state.report) return record;
+  return { ...record, status: 'ended', state: { ...record.state, waitingFor: null, stop: stopOf('done') } } as T;
 }
 
 /** 끝 보고의 공개 여부 — 설계 서비스에서 다시 읽는다(읽지 못하면 초안으로 본다) */

@@ -34,7 +34,7 @@ import { IMPORT_LIMITS, ImportError, importPdf, importUrl } from './knowledge/im
 import { logoInfo, logoOf, publicSkin } from './logo.ts';
 import { AI_KEY_REDACT, aiKeyOf, last4, ollamaProbe, type AiBuilderOptions } from './ai-builder/keys.ts';
 import { AGENT_TOKEN_PATTERN, type AgentLink } from './ai-builder/agent-api.ts';
-import { AI_MATERIALS_MAX, AI_PROMPT_MAX, AI_RUN_MODES, AiRunBusy, AiRunNotWaiting, AiRuns, type AiMaterial, type AiRunMode } from './ai-builder/runs.ts';
+import { AI_MATERIALS_MAX, AI_PROMPT_MAX, AI_RUN_MODES, AiRunBusy, AiRunNotWaiting, AiRuns, settledRun, type AiMaterial, type AiRunMode } from './ai-builder/runs.ts';
 import type { AiRunRecord } from './store/store.ts';
 
 /** 고객에게 내놓는 채널 — 이 채널이 있는 봇만 고객 목록에 보인다 */
@@ -351,17 +351,17 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
         if (e instanceof AiRunBusy || e instanceof AiRunNotWaiting) return fail(reply, 409, e.message);
         throw e;
       }
-      return reply.code(202).send(runView((await store.aiRun(run.id))!, 0));
+      return reply.code(202).send(runView(settledRun((await store.aiRun(run.id))!), 0));
     });
     internal.get<{ Params: { runId: string }; Querystring: { after?: string } }>('/ai-builder/runs/:runId', async (request, reply) => {
       const run = /^[a-f0-9]{32}$/.test(request.params.runId) ? await store.aiRun(request.params.runId) : null;
       if (!run) return fail(reply, 404, '없는 실행 기록입니다(30일이 지나 지워졌을 수 있습니다).');
-      return runView(run, Math.max(0, Math.floor(Number(request.query.after) || 0)));
+      return runView(settledRun(run), Math.max(0, Math.floor(Number(request.query.after) || 0)));
     });
     internal.post<{ Params: { runId: string } }>('/ai-builder/runs/:runId/stop', async (request) => ({ stopping: await aiRuns.stop(request.params.runId) }));
     internal.get<{ Params: { botId: string }; Querystring: { limit?: string } }>('/ai-builder/bots/:botId/runs', async (request) => {
       const limit = Math.min(100, Math.max(1, Number(request.query.limit) || 20));
-      const runs = await store.recentAiRuns(request.params.botId, limit);
+      const runs = (await store.recentAiRuns(request.params.botId, limit)).map((r) => settledRun(r));
       return { runs: runs.map((r) => ({ id: r.id, status: r.status, waitingFor: r.state.waitingFor ?? null, prompt: r.state.prompt ?? '', createdAt: r.createdAt, updatedAt: r.updatedAt })) };
     });
 

@@ -79,7 +79,7 @@ test('흉내 대본(환불)으로 처음부터 초안을 만든다 — 읽기 ·
   await (await runs.continue(id, { kind: 'confirm', agent: LINK2 })).done;
   const run = (await store.aiRun(id))!;
   const state = run.state as { stop: unknown; waitingFor: string; plan: { summary: string }; calls: number; messages: unknown[]; report: Record<string, unknown>; events: { type: string; ok?: boolean; line?: string }[] };
-  assert.deepEqual([run.status, state.waitingFor, state.stop], ['waiting', 'reply', null]);
+  assert.deepEqual([run.status, state.waitingFor, (state.stop as { reason: string } | null)?.reason], ['ended', null, 'done']);
   assert.equal(state.plan.summary, '환불 문의 봇');
   assert.equal(state.calls, MOCK_SCRIPTS.refund.steps.length);
   assert.deepEqual(api.seen.map((s) => `${s.method} ${s.path}`), [

@@ -283,11 +283,13 @@ export class MysqlStore implements Store {
   async recentAiRuns(botId: string, limit: number): Promise<AiRunRecord[]> {
     const [rows] = await this.pool.query<RowDataPacket[]>(
       `SELECT id, bot_id, status, JSON_UNQUOTE(JSON_EXTRACT(state, '$.prompt')) AS prompt, JSON_UNQUOTE(JSON_EXTRACT(state, '$.waitingFor')) AS waiting_for,
+         JSON_UNQUOTE(JSON_EXTRACT(state, '$.phase')) AS phase, JSON_TYPE(JSON_EXTRACT(state, '$.report')) = 'OBJECT' AS has_report,
          UNIX_TIMESTAMP(created_at) AS created, UNIX_TIMESTAMP(updated_at) AS updated FROM ${this.t.aiRuns}
        WHERE bot_id = ? ORDER BY updated_at DESC, id LIMIT ?`,
       [botId, Math.max(1, Math.floor(limit))],
     );
-    return rows.map((row) => toAiRun(row, { prompt: row.prompt ?? '', waitingFor: row.waiting_for === 'confirm' || row.waiting_for === 'reply' ? row.waiting_for : null }));
+    // phase · report(있는지만)는 옛 기록 읽기(settledRun)가 본다
+    return rows.map((row) => toAiRun(row, { prompt: row.prompt ?? '', waitingFor: row.waiting_for === 'confirm' || row.waiting_for === 'reply' ? row.waiting_for : null, phase: row.phase ?? null, report: row.has_report ? true : null }));
   }
 
   async removeOldAiRuns(maxAgeMs: number): Promise<number> {
