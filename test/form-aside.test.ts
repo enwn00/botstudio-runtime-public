@@ -40,7 +40,9 @@ test('폼 대기 중 — 낱말 근거 없이 약한 유사도 · 낱말 겹침 
     const { t, v } = await chat(score, basis);
     assert.ok(!t.botTexts().includes(ANSWER), JSON.stringify(basis));
     assert.ok(t.botTexts().includes(FORM_ASIDE_REPLY), t.raw());
-    assert.equal(t.botTexts().at(-1), '이어서 입력해 주세요.');
+    assert.equal(t.botTexts().at(-1), FORM_ASIDE_REPLY, '안내 뒤 「이어서 입력해 주세요」는 붙이지 않는다(G-4)');
+    assert.ok(!t.botTexts().includes('이어서 입력해 주세요.'), t.raw());
     assert.equal(v.wait?.type, 'form', '폼은 그대로 — 맨 아래로 다시 붙는다');
+    assert.equal(t.last().type, 'form');
   }
 });

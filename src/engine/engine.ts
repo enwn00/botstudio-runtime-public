@@ -647,8 +647,13 @@ function clearNote(spec: ClearSpec, had: string[]): string {
  * 목록(상품 카드 등)은 옮기지 않고 「위 목록에서 이어서 골라 주세요」만 붙인다: 목록은 그 자리에서 계속 누를 수 있고(기다리는 자리 w.m 그대로),
  * 다른 질문에 답할 때마다 카드 묶음이 대화 맨 아래로 다시 따라오면 답보다 카드가 눈에 띈다.
  */
-function resumePending(s: Session) {
+function resumePending(s: Session, quiet = false) {
   const w = s.wait; if (!w || w.type === 'confirm') return;
+  if (quiet && w.type === 'form') {
+    // 안내를 이미 했으면(약한 근거 안내) 「이어서 입력해 주세요」 없이 폼만 맨 아래로(G-4)
+    const m = s.msgs[w.m];
+    s.msgs.splice(w.m, 1); s.msgs.push(m); w.m = s.msgs.length - 1; return;
+  }
   if (w.type === 'list') { say(s, 'bot', '위 목록에서 이어서 골라 주세요.', { via: '하던 단계로' }); return; }
   if (w.type === 'choice') { const m = s.msgs[w.m]; say(s, 'bot', '이어서 골라 주세요.', { via: '하던 단계로', replies: m.replies }); w.m = s.msgs.length - 1; return; }
   const m = s.msgs[w.m];
@@ -1478,7 +1483,7 @@ export async function userText(s: Session, raw: string) {
     if (c.kind === 'doc' && w.type === 'form' && belowFormFloor(c.doc)) {
       tr(s, '검색', `폼 대기 중 · 근거 점수 ${c.doc.score} < 하한 ${formFloor(c.doc.basis!)}${c.doc.basis!.by === 'vector' ? '(낱말 근거 없음)' : ''} → 답하지 않고 입력 먼저 안내`);
       say(s, 'bot', FORM_ASIDE_REPLY, { via: '폼 대기 · 근거 약함' });
-      resumePending(s); return;
+      resumePending(s, true); return;
     }
     if (c.kind === 'doc') say(s, 'bot', c.doc.answer, { src: `${c.doc.source} · 근거 점수 ${c.doc.score}`, srcs: c.doc.sources, via: '문서 검색 · 하던 단계는 그대로' });
     else if (w.type === 'choice' && edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그 외')) { s.wait = null; await follow(s, w.flow, w.node, '그 외'); return; }
