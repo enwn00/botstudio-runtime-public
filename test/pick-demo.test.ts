@@ -73,6 +73,8 @@ const CASES: { id: string; turns: Turn[]; expect: string }[] = [
   { id: 'p1', turns: ['광고 대행 상담', { choice: '국내' }, { choice: '인지도' }, '이대로 신청해 주세요'], expect: CONTACT },
   { id: 'p2', turns: ['광고 대행 상담', { choice: '국내' }, { choice: '인지도' }, '목표를 바꿔서 다시 보고 싶어요'], expect: ASK_FIELD },
   { id: 'p3', turns: ['광고 대행 상담', { choice: '국내' }, { choice: '인지도' }, '다음에 할게요'], expect: NOT_NOW },
+  // 부정만 남는 대답은 「아니요」(시연 요청 22) — 문서로 빠지지 않는다
+  { id: 'p4', turns: ['광고 대행 상담', { choice: '국내' }, { choice: '인지도' }, '그거 말고요'], expect: NOT_NOW },
 ];
 
 for (const c of CASES) {

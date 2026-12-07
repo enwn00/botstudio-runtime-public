@@ -158,6 +158,9 @@ export function shortAnswer(text: string): 'yes' | 'no' | null {
   if (!f || f.length > 16) return null;
   if (/^(네|넵|넹|예|응|좋아요|좋습니다|그래요|맞아요)+(진행|신청|그렇게)?(해|하겠|할게|해주세요|해주시면|부탁)?(주세요|요|습니다|드려요|드립니다)?$/.test(f) || /^(이대로|그대로)?(진행|신청)(해|할게|하겠)(주세요|요|습니다)?$/.test(f)) return 'yes';
   if (/^(아니(요|에요|예요)?|아뇨|괜찮아요|괜찮습니다|됐어요|됐습니다|그만(할게요|둘게요|요)?|다음에(할게요|요)?|나중에(할게요|요)?)$/.test(f)) return 'no';
+  // 「그거 말고요」 · 「그건 아니고요」 — 부정한 것을 지우면 말끝만 남는다(다른 것을 고르지 않음) → 아니요
+  const neg = tidy(text);
+  if (neg.dropped && /^(요|이요|예요|에요|요요)?$/.test(flat(neg.text))) return 'no';
   return null;
 }
 

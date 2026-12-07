@@ -44,6 +44,9 @@ test('짧은 대답 · 물음꼴', () => {
   for (const t of ['네', '넵', '네 진행해 주세요', '이대로 신청해 주세요', '좋아요']) assert.equal(shortAnswer(t), 'yes', t);
   for (const t of ['아니요', '다음에 할게요', '나중에요', '괜찮아요', '됐어요']) assert.equal(shortAnswer(t), 'no', t);
   for (const t of ['판매량이요', '네 그런데 수수료는 얼마나 드나요 알려 주세요']) assert.equal(shortAnswer(t), null, t);
+  // 부정만 남는 대답(시연 요청 22)
+  for (const t of ['그거 말고요', '그건 아니고요', '이거 말고', '그거 빼고요']) assert.equal(shortAnswer(t), 'no', t);
+  for (const t of ['카드 말고 계좌이체요', '그거 말고 다른 거요']) assert.equal(shortAnswer(t), null, t);
   for (const t of ['수수료는 얼마예요?', '주차 되나요', '어떻게 하나요', '얼마']) assert.ok(isQuestion(t), t);
   for (const t of ['판매량이요', '우선 브랜드를 알리고 싶어요', '이대로 신청해 주세요']) assert.ok(!isQuestion(t), t);
 });
