@@ -33,7 +33,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -113,7 +113,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -155,7 +155,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -272,7 +272,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -320,7 +320,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -333,6 +333,53 @@
       },
       "errors": [
         "T 「회의실」의 목록 변수를 골라 주세요"
+      ]
+    },
+    {
+      "name": "항목 틀 빔",
+      "cfg": {
+        "fields": [
+          {
+            "key": "room",
+            "label": "회의실",
+            "type": "list",
+            "required": true,
+            "visible": null,
+            "list": {
+              "from": "manual",
+              "rows": [
+                {
+                  "code": "A",
+                  "name": "가"
+                }
+              ],
+              "fields": [
+                {
+                  "key": "code",
+                  "label": "코드",
+                  "type": "text"
+                },
+                {
+                  "key": "name",
+                  "label": "이름",
+                  "type": "text"
+                }
+              ],
+              "layout": "vertical",
+              "cols": 2,
+              "max": 10,
+              "html": "  ",
+              "css": "",
+              "value": "code",
+              "label": "name",
+              "keep": [],
+              "tap": "select"
+            }
+          }
+        ]
+      },
+      "errors": [
+        "T 「회의실」의 목록 항목 HTML 이 비어 있습니다. 설정 창에서 [기본 틀 넣기]를 눌러 주세요"
       ]
     },
     {
@@ -368,7 +415,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -415,7 +462,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -470,7 +517,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "zz",
               "label": "yy",
@@ -518,7 +565,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -575,7 +622,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -622,7 +669,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -670,7 +717,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -728,7 +775,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -782,7 +829,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -819,7 +866,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -866,7 +913,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -914,7 +961,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",
@@ -1229,7 +1276,7 @@
               "layout": "vertical",
               "cols": 2,
               "max": 10,
-              "html": "",
+              "html": "<b>{name}</b>",
               "css": "",
               "value": "code",
               "label": "name",

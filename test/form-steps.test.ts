@@ -138,3 +138,21 @@ test('단계 없는 시트 · 카드는 지금 그대로 — 단계 칸을 싣�
     assert.equal(formOf().done, true, '한 번에 제출');
   }
 });
+
+test('예시 · 회사명 확인(sample_company) — 단계 검증이 회사명을 바로잡아 화면에 넣고, 없는 회사는 그 단계에 문구', async () => {
+  const { sampleApi } = await import('../src/fetch/sample-api.ts');
+  const check = async (name: string) => (await sampleApi({ method: 'POST', url: 'https://sample-api.invalid/companies/check', body: JSON.stringify({ name }) })).data;
+  assert.deepEqual(await check('(주)가람'), { result: 'OK', company: { name: '주식회사 가람' } });
+  assert.deepEqual(await check(' 가람  ㈜ '), { result: 'OK', company: { name: '주식회사 가람' } });
+  assert.deepEqual(await check('봇스튜디오'), { result: 'OK', company: { name: '봇스튜디오' } });
+  assert.deepEqual(await check(''), { result: 'OK', company: { name: '' } }, '비면 통과(숨는 칸)');
+  assert.equal(((await check('없는회사')) as { result: string }).result, 'NG');
+  assert.equal((await sampleApi({ method: 'POST', url: 'https://sample-api.invalid/companies/check', body: '{"name":"ERROR"}' })).status, 500);
+
+  const COMPANY = { tool: 'sample_company', inputs: { 회사명: 'company' }, pass: { path: 'result', value: 'OK' }, messagePath: 'message', map: [{ path: 'company.name', key: 'company' }], field: 'company' };
+  const { formOf, step } = await stepTalk({ display: 'sheet', steps: [{ title: '회사', desc: '', keys: ['company', 'size'], check: COMPANY }, { title: '요청', desc: '', keys: ['memo'] }, { title: '연락', desc: '', keys: ['contact'] }] });
+  await step(0, { company: '(주)가람', size: '작음' });
+  assert.deepEqual([formOf().step, formOf().values.company, formOf().adjusted], [2, '주식회사 가람', ['company']]);
+  await step(0, { company: '없는회사', size: '작음' });
+  assert.deepEqual([formOf().step, formOf().errors.company], [0, '등록된 회사를 찾지 못했어요. 사업자 이름 그대로 적어 주세요.']);
+});

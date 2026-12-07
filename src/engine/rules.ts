@@ -439,8 +439,9 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
             const src = f.source;
             if (!src || !src.tool) return;
             const t = apiToolOf(src.tool, bot.tools || [])?.tool;
-            if (!t) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」: 선택지 API 도구 「${src.tool}」가 이 봇의 API 도구에 없습니다` });
-            else t.inputs.forEach((i) => { if (i.req && !src.inputs[i.label]) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」: 선택지 API 의 필수 입력 「${i.label}」${iga(i.label)} 연결되지 않았습니다` }); });
+            const what = f.type === 'list' ? '목록' : '선택지';
+            if (!t) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」: ${what} API 도구 「${src.tool}」가 이 봇의 API 도구에 없습니다` });
+            else t.inputs.forEach((i) => { if (i.req && !src.inputs[i.label]) out.push({ level: 'err', node: n.id, text: `${T} 「${f.label}」: ${what} API 의 필수 입력 「${i.label}」${iga(i.label)} 연결되지 않았습니다` }); });
           });
           // 주소 찾기 — 도구가 있는지, 검색어 입력이 도구에 있는지, 검색어 말고 다른 필수 입력이 없는지(검색어 하나만 보낸다)
           formSpec(c).fields.forEach((f) => {

@@ -154,6 +154,11 @@ export const SAMPLE_TOOLS: ApiTool[] = [
     outputs: [{ key: 'coupon_name', label: '쿠폰 이름', type: 'text', path: 'coupon.name' }, { key: 'coupon_until', label: '쿠폰 기한', type: 'text', path: 'coupon.until' }],
   },
   {
+    id: 'sample_company', name: '예시 · 회사명 확인', desc: '회사명을 확인해 바로잡은 이름을 돌려줍니다 — result 가 OK 면 통과, company.name 은 「(주)가람」 → 「주식회사 가람」(단계 검증 · 「확인 후 바뀌었어요」의 예). 비면 통과 · 「없는」이 들면 NG · ERROR · TIMEOUT', method: 'POST', url: 'https://sample-api.invalid/companies/check',
+    body: '{"name":"{회사명}"}', inputs: [{ label: '회사명', req: false }],
+    outputs: [{ key: 'company_official', label: '확인된 회사명', type: 'text', path: 'company.name' }],
+  },
+  {
     id: 'sample_regions', name: '예시 · 지역 목록', desc: '지역 목록을 돌려줍니다(입력 폼의 API 선택지 예) — regions[].code · regions[].name. 지점 없는 지역(JEJU) · 오류(ERROR) · 시간 초과(TIMEOUT) 예도 들어 있습니다', method: 'GET', url: 'https://sample-api.invalid/regions',
     inputs: [], outputs: [{ key: 'regions', label: '지역 목록', type: 'list', path: 'regions', idPath: 'code', columns: [{ key: 'name', label: '지역' }] }],
   },
