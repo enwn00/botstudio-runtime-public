@@ -24,10 +24,13 @@ import { openapi } from './openapi.ts';
 import { PreviewSessions, type PreviewOptions } from './preview.ts';
 import { botTestSeed, contextOf, turnOf } from './bot-test.ts';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
-import { snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
+import { knowledgeOf as snapshotKnowledge, snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
 import { Conflict, type Store } from './store/store.ts';
 import { readTurn, statusOf, turnRoute, TurnMetrics, type TurnLog } from './turn-log.ts';
 import { StageTimer, withTimer } from './timing.ts';
+
+/** 고객에게 내놓는 채널 — 이 채널이 있는 봇만 고객 목록에 보인다 */
+const WEB_CHANNEL = '웹 채팅';
 
 export interface AppOptions {
   store: Store;
@@ -64,6 +67,8 @@ export interface AppOptions {
   notifier?: Notifier;
   /** 휴대폰 본인인증 제공자(IDV_PROVIDER). 기본 mock(시험용 흉내 창) — 다른 값이면 본인인증 항목 · 흉내 창 경로를 쓰지 않는다 */
   idvProvider?: string;
+  /** 상담사 연결 제공자(HANDOFF_PROVIDER). 기본 mock — 봇 정보에 handoffMock 으로 알려 챗봇 화면이 시연 안내를 띄운다 */
+  handoffProvider?: string;
   /** 새로 고쳐도 대화 이어짐 — 마지막 입력 뒤 몇 시간까지 지난 말을 돌려줄지(세션 정리 SESSION_IDLE_HOURS 와 같게, 꺼져 있으면 24) */
   resumeHours?: number;
 }
@@ -203,7 +208,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics(), idvProvider = 'mock', resumeHours = 24 }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics(), idvProvider = 'mock', handoffProvider = 'mock', resumeHours = 24 }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -642,15 +647,18 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     // 이 API 의 계약 문서 — 응답 모양을 이 문서의 스키마로 검사하는 테스트가 있어 코드와 따로 놀지 않는다(openapi.ts)
     v1.get('/openapi.json', async () => openapi);
 
-    // 대화할 수 있는 봇 — 지금 릴리스에 흐름이 하나라도 있는 봇
+    // 대화할 수 있는 봇 — 지금 릴리스에 흐름이 하나라도 있는 봇. 순서는 관리자 목록과 같게(봇을 만든 때 → id).
+    // public: 고객에게 내놓은 봇 — 「웹 채팅」 채널이 있는 봇. 사내 채널(MS Teams 등)에만 붙인 봇은 false 라 고객 목록에서 뺀다
     v1.get('/bots', async () => (await store.currentReleases())
       .filter((s) => s.flows.length > 0)
-      .map((s) => ({ id: s.botId, name: s.name, channels: s.channels })));
+      .sort((a, b) => (a.botCreatedAt ?? '').localeCompare(b.botCreatedAt ?? '') || (a.botId < b.botId ? -1 : a.botId > b.botId ? 1 : 0))
+      .map((s) => ({ id: s.botId, name: s.name, channels: s.channels, public: s.channels.includes(WEB_CHANNEL) })));
 
     v1.get<{ Params: { botId: string } }>('/bots/:botId', async (request, reply) => {
       const snapshot = await store.currentRelease(request.params.botId);
       if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
-      return { id: snapshot.botId, name: snapshot.name, release: snapshot.release, skin: snapshot.skin, intro: snapshot.intro, ...(demoNotice ? { notice: demoNotice } : {}) };
+      // docs: 공개된 지식 문서 수(0 이면 화면이 「문서에서 찾아 답해요」를 뺀다), handoffMock: 상담사 연결이 흉내인지
+      return { id: snapshot.botId, name: snapshot.name, release: snapshot.release, skin: snapshot.skin, intro: snapshot.intro, docs: snapshotKnowledge(snapshot).docs.length, handoffMock: handoffProvider === 'mock', ...(demoNotice ? { notice: demoNotice } : {}) };
     });
 
     v1.post<{ Params: { botId: string } }>('/bots/:botId/sessions', async (request, reply) => {

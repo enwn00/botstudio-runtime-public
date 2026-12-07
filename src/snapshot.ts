@@ -18,6 +18,8 @@ export interface Snapshot {
   /** 봇마다 1씩 오르는 번호. 공개 · 학습 · 스킨 저장이 모두 이 번호를 올린다 */
   release: number;
   createdAt: string;
+  /** 봇을 만든 때 — 고객 목록을 관리자 목록과 같은 순서로 놓는 데 쓴다. 이 값을 넣기 전에 만든 릴리스에는 없다 */
+  botCreatedAt?: string;
   reason: string;
   name: string;
   channels: string[];

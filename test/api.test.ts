@@ -49,14 +49,20 @@ test('주소와 본문의 릴리스가 다르면 422 로 거절한다', async ()
   assert.equal(response.json().message, '주소의 봇 · 릴리스와 본문의 botId · release 가 다릅니다.');
 });
 
-test('채팅창용 봇 정보에는 이름 · 스킨 · 인트로만 있고 그래프와 인텐트는 없다', async () => {
+test('채팅창용 봇 정보에는 이름 · 스킨 · 인트로 · 공개 문서 수 · 상담사 흉내 여부만 있고 그래프와 인텐트는 없다', async () => {
   const { app } = await serve();
 
   const response = await app.inject({ method: 'GET', url: '/v1/bots/b1' });
 
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(Object.keys(response.json()), ['id', 'name', 'release', 'skin', 'intro']);
+  assert.deepEqual(Object.keys(response.json()), ['id', 'name', 'release', 'skin', 'intro', 'docs', 'handoffMock']);
   assert.equal(response.json().name, '공유오피스 고객센터');
+  assert.equal(response.json().docs, fixture().knowledge?.docs.length ?? 0);
+  assert.equal(response.json().handoffMock, true);
+
+  // 실제 상담사 연결을 붙인 구성이면 흉내가 아니다
+  const { app: real } = await serve(fixture(), undefined, undefined, { handoffProvider: 'desk' });
+  assert.equal((await real.inject({ method: 'GET', url: '/v1/bots/b1' })).json().handoffMock, false);
 });
 
 test('채팅창용 봇 정보의 인트로에 첫 화면 안내 카드(guide)가 그대로 나간다', async () => {
@@ -75,7 +81,16 @@ test('봇 목록에는 지금 릴리스에 흐름이 있는 봇만 나온다', a
   const response = await app.inject({ method: 'GET', url: '/v1/bots' });
 
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.json(), [{ id: 'b1', name: '공유오피스 고객센터', channels: ['웹 채팅', '카카오톡'] }]);
+  assert.deepEqual(response.json(), [{ id: 'b1', name: '공유오피스 고객센터', channels: ['웹 채팅', '카카오톡'], public: true }]);
+});
+
+test('봇 목록은 관리자처럼 봇을 만든 차례로 놓고, 웹 채팅이 없는 사내 봇은 public 이 false 다', async () => {
+  const { app, put } = await serve({ ...fixture(), botCreatedAt: '2026-11-02T00:00:00+09:00' });
+  await put({ ...fixture(), botId: 'z_team', name: '사내 IT', channels: ['MS Teams'], botCreatedAt: '2026-11-01T00:00:00+09:00' });
+
+  const list = (await app.inject({ method: 'GET', url: '/v1/bots' })).json() as { id: string; public: boolean }[];
+
+  assert.deepEqual(list.map((b) => [b.id, b.public]), [['z_team', false], ['b1', true]]);
 });
 
 test('봇을 내리면 목록에서 빠지고 새 대화를 시작할 수 없다', async () => {
