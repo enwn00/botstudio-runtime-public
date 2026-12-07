@@ -84,6 +84,24 @@ async function dates(branch: string, now: Date): Promise<{ status: number; data:
   }
   return { status: 200, data: { result: 'OK', dates: out } };
 }
+/**
+ * 회사명 확인 — 입력 폼 단계 검증의 예(「확인 후 바뀌었어요」). 「(주)가람」 · 「가람 ㈜」처럼 적어도 「주식회사 가람」으로 고쳐 돌려준다.
+ * 비면 통과(회사명은 고르는 공간에 따라 숨는 칸), 「없는」이 들어가면 NG, ERROR(500) · TIMEOUT
+ */
+async function checkCompany(body: Record<string, unknown>): Promise<{ status: number; data: unknown }> {
+  const raw = String(body.name ?? '').replace(/\s+/g, ' ').trim();
+  if (raw.toUpperCase() === 'TIMEOUT') {
+    if (slowMs > 0) await new Promise((done) => setTimeout(done, slowMs));
+    throw new FetchError('timeout', '예시 API: 시간 초과(흉내)');
+  }
+  if (raw.toUpperCase() === 'ERROR') return { status: 500, data: { message: '예시 API 내부 오류(흉내)' } };
+  if (raw.includes('없는')) return { status: 200, data: { result: 'NG', message: '등록된 회사를 찾지 못했어요. 사업자 이름 그대로 적어 주세요.' } };
+  const mark = /\(주\)|㈜|주식회사/;
+  const bare = raw.replace(new RegExp(mark.source, 'g'), ' ').replace(/\s+/g, ' ').trim();
+  const name = mark.test(raw) && bare ? `주식회사 ${bare}` : raw;
+  return { status: 200, data: { result: 'OK', company: { name } } };
+}
+
 /** 오늘 — 시험이 바꾼다 */
 let sampleNow = () => new Date();
 export const setSampleNow = (fn: () => Date) => { sampleNow = fn; };
@@ -147,6 +165,7 @@ export async function sampleApi(req: { method: 'GET' | 'POST'; url: string; body
     try { const parsed: unknown = JSON.parse(req.body); if (parsed && typeof parsed === 'object') body = parsed as Record<string, unknown>; } catch { return { status: 400, data: { result: 'E400', message: '요청 본문이 JSON 이 아니에요.' } }; }
   }
   if (req.method === 'POST' && path === '/coupons/check') return checkCoupon(body);
+  if (req.method === 'POST' && path === '/companies/check') return checkCompany(body);
   if (req.method === 'GET' && path === '/regions') return regions();
   if (req.method === 'GET' && path === '/branches') return branches(url.searchParams.get('region') ?? '');
   if (req.method === 'GET' && path === '/dates') return dates(url.searchParams.get('branch') ?? '', sampleNow());
