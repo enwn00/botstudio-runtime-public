@@ -985,7 +985,13 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
   if (w.type === 'form' && submitAnswer(text)) {
     const m = s.msgs[w.m], n = m && !m.done ? formNodeOf(s, m) : undefined;
     if (n && formSpec(n.cfg).sayToSubmit) {
-      tr(s, '폼', `보내기 말 「${text}」 → 제출`);
+      const typed = typedForm.get(s);
+      if (typed) {
+        // 화면 칸의 지금 값 — [확인]을 누른 것과 같게 이 값으로 바꾼 뒤 검사한다
+        const keys = new Set(inputKeys(formSpec(n.cfg).fields));
+        m.values = Object.fromEntries(Object.entries(typed).filter(([k]) => keys.has(k)).map(([k, v]) => [k, String(v)]));
+      }
+      tr(s, '폼', `보내기 말 「${text}」 → 제출${typed ? ' · 화면 칸 값과 함께' : ''}`);
       await submitForm(s, w.m);
       if (s.wait?.type === 'form' && s.wait.m === w.m && !s.msgs[w.m].done) {
         say(s, 'bot', '아직 채우지 않았거나 확인이 필요한 칸이 있어요. 확인하고 보내 주세요.', { via: '말로 보내기 · 다시 확인' });
@@ -1302,7 +1308,20 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
   return true;
 }
 
-export async function userText(s: Session, raw: string) {
+// 말과 함께 온 화면 폼 칸의 지금 값(E-4b) — 「말로 보내기」로 낼 때만 쓴다. 대화 상태에는 넣지 않고 이번 말 동안만 든다
+const typedForm = new WeakMap<Session, Record<string, string>>();
+
+/**
+ * 고객의 말. formValues 는 열린 폼 칸에 친 지금 값(form 입력과 같은 모양)이다 — 말로 보내기가 켜진 폼을 「네 보내 주세요」로 낼 때
+ * [확인]처럼 이 값으로 검사 · 제출한다. 그 밖에는 버린다. 없으면(옛 화면) 엔진이 아는 값으로 낸다
+ */
+export async function userText(s: Session, raw: string, formValues?: Record<string, string>) {
+  if (!formValues) { await saidText(s, raw); return; }
+  typedForm.set(s, formValues);
+  try { await saidText(s, raw); } finally { typedForm.delete(s); }
+}
+
+async function saidText(s: Session, raw: string) {
   const text = String(raw).trim(); if (!text) return;
   say(s, 'me', echoMasked(text, curBot().entities));
   s.vars.sys_utterance = text;
