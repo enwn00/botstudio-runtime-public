@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, serve, talk } from './helpers.ts';
-import { isQuestion, matchOption, ordinal, shortAnswer, tidy, type ChoiceOption } from '../src/engine/pick.ts';
+import { isQuestion, matchOption, ordinal, ordinalIndex, shortAnswer, tidy, type ChoiceOption } from '../src/engine/pick.ts';
 import type { Snapshot } from '../src/snapshot.ts';
 
 const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
@@ -265,4 +265,16 @@ test('동의어도 말끝을 떼고, 낱말 사이 조사를 허용해 견준다
   assert.deepEqual(matchOption(opts, tidy('됐어요').text), { how: 'syn', index: 0, by: '됐어요' });
   assert.deepEqual(matchOption(opts, tidy('기억이 안 나요').text), { how: 'syn', index: 1, by: '기억 안' });
   assert.equal(matchOption(opts, tidy('기억해요').text), null);
+});
+
+test('순서 말 — 「있는 거」 꼬리 · 맨/제일/가장 · 위에서/아래에서 n번째', () => {
+  const o = (x: string) => ordinal(tidy(x).text);
+  for (const [said, n] of [['맨 위에 있는 거요', 1], ['제일 위에 거', 1], ['가장 앞에 있는 거', 1], ['위에서 두 번째 거', 2], ['앞에서 세 번째요', 3], ['두 번째에 있는 거요', 2], ['3번째 걸로요', 3]] as const) assert.equal(o(said), n, said);
+  for (const said of ['제일 아래 거요', '맨 끝에 있는 거', '가장 마지막 거요', '아래에서 첫 번째', '끝에서 1번째 거']) assert.equal(o(said), 'last', said);
+  assert.equal(o('아래에서 두 번째 거요'), -2);
+  assert.equal(o('끝에서 세 번째'), -3);
+  assert.equal(o('위에 있는 거'), null, '「맨 · 제일 · 가장」 없이 위 · 아래만은 순서 말로 보지 않음');
+  assert.equal(o('아래에서 2'), null);
+  assert.equal(o('위에서 두 번째 상품 환불돼요?'), null);
+  assert.deepEqual([ordinalIndex(1, 4), ordinalIndex('last', 4), ordinalIndex(-2, 4), ordinalIndex(5, 4), ordinalIndex(-5, 4)], [0, 3, 2, -1, -1]);
 });

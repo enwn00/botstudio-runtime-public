@@ -117,20 +117,30 @@ const KOR_NUM: Record<string, number> = {
 };
 
 /**
- * 순서 말 — 다듬은 말 전체가 이 꼴일 때만(뒤에 다른 말이 붙으면 순서 말이 아님). 1부터 센 자리, 마지막은 'last'.
+ * 순서 말 — 다듬은 말 전체가 이 꼴일 때만(뒤에 다른 말이 붙으면 순서 말이 아님). 1부터 센 자리, 마지막은 'last', 끝에서 n번째는 -n.
+ * 꼬리 「있는 거」 · 「거」 · 「걸로」와 「위에서 · 아래에서 · 끝에서 n번째」, 「맨 · 제일 · 가장 + 위 · 아래 · 끝」을 받는다(규칙만 — 같은 말엔 늘 같은 결과).
  * numericLabels 가 참이면(보기 이름에 숫자뿐인 것이 있으면) 숫자만 친 말은 순서로 보지 않는다(정확 일치가 먼저)
  */
 export function ordinal(said: string, numericLabels = false): number | 'last' | null {
-  const f = flat(said).replace(/(거|것|꺼|걸로|걸|으로|로)$/, '');
+  let f = flat(said).replace(/(?:에)?(?:있는|있던|나온|보이는)?(?:거|것|꺼|걸로|걸|건|게|으로|로)?$/, '');
+  const fromEnd = /^(아래|밑|끝|뒤)에서(부터)?./.test(f);
+  f = f.replace(/^(위|앞|아래|밑|끝|뒤)에서(부터)?(?=.)/, '');
   if (!f) return null;
-  if (/^(맨앞|처음|맨위|맨처음)(에|의)?$/.test(f)) return 1;
-  if (/^(마지막|맨끝|맨아래|맨마지막|끝에|끝)(에|의)?$/.test(f)) return 'last';
+  if (/^((맨|제일|가장)(앞|위|처음)|처음|맨처음)(에|의)?$/.test(f)) return fromEnd ? null : 1;
+  if (/^((맨|제일|가장)(끝|아래|밑|뒤|마지막)|마지막|끝에|끝)(에|의)?$/.test(f)) return fromEnd ? null : 'last';
+  let n: number | null = null;
   let m = /^(\d{1,2})(번째|번|째)$/.exec(f);
-  if (m) return Number(m[1]) || null;
-  m = /^(.+?)(번째|째)$/.exec(f);
-  if (m && KOR_NUM[m[1]]) return KOR_NUM[m[1]];
-  if (!numericLabels && /^\d{1,2}$/.test(f)) return Number(f) || null;
-  return null;
+  if (m) n = Number(m[1]) || null;
+  else if ((m = /^(.+?)(번째|째)$/.exec(f)) && KOR_NUM[m[1]]) n = KOR_NUM[m[1]];
+  else if (!fromEnd && !numericLabels && /^\d{1,2}$/.test(f)) n = Number(f) || null;
+  if (n == null) return null;
+  return fromEnd ? (n === 1 ? 'last' : -n) : n;
+}
+
+/** 순서 말을 0부터 센 자리로(범위 밖이면 -1) */
+export function ordinalIndex(k: number | 'last', size: number): number {
+  const j = k === 'last' ? size - 1 : k < 0 ? size + k : k - 1;
+  return j >= 0 && j < size ? j : -1;
 }
 
 /**

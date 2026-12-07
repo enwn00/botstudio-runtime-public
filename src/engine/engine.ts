@@ -14,7 +14,7 @@ import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
-import { flat, isQuestion, matchOption, optionTexts, ordinal, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
+import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
@@ -748,8 +748,8 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
     }
     const k = ordinal(said.text, labels.some((l) => /^\d+$/.test(flat(l))));
     if (k != null) {
-      const j = k === 'last' ? options.length - 1 : k - 1;
-      if (j >= 0 && j < options.length) { tr(s, '보기', `순서 말 「${said.text}」 → ${options[j].label}`); await choose(s, options[j].label, true); return true; }
+      const j = ordinalIndex(k, options.length);
+      if (j >= 0) { tr(s, '보기', `순서 말 「${said.text}」 → ${options[j].label}`); await choose(s, options[j].label, true); return true; }
       tr(s, '보기', `순서 말 「${said.text}」 · 보기 ${options.length}개를 넘음`);
       say(s, 'bot', rangeText(options.length), { via: '순서 말 · 범위 밖', replies: labels });
       w.m = s.msgs.length - 1; return true;
@@ -782,8 +782,8 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
     if (hit && hit.how !== 'many') { tr(s, '목록', `항목 이름 「${names[hit.index].label}」 → ${hit.index + 1}번째`); await pickItem(s, w.m, hit.index, true); return true; }
     const k = hit ? null : ordinal(said.text, names.some((x) => /^\d+$/.test(flat(x.label))));
     if (k != null) {
-      const j = k === 'last' ? rows.length - 1 : k - 1;
-      if (j >= 0 && j < rows.length) { tr(s, '목록', `순서 말 「${said.text}」 → ${j + 1}번째`); await pickItem(s, w.m, j, true); return true; }
+      const j = ordinalIndex(k, rows.length);
+      if (j >= 0) { tr(s, '목록', `순서 말 「${said.text}」 → ${j + 1}번째`); await pickItem(s, w.m, j, true); return true; }
       tr(s, '목록', `순서 말 「${said.text}」 · 항목 ${rows.length}개를 넘음`);
       say(s, 'bot', rangeText(rows.length), { via: '순서 말 · 범위 밖' });
       return true;
