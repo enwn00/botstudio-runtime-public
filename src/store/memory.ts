@@ -1,5 +1,5 @@
 import type { Snapshot } from '../snapshot.ts';
-import { Conflict, type SessionRecord, type Store } from './store.ts';
+import { Conflict, type AiRunRecord, type SessionRecord, type Store } from './store.ts';
 
 /** 메모리에만 두는 저장소 — 테스트와, DB 없이 띄워 볼 때 쓴다. 프로세스가 끝나면 사라진다. */
 export class MemoryStore implements Store {
@@ -15,6 +15,8 @@ export class MemoryStore implements Store {
   private touched = new Map<string, number>();
   /** 세션을 만든 시각(ms) */
   private created = new Map<string, number>();
+  /** AI 봇 만들기 실행 기록 — 시각(createdAt · updatedAt)을 함께 들고 있다 */
+  private aiRuns = new Map<string, AiRunRecord>();
   private now: () => number;
 
   /** now 는 지금 시각(ms)을 돌려준다 — 테스트가 시간을 흘려 보낼 때 바꿔 넣는다 */
@@ -126,6 +128,41 @@ export class MemoryStore implements Store {
   }
 
   async close(): Promise<void> {}
+
+  async createAiRun(record: AiRunRecord): Promise<void> {
+    const at = this.now();
+    this.aiRuns.set(record.id, structuredClone({ ...record, createdAt: at, updatedAt: at }));
+  }
+
+  async saveAiRun(record: AiRunRecord): Promise<void> {
+    const saved = this.aiRuns.get(record.id);
+    if (!saved) return;
+    this.aiRuns.set(record.id, structuredClone({ ...record, createdAt: saved.createdAt, updatedAt: this.now() }));
+  }
+
+  async aiRun(id: string): Promise<AiRunRecord | null> {
+    const found = this.aiRuns.get(id);
+    return found ? structuredClone(found) : null;
+  }
+
+  async recentAiRuns(botId: string, limit: number): Promise<AiRunRecord[]> {
+    return [...this.aiRuns.values()]
+      .filter((r) => r.botId === botId)
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || (a.id < b.id ? -1 : 1))
+      .slice(0, Math.max(1, Math.floor(limit)))
+      .map((r) => ({ id: r.id, botId: r.botId, status: r.status, state: {}, createdAt: r.createdAt, updatedAt: r.updatedAt }));
+  }
+
+  async removeOldAiRuns(maxAgeMs: number): Promise<number> {
+    const before = this.now() - maxAgeMs;
+    let removed = 0;
+    for (const [id, r] of this.aiRuns) {
+      if ((r.updatedAt ?? 0) >= before) continue;
+      this.aiRuns.delete(id);
+      removed += 1;
+    }
+    return removed;
+  }
 
   async vectors(model: string, hashes: string[]): Promise<Map<string, Float32Array>> {
     const out = new Map<string, Float32Array>();

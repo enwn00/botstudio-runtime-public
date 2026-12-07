@@ -34,6 +34,9 @@ test('숫자가 아니거나 음수인 값은 어느 값이 틀렸는지 말하�
   assert.throws(() => readConfig({ ...SECRET, RATE_LIMIT_PER_MINUTE: '많이' }), /RATE_LIMIT_PER_MINUTE 는 0 이상의 정수/);
   assert.throws(() => readConfig({ ...SECRET, SESSION_IDLE_HOURS: '-1' }), /SESSION_IDLE_HOURS 는 0 이상의 정수/);
   assert.throws(() => readConfig({ ...SECRET, SESSION_SWEEP_MINUTES: '0' }), /SESSION_SWEEP_MINUTES 는 1 이상/);
+  assert.throws(() => readConfig({ ...SECRET, AI_BUILDER_HISTORY_DAYS: '0' }), /AI_BUILDER_HISTORY_DAYS 는 1 이상/);
+  assert.equal(readConfig({ ...SECRET }).aiBuilderHistoryDays, 30);
+  assert.equal(readConfig({ ...SECRET, AI_BUILDER_HISTORY_DAYS: '7' }).aiBuilderHistoryDays, 7);
 });
 
 test('내부 비밀이 16자보다 짧으면 멈춘다', () => {

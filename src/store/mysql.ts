@@ -1,6 +1,6 @@
 import mysql, { type Pool, type PoolConnection, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import type { Snapshot } from '../snapshot.ts';
-import { Conflict, joinRich, splitRich, type SessionRecord, type Store } from './store.ts';
+import { Conflict, joinRich, type AiRunRecord, splitRich, type SessionRecord, type Store } from './store.ts';
 
 export interface MysqlConfig { host: string; port: number; user: string; password: string; database: string }
 
@@ -51,11 +51,22 @@ const schemaSteps = (t: Tables): string[] => [
   `ALTER TABLE ${t.sessions} ADD INDEX sessions_bot_release (bot_id, release_no)`,
   // 그린 결과(목록 카드 · 행)는 따로 둔다 — 대화 기록 목록 · 통계는 state 만 읽는다(store.ts 의 splitRich)
   `ALTER TABLE ${t.sessions} ADD COLUMN rich JSON NULL`,
+  // AI 봇 만들기 실행 기록(에이전트와의 대화) — 키는 담지 않는다. 마지막으로 바뀐 지 정한 날이 지나면 지운다
+  `CREATE TABLE IF NOT EXISTS ${t.aiRuns} (
+    id CHAR(32) NOT NULL PRIMARY KEY,
+    bot_id VARCHAR(40) NOT NULL,
+    status VARCHAR(10) NOT NULL,
+    state JSON NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    KEY ai_runs_bot_updated (bot_id, updated_at),
+    KEY ai_runs_updated (updated_at)
+  )`,
 ];
 
-interface Tables { releases: string; sessions: string; vectors: string; usage: string; migrations: string }
+interface Tables { releases: string; sessions: string; vectors: string; usage: string; aiRuns: string; migrations: string }
 
-const tablesOf = (prefix: string): Tables => ({ releases: `${prefix}bot_releases`, sessions: `${prefix}sessions`, vectors: `${prefix}knowledge_vectors`, usage: `${prefix}daily_usage`, migrations: `${prefix}schema_migrations` });
+const tablesOf = (prefix: string): Tables => ({ releases: `${prefix}bot_releases`, sessions: `${prefix}sessions`, vectors: `${prefix}knowledge_vectors`, usage: `${prefix}daily_usage`, aiRuns: `${prefix}ai_builder_runs`, migrations: `${prefix}schema_migrations` });
 
 /** 한 번에 묻는 · 넣는 벡터 수 */
 const VECTOR_BATCH = 500;
@@ -246,10 +257,64 @@ export class MysqlStore implements Store {
     return Object.fromEntries(rows.map((row) => [String(row.kind), Number(row.used)]));
   }
 
+  async createAiRun(record: AiRunRecord): Promise<void> {
+    await this.pool.execute(
+      `INSERT INTO ${this.t.aiRuns} (id, bot_id, status, state) VALUES (?, ?, ?, ?)`,
+      [record.id, record.botId, record.status, JSON.stringify(record.state)],
+    );
+  }
+
+  async saveAiRun(record: AiRunRecord): Promise<void> {
+    // updated_at 은 ON UPDATE 로 바뀌지만, 같은 값을 다시 넣으면 바뀌지 않으므로 직접 넣는다
+    await this.pool.execute(
+      `UPDATE ${this.t.aiRuns} SET status = ?, state = ?, updated_at = NOW() WHERE id = ?`,
+      [record.status, JSON.stringify(record.state), record.id],
+    );
+  }
+
+  async aiRun(id: string): Promise<AiRunRecord | null> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT id, bot_id, status, state, UNIX_TIMESTAMP(created_at) AS created, UNIX_TIMESTAMP(updated_at) AS updated FROM ${this.t.aiRuns} WHERE id = ?`,
+      [id],
+    );
+    return rows.length ? toAiRun(rows[0], rows[0].state as Record<string, unknown>) : null;
+  }
+
+  async recentAiRuns(botId: string, limit: number): Promise<AiRunRecord[]> {
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT id, bot_id, status, UNIX_TIMESTAMP(created_at) AS created, UNIX_TIMESTAMP(updated_at) AS updated FROM ${this.t.aiRuns}
+       WHERE bot_id = ? ORDER BY updated_at DESC, id LIMIT ?`,
+      [botId, Math.max(1, Math.floor(limit))],
+    );
+    return rows.map((row) => toAiRun(row, {}));
+  }
+
+  async removeOldAiRuns(maxAgeMs: number): Promise<number> {
+    const seconds = Math.max(0, Math.floor(maxAgeMs / 1000));
+    let removed = 0;
+    for (;;) {
+      const [result] = await this.pool.query<ResultSetHeader>(
+        `DELETE FROM ${this.t.aiRuns} WHERE updated_at < NOW() - INTERVAL ? SECOND LIMIT ${REMOVE_BATCH}`,
+        [seconds],
+      );
+      removed += result.affectedRows;
+      if (result.affectedRows < REMOVE_BATCH) return removed;
+    }
+  }
+
   async close(): Promise<void> {
     await this.pool.end();
   }
 }
+
+const toAiRun = (row: RowDataPacket, state: Record<string, unknown>): AiRunRecord => ({
+  id: String(row.id),
+  botId: String(row.bot_id),
+  status: row.status === 'running' ? 'running' : 'ended',
+  state,
+  createdAt: Math.round(Number(row.created) * 1000),
+  updatedAt: Math.round(Number(row.updated) * 1000),
+});
 
 /** 아직 실행하지 않은 스키마 단계를 순서대로 실행한다. 인스턴스 둘이 함께 떠도 한쪽만 실행하게 이름 있는 잠금을 잡는다. */
 async function migrate(pool: Pool, t: Tables): Promise<void> {
