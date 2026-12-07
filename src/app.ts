@@ -15,6 +15,7 @@ import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
 import { bodyShown, idvCheck, idvFinish, type IdvAnswer, probeAddress, probeOptions, takeRanNodes, takeWalked, type Session } from './engine/engine.ts';
+import { START_CODE_RE } from './engine/graph.ts';
 import { mediaTarget, openMedia, setMediaKey } from './fetch/media.ts';
 import { FetchError, setPrivateHosts } from './fetch/safe-fetch.ts';
 import { setWebHosts } from './fetch/page.ts';
@@ -656,7 +657,10 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const snapshot = await store.currentRelease(request.params.botId);
       if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
       const bot = botOf(snapshot);
-      const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: await timedTurn(request, () => start(bot, snapshot.intro.use, knowledgeOf(snapshot))) };
+      // 시작 코드 — 챗봇 페이지가 주소의 ?start= 를 넘긴다. 모양이 틀리면 없는 것으로 보고 기본 시작 인사로 연다(고객 주소라 막지 않는다)
+      const code = (request.body as { startCode?: unknown } | undefined)?.startCode;
+      const startCode = typeof code === 'string' && START_CODE_RE.test(code.trim()) ? code.trim() : '';
+      const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: await timedTurn(request, () => start(bot, snapshot.intro.use, knowledgeOf(snapshot), startCode)) };
       // 이어 보기 토큰 — 원문은 이 응답에만 싣고, 대화 상태에는 HMAC 만 둔다
       const resumeToken = newResumeToken();
       record.state.resume = resumeKey(resumeToken);

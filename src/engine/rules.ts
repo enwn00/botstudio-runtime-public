@@ -6,7 +6,7 @@ import { webCfgErrors } from './web.ts';
 import { chartCfgErrors, chartPublishErrors } from './chart.ts';
 import { NO, PICK_TYPES, YES, checkVars, derivedVars, keepVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
 import { evalRow, type CondRow } from './cond.ts';
-import { ancestors, edgeFrom, reachable, startIntent, startOf } from './graph.ts';
+import { ancestors, edgeFrom, reachable, START_CODE_RE, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, euro, finalOf, iga } from './josa.ts';
 import { bandOf, entityName, extractEntities, intentShape, scoreIntents, type Found } from './nlu.ts';
 import { curBot, curKnowledge, type DocReply } from './context.ts';
@@ -405,8 +405,15 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         break;
       }
       case 'set': if (!KEY_RE.test(c.key || '')) out.push({ level: 'err', node: n.id, text: `${T}: 저장 이름을 영문 소문자로 넣어 주세요` }); break;
-      case 'start':
+      case 'start': {
         if (flow.kind !== '일반') break;
+        // 시작 코드 — 챗봇을 연 주소(?start=…)로 이 시나리오부터 시작한다. 켜 둔 시나리오 둘이 같은 코드를 쓰면 하나로만 시작하므로 알린다
+        const code = startCodeOf(flow.graph);
+        if (code && !START_CODE_RE.test(code)) out.push({ level: 'err', node: n.id, text: `${T}: 시작 코드는 영문 · 숫자 · 밑줄(_) · 붙임표(-) 40자까지입니다` });
+        else if (code) {
+          const same = bot.flows.find((f) => f.id !== flow.id && f.kind === '일반' && startCodeOf(f.graph) === code);
+          if (same) out.push({ level: 'warn', node: n.id, text: `${T}: 시작 코드 「${code}」를 「${same.name}」도 씁니다 — 대화는 그중 하나로만 시작합니다. 코드를 다르게 해 주세요` });
+        }
         if (!c.intent) out.push({ level: 'err', node: n.id, text: `${T}: 시작 인텐트를 고르세요` });
         else if (!bot.intents.some((i) => i.name === c.intent)) out.push({ level: 'err', node: n.id, text: `${T}: 「${c.intent}」 인텐트가 없습니다` });
         else {
@@ -415,6 +422,7 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
           if (other) out.push({ level: 'err', node: n.id, text: `${T}: 「${c.intent}」 인텐트로 시작하는 시나리오가 이미 공개되어 있습니다(「${other.name}」). 한 인텐트에는 시나리오 하나만 공개할 수 있습니다` });
         }
         break;
+      }
     }
     varsUsed(n, bot).forEach((u) => {
       // 도구 입력 · 조건 · 목록 원본은 위 노드별 검사가 이미 본다
