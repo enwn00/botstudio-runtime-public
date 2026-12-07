@@ -258,3 +258,11 @@ test('제안만 — 설정 검사: 켜기 · 끄기만, 「그 외 먼저」 · 
   assert.deepEqual(of(suggestSnap(true)), []);
   assert.deepEqual(of(suggestSnap(false, { elseFirst: true })), []);
 });
+
+test('동의어도 말끝을 떼고, 낱말 사이 조사를 허용해 견준다', () => {
+  const opts: ChoiceOption[] = [{ label: '해결됨', syn: ['됐어요'] }, { label: '모름', syn: ['기억 안'] }];
+  assert.deepEqual(matchOption(opts, tidy('이제 됐어요').text), { how: 'syn', index: 0, by: '됐어요' });
+  assert.deepEqual(matchOption(opts, tidy('됐어요').text), { how: 'syn', index: 0, by: '됐어요' });
+  assert.deepEqual(matchOption(opts, tidy('기억이 안 나요').text), { how: 'syn', index: 1, by: '기억 안' });
+  assert.equal(matchOption(opts, tidy('기억해요').text), null);
+});
