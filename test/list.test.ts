@@ -566,6 +566,24 @@ test('시작 말로 미리 고르기 — 맞는 항목이 여럿이면 고르지
   assert.deepEqual(one.botTexts().slice(-2), ['말씀하신 「바삭통닭 · 치킨」을 골랐어요.', '바삭통닭 · 치킨 · 2'], one.raw());
 });
 
+test('시작 말로 미리 고르기 — 시나리오를 시작한 인텐트의 낱말(「실적 조회」의 「실적」)로는 줄을 고르지 않는다(시연 요청 24)', async () => {
+  const PERF = { ...BRANCHES, rows: [{ name: '매체A · 실적 누락', state: '01' }, { name: '매체B · 정상', state: '01' }, { name: '매체C · 정상', state: '02' }] };
+  const perf = () => {
+    const snap = byIntent(PERF) as unknown as { intents: unknown[] };
+    snap.intents = [{ name: '지점 보기', examples: ['실적 조회', '실적 조회해 주세요', '실적 보여줘'], slots: [], answer: '' }];
+    return snap as unknown as Snapshot;
+  };
+  const general = await talk((await serve(perf())).app);
+  await general.say('실적 조회해 주세요');
+  assert.equal(general.view().wait?.type, 'list', general.raw());
+  assert.equal(listOf(general.view())!.chosen, null);
+  assert.ok(!general.botTexts().some((t) => t.includes('맞는 줄')), general.raw());
+  // 인텐트에 없는 낱말(「매체B」)은 그대로 미리 고른다
+  const named = await talk((await serve(perf())).app);
+  await named.say('매체B 실적 조회');
+  assert.equal(listOf(named.view())!.chosen, 1, named.raw());
+});
+
 /** 담당 브랜드 목록(재고 봇과 같은 꼴) — 브랜드 엔터티에는 목록에 없는 「클린하우스」도 있다. withElse 면 목록에 「그 외」 출구를 켜고 이어 둔다 */
 function brands(withElse: boolean): Snapshot {
   const BRANDS = { ...BRANCHES, rows: [{ name: '브릭월드', state: '01' }, { name: '바른식품', state: '01' }], ...(withElse ? { elseExit: true } : {}) };
