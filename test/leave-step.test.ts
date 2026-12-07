@@ -1,0 +1,74 @@
+// 목록 · 선택 대기 중 그만두는 말(고칠목록 E-5) — 폼과 같은 말(「아니요 · 그만 · 처음으로」)을 받아,
+// 나가는 보기가 있으면 그 보기로, 없으면 하던 단계를 멈추고 [처음으로] 안내. 물음꼴 · 보기와 맞는 말은 지금처럼.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture, serve, talk } from './helpers.ts';
+import { leaveAnswer } from '../src/engine/pick.ts';
+import type { Snapshot } from '../src/snapshot.ts';
+
+const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
+const msg = (id: string, text: string) => ({ id, type: 'message', title: id, cfg: { text } });
+const STOPPED = '진행하던 단계를 멈췄어요. 다른 문의를 말씀해 주시거나, 처음부터 하시려면 [처음으로]를 눌러 주세요.';
+
+function bot(step: Record<string, unknown>, ports: string[]): Snapshot {
+  const snap = fixture();
+  const welcome = {
+    id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1,
+    graph: {
+      nodes: [{ id: 'w0', type: 'start', title: '대화 시작', cfg: {} }, { id: 'w1', title: '고르기', ...step }, ...ports.map((p, i) => msg(`m${i}`, `「${p}」로 갔어요`)), { id: 'w9', type: 'end', title: '끝', cfg: { text: '' } }],
+      edges: [e('a0', 'w0', '다음', 'w1'), ...ports.flatMap((p, i) => [e(`p${i}`, 'w1', p, `m${i}`), e(`q${i}`, `m${i}`, '다음', 'w9')])],
+    },
+  };
+  return { ...snap, intro: { ...snap.intro, use: false }, flows: [welcome, ...snap.flows.filter((f) => f.kind === '폴백' || f.kind === '상담사')] } as unknown as Snapshot;
+}
+const choice = (labels: string[]) => bot({ type: 'choice', cfg: { text: '어떻게 할까요?', options: labels.map((label) => ({ label })) } }, labels);
+const list = () => bot({ type: 'list', cfg: { from: 'manual', fields: [{ key: 'name', label: '지점', type: 'text' }], rows: [{ name: '강남점' }, { name: '판교점' }], title: '지점을 골라 주세요', pick: 'next' } }, ['고름', '다음']);
+
+test('그만두는 말 — 짧은 거절 · 그만 · 처음으로는 받고, 물음꼴 · 긴 말은 받지 않는다', () => {
+  for (const t of ['그만할게요', '아니요', '아뇨', '처음으로', '처음으로 갈래요', '그냥 처음부터요', '취소할게요']) assert.ok(leaveAnswer(t), t);
+  for (const t of ['처음으로 가면 뭐가 돼요?', '그만두면 어떻게 돼요', '강남점', '아니 그게 아니라 판교점 위치를 알려 달라고요']) assert.ok(!leaveAnswer(t), t);
+});
+
+test('선택 대기 — 나가는 보기가 없으면 하던 단계를 멈추고 [처음으로] 안내', async () => {
+  for (const said of ['그만할게요', '처음으로', '아니요']) {
+    const { app } = await serve(choice(['예약', '변경']));
+    const t = await talk(app);
+    assert.equal(t.view().wait?.type, 'choice');
+    await t.say(said);
+    assert.equal(t.view().wait, null, said);
+    assert.equal(t.botTexts().at(-1), STOPPED, said);
+  }
+});
+
+test('선택 대기 — 나가는 보기(그만 · 처음으로 · 아니오)가 있으면 그 보기로 간다', async () => {
+  for (const [labels, said, to] of [[['예약', '그만하기'], '그만할게요', '그만하기'], [['예약', '처음으로'], '처음으로 갈래요', '처음으로'], [['네', '아니오'], '아니요', '아니오']] as const) {
+    const { app } = await serve(choice([...labels]));
+    const t = await talk(app);
+    await t.say(said);
+    assert.ok(t.botTexts().includes(`「${to}」로 갔어요`), `${said} → ${JSON.stringify(t.botTexts())}`);
+  }
+});
+
+test('선택 대기 — 물음꼴 · 보기와 맞는 말은 지금처럼', async () => {
+  const { app } = await serve(choice(['예약', '변경']));
+  const t = await talk(app);
+  await t.say('예약');
+  assert.ok(t.botTexts().includes('「예약」로 갔어요'));
+  const q = await talk(app);
+  await q.say('그만두면 어떻게 돼요?');
+  assert.ok(!q.botTexts().includes(STOPPED), '물음은 멈추지 않는다');
+});
+
+test('목록 대기 — 그만두는 말은 하던 단계를 멈추고 [처음으로] 안내, 항목 이름은 그대로 고른다', async () => {
+  const { app } = await serve(list());
+  const t = await talk(app);
+  assert.equal(t.view().wait?.type, 'list');
+  await t.say('그만할게요');
+  assert.equal(t.view().wait, null);
+  assert.equal(t.botTexts().at(-1), STOPPED);
+  const list2 = t.view().messages.find((m) => m.type === 'list') as { done?: boolean } | undefined;
+  assert.ok(list2?.done, '목록 말풍선은 닫힌다');
+  const p = await talk(app);
+  await p.say('판교점');
+  assert.ok(p.botTexts().some((x) => x.includes('갔어요')), JSON.stringify(p.botTexts()));
+});

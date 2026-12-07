@@ -423,6 +423,8 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
       case 'form':
         // 설계 서비스(FormRules.php)와 같은 규칙 — 공개를 막는 것(항목 · 보기 없음)과 저장을 막는 것(이름 · 겹침 · 상한 · 조건 순서)
         [...formPublishErrors(c, T), ...formCfgErrors(c, T)].forEach((text) => out.push({ level: 'err', node: n.id, text }));
+        // 「말로 보내기」를 켜지도 끄지도 않은 폼(옛 폼) — 봇마다 동작이 달라 보이지 않게 정해 두라고 알린다(기본은 그대로 꺼짐)
+        if (c.sayToSubmit === undefined) out.push({ level: 'warn', node: n.id, text: `${T}: 「말로 보내기」를 정하지 않았습니다. 폼 설정에서 켜거나 꺼 주세요(정하지 않으면 꺼짐 — 고객이 [확인]을 눌러야 보냅니다)` });
         {
           // 제출 시 검증 — 도구가 이 봇에 있는지(등록 도구만), 필수 입력을 이었는지
           // 단계 검증도 같은 두 문장을 「{n}단계 검증」으로

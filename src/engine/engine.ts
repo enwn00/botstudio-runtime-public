@@ -14,7 +14,7 @@ import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
 import { branchTrue, classify, clearOf, CLEAR_SCOPE_NAMES, setLines, varsProduced, withDerived, type Branch, type ClearSpec, type Classified } from './rules.ts';
-import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, rowsByWords, saidWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
+import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, leaveAnswer, rowsByWords, saidWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
@@ -873,6 +873,8 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       const o = options.find((x) => x.answer === short);
       if (o) { tr(s, '보기', `대답 말 「${text}」 → ${o.label}`); await choose(s, o.label, true); return true; }
     }
+    // 그만두는 말(「아니요 · 그만할게요 · 처음으로」) — 폼의 [나가기]와 같은 규칙. 보기와 맞는 말 · 대답 표시가 먼저고(「처음으로」는 순서 말 「처음」보다 먼저), 제안 버튼은 아래 끝맺음 그대로
+    if (n.cfg.suggest !== true && leaveAnswer(text)) return leaveStep(s, w, text);
     const k = ordinal(said.text, labels.some((l) => /^\d+$/.test(flat(l))));
     if (k != null) {
       const j = ordinalIndex(k, options.length);
@@ -921,6 +923,8 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       say(s, 'bot', same ? `「${name}」${iga(name)} 목록에 ${hit.indexes.length}건 있어요. 위 목록에서 맞는 줄을 눌러 골라 주세요.` : `말씀하신 것과 맞는 줄이 ${hit.indexes.length}건이에요. 위 목록에서 맞는 줄을 눌러 골라 주세요.`, { via: '목록 · 여러 줄과 맞음' });
       return true;
     }
+    // 그만두는 말 — 목록에는 나가는 출구가 없으니 하던 단계를 멈추고 [처음으로] 안내(「처음으로」는 순서 말 「처음」보다 먼저)
+    if (leaveAnswer(text)) return leaveStep(s, w, text);
     const k = hit ? null : ordinal(said.text, names.some((x) => /^\d+$/.test(flat(x.label))));
     if (k != null) {
       const j = ordinalIndex(k, rows.length);
@@ -977,6 +981,23 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
   // 입력 폼 — 짧은 대답만 문서로 보내지 않고 하던 단계로(폼 칸 채우기는 4-8-b)
   if (short) { tr(s, '폼', `짧은 대답 「${text}」 → 하던 단계로`); resumePending(s); return true; }
   return false;
+}
+
+const LEAVE_REPLY = '진행하던 단계를 멈췄어요. 다른 문의를 말씀해 주시거나, 처음부터 하시려면 [처음으로]를 눌러 주세요.';
+
+/** 버튼 · 목록 대기에서 그만두는 말 — 나가는 보기(「아니요 · 그만 · 처음으로」 꼴의 보기)가 있으면 그 보기, 없으면 기다림을 버리고 안내 */
+async function leaveStep(s: Session, w: StepWait, text: string): Promise<boolean> {
+  if (w.type === 'choice') {
+    const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node);
+    const options: ChoiceOption[] = (n?.cfg.options || []).filter((o: ChoiceOption) => o && String(o.label ?? '').trim());
+    // 「아니오」처럼 대답 표시 없이 거절을 뜻하는 보기 — 짧은 거절이면 그 보기를 고른다
+    const out = options.find((o) => leaveAnswer(o.label) || (shortAnswer(text) === 'no' && /^아니|^아뇨/.test(flat(o.label))));
+    if (out) { tr(s, '보기', `그만두는 말 「${text}」 → 나가는 보기 ${out.label}`); await choose(s, out.label, true); return true; }
+  }
+  tr(s, w.type === 'list' ? '목록' : '보기', `그만두는 말 「${text}」 → 나가는 길이 없어 하던 단계를 멈춤`);
+  abandon(s);
+  say(s, 'bot', LEAVE_REPLY, { via: '그만두는 말 · 하던 단계 멈춤' });
+  return true;
 }
 
 /**
@@ -1167,9 +1188,18 @@ function slotConflict(s: Session, bot: Bot, flowId: string, ents: Found[]): { fl
 /** 하던 시나리오를 새 조건으로 처음부터 다시 볼지 묻는다 — 네면 그 인텐트 슬롯을 비우고 이번 말로 다시 시작한다 */
 function askRestart(s: Session, w: StepWait, c: { flow: Flow; intent: string; shown: string[] }, text: string) {
   const last = c.shown[c.shown.length - 1];
-  say(s, 'bot', `${c.shown.map((x) => `「${x}」`).join(' · ')}${euro(last)} 「${c.flow.name}」${eulreul(c.flow.name)} 처음부터 다시 볼까요?`, { via: `되물음 · 같은 시나리오 새 조건 #${c.intent}`, replies: RESTART_REPLIES });
+  say(s, 'bot', `${c.shown.map((x) => `「${x}」`).join(' · ')}${euro(last)} 「${shownName(c.flow)}」${eulreul(shownName(c.flow))} 처음부터 다시 볼까요?`, { via: `되물음 · 같은 시나리오 새 조건 #${c.intent}`, replies: RESTART_REPLIES });
   s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1, from: w, go: c.flow.id, restart: true };
 }
+
+/** 고객에게 보이는 흐름 이름 — 고객용 이름이 있으면 그것, 없으면 시나리오 이름(옛 봇은 그대로) */
+export const shownName = (f: Flow): string => f.customerName?.trim() || f.name;
+
+/**
+ * 기다리는 보기와 유사도로 맞는 짧은 대답(물음꼴 아님 · 다듬은 말 10자 이하) — 다른 시나리오의 확신보다 먼저 받아들인다(고칠목록 E-1).
+ * 짧은 말은 인텐트 예시와 우연히 겹치기 쉬워, 버튼에 대한 답을 다른 시나리오의 시작으로 잘못 잡지 않게 한다. 상담사 요청은 그대로 가로챈다
+ */
+const shortReply = (text: string): boolean => { const f = flat(tidy(text).text); return f.length > 0 && f.length <= 10 && !isQuestion(text); };
 
 /** 버튼 보기 유사도(4단계) — 바로 고를 보기 또는 되물을 보기. 없거나 꺼졌으면 null(실행 기록에 이유를 남긴다) */
 async function bySimilarity(s: Session, w: StepWait, text: string): Promise<{ pick: string | null; ask: string[] } | null> {
@@ -1279,7 +1309,7 @@ export async function userText(s: Session, raw: string) {
       const sim = await bySimilarity(s, w, text);
       if (sim?.pick) {
         const q = await classify(text, bot, { docs: false });
-        if (!(q.kind === 'handoff' || (q.kind === 'intent' && q.band === 'ok' && q.flow))) {
+        if (!(q.kind === 'handoff' || (q.kind === 'intent' && q.band === 'ok' && q.flow && !shortReply(text)))) {
           tr(s, '보기', `유사도 → ${sim.pick}`);
           coFill(s, bot, w.flow, w.node, text);
           await choose(s, sim.pick, true); return;
@@ -1298,8 +1328,10 @@ export async function userText(s: Session, raw: string) {
     const sim = await bySimilarity(s, w, text);
     if (sim) {
       const q = await classify(text, bot, { docs: false });
-      if (!(q.kind === 'handoff' || (q.kind === 'intent' && q.band === 'ok' && q.flow))) {
-        if (q.kind === 'intent' && q.flow && await answerBySlot(s, w, q, text)) return;
+      // 고를 보기가 정해진 짧은 대답은 다른 시나리오의 확신보다 먼저(E-1)
+      const shortPick = !!sim.pick && shortReply(text);
+      if (!(q.kind === 'handoff' || (q.kind === 'intent' && q.band === 'ok' && q.flow && !shortPick))) {
+        if (q.kind === 'intent' && q.flow && !shortPick && await answerBySlot(s, w, q, text)) return;
         if (sim.pick) {
           tr(s, '보기', `유사도 → ${sim.pick}`);
           coFill(s, bot, w.flow, w.node, text);
@@ -1393,12 +1425,12 @@ export async function userText(s: Session, raw: string) {
         askRestart(s, w, { flow: c.flow, intent: c.intent, shown: slotEnts.map((x) => hideEntity(x.entity, x.value)) }, text);
         return;
       }
-      say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return;
+      say(s, 'bot', `지금 「${shownName(c.flow)}」${eulreul(shownName(c.flow))} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return;
     }
     // 시나리오 도중 다른 시나리오의 말 — 하던 것(입력한 값 · 모듈 안의 자리)을 말없이 버리지 않고, 넘어갈지 먼저 묻는다
     if (w && midScenario) {
       const cur = outer ?? flowById(w.flow)!;
-      say(s, 'bot', `하시던 「${cur.name}」${eunneun(cur.name)} 그만두고 「${c.flow.name}」${euro(c.flow.name)} 넘어갈까요?`, { via: `되물음 · 다른 시나리오 #${c.intent}`, replies: SWITCH_REPLIES });
+      say(s, 'bot', `하시던 「${shownName(cur)}」${eunneun(shownName(cur))} 그만두고 「${shownName(c.flow)}」${euro(shownName(c.flow))} 넘어갈까요?`, { via: `되물음 · 다른 시나리오 #${c.intent}`, replies: SWITCH_REPLIES });
       s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1, from: w, go: c.flow.id };
       return;
     }
