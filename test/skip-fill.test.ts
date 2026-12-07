@@ -107,3 +107,24 @@ test('검사 — 건너뛰기 설정 값 · 문구 길이는 저장을 막고, �
     '「색」: 슬롯 「colour」와 저장 이름 「color」가 달라 미리 채워지지 않습니다',
   ]);
 });
+
+test('못 알아들었을 때 흐름에서 시나리오로 넘어가면 첫 말의 엔터티로 슬롯을 채운다', async () => {
+  const snap = coatBot() as unknown as { flows: { kind: string }[] };
+  const fallback = {
+    id: 'f_fb', name: '못 알아들었을 때', kind: '폴백', active: true, ver: 1,
+    graph: {
+      nodes: [
+        { id: 'b1', type: 'start', title: '시작', cfg: { event: '인텐트로 분류되지 않은 발화' } },
+        { id: 'b2', type: 'condition', title: '낱말', cfg: { branches: [{ name: '외투', rows: [{ target: 'sys_utterance', op: 'contains', value: '외투' }] }] } },
+        { id: 'b3', type: 'jump', title: '주문으로', cfg: { flow: 'f_coat' } },
+        { id: 'b4', type: 'message', title: '모름', cfg: { text: '모르겠어요.' } },
+      ],
+      edges: [e('y1', 'b1', '다음', 'b2'), e('y2', 'b2', '외투', 'b3'), e('y3', 'b2', '그 외', 'b4')],
+    },
+  };
+  snap.flows = [...snap.flows.filter((f) => f.kind !== '폴백'), fallback];
+  const { t, trace } = await run(snap as unknown as Snapshot, ['외투를 블루 라지로 맞추려는데요']);
+  assert.ok(trace.some((x) => x.kind === '이동'), t.raw());
+  assert.ok(t.botTexts().includes('「파랑」으로 진행할게요.') && t.botTexts().includes('「L」로 진행할게요.'), t.raw());
+  assert.equal(t.botTexts().at(-1), DONE);
+});

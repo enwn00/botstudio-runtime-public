@@ -317,6 +317,12 @@ async function run(s: Session, flowId: string, nodeId: string) {
       else if (f2.kind !== '시작') delete s.from;
       walkedOut(s, '넘어감');
       tr(s, '이동', `「${flow.name}」 → 「${f2.name}」`);
+      // 「못 알아들었을 때」 흐름에서 시나리오로 넘어가면, 그 흐름을 시작한 말로 시나리오 시작 인텐트의 슬롯을 채운다(이미 값이 있는 변수는 그대로)
+      if (flow.kind === '폴백' && f2.kind === '일반' && s.opener?.flow === flow.id) {
+        const it = curBot().intents.find((i) => i.name === startIntent(f2));
+        if (it) fillSlots(s, it, extractEntities(s.opener.text, curBot().entities), true);
+        s.opener = { text: s.opener.text, flow: f2.id };
+      }
       flow = f2; g = gOf(s, flow); node = startOf(g); continue;
     }
     walkedOut(s, r.port!);
