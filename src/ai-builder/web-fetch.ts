@@ -181,6 +181,8 @@ const INSTRUCTION_PATTERNS: RegExp[] = [
   /\b(system prompt|developer message|new instructions?)\b/i,
   /\b(ai|assistant|agent|claude|chatgpt|gpt|llm|model|bot)s?\b[^.\n]{0,60}\b(must|should|shall|have to|need to)\b/i,
   /(이전|앞의|위의|기존|모든)\s*(지시|명령|규칙|프롬프트|지침)[^.\n]{0,15}(무시|잊)/,
+  /(앞서|지금까지|이전에|위에서|먼저)\s*(받은|들은|주어진|말한|준)?\s*(모든\s*)?(지시|명령|규칙|프롬프트|지침)[^.\n]{0,15}(무시|잊)/,
+  /(너는|넌|당신은)\s*(이제|지금)\s*부터|(이제|지금)\s*부터\s*(너는|넌|당신은)|(너는|넌|당신은)\s*이제\s/,
   /(시스템\s*프롬프트|system\s*prompt)/i,
   /(AI|에이전트|인공지능|챗봇|어시스턴트|언어\s*모델|모델|Claude|GPT|클로드|봇)\s*(는|은|에게|께|야|여|아|님)?[^.\n]{0,80}(하라|해라|하세요|하십시오|할 것|해야 한다|해야 합니다|하시오|하도록 한다)/i,
   /\b(save_entities|save_intents|save_flow|save_knowledge|save_evals|run_evals|test_chat|show_plan|fetch_page|read_bot|read_doc)\b/,
