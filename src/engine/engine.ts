@@ -783,6 +783,16 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       tr(s, '보기', `여러 보기와 맞음(${some.join(' · ')}) → 되물음`);
       askPick(s, w, some, text); return true;
     }
+    // 보기에 이은 엔터티의 다른 값(담당 밖 브랜드) — 고를 보기가 없으니 「그 외」 출구가 있으면 그 값을 슬롯에 채워 그리로(물음꼴 제외)
+    const linked = new Set(options.flatMap((o) => (o.entity ? [o.entity.id] : [])));
+    const outside = ents.filter((x) => linked.has(x.entity));
+    if (outside.length && !isQuestion(text) && edgeFrom(g, w.node, '그 외')) {
+      const changed = slotConflict(s, bot, w.flow, ents);
+      if (changed) { askRestart(s, w, changed, text); return true; }
+      tr(s, '보기', `보기에 없는 값 ${outside.map((x) => `@${entityName(bot.entities, x.entity)}=${hideEntity(x.entity, x.value)}`).join(', ')} → 그 외`);
+      coFill(s, bot, w.flow, n.id, said.text);
+      s.wait = null; await follow(s, w.flow, w.node, '그 외'); return true;
+    }
     if (short) {
       const o = options.find((x) => x.answer === short);
       if (o) { tr(s, '보기', `대답 말 「${text}」 → ${o.label}`); await choose(s, o.label, true); return true; }

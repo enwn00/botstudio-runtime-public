@@ -195,3 +195,20 @@ test('보기 대기 중 슬롯 값만 말하면 넣은 조건을 말하고 하�
   assert.equal(changed.vars.size, 'M');
   assert.equal(changed.t.botTexts().at(-1), '「L」로 「코트 주문」을 처음부터 다시 볼까요?', changed.t.raw());
 });
+
+test('버튼 대기 중 보기에 이은 엔터티의 다른 값을 말하면 그 값을 채워 「그 외」로 간다(시연 요청 18)', async () => {
+  const withElse = () => {
+    const snap = coatBot();
+    const flow = (snap.flows as unknown as { id: string; graph: { nodes: object[]; edges: object[] } }[]).find((f) => f.id === 'f_coat')!;
+    flow.graph.nodes.push({ id: 'nx', type: 'message', title: '없는 색', cfg: { text: '{color} 색은 준비하지 않아요.' } });
+    flow.graph.edges.push(e('xx', 'nc', '그 외', 'nx'));
+    return snap;
+  };
+  const out = await run(withElse(), ['코트 주문할래요', '초록이요']);
+  assert.equal(out.vars.color, '초록');
+  assert.equal(out.t.botTexts().at(-1), '초록 색은 준비하지 않아요.', out.t.raw());
+  // 물음꼴 · 보기와 맞는 값은 그대로
+  assert.equal((await run(withElse(), ['코트 주문할래요', '빨강이요'])).vars.color, '빨강');
+  const asked = await run(withElse(), ['코트 주문할래요', '초록도 있어요?']);
+  assert.notEqual(asked.t.botTexts().at(-1), '초록 색은 준비하지 않아요.');
+});
