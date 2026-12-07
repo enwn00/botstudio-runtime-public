@@ -31,6 +31,7 @@ import { StageTimer, withTimer } from './timing.ts';
 import { IMPORT_LIMITS, ImportError, importPdf, importUrl } from './knowledge/import.ts';
 import { logoInfo, logoOf, publicSkin } from './logo.ts';
 import { AI_KEY_REDACT, aiKeyOf, last4, ollamaProbe, type AiBuilderOptions } from './ai-builder/keys.ts';
+import { AGENT_TOKEN_PATTERN } from './ai-builder/agent-api.ts';
 import { AI_PROMPT_MAX, AI_RUN_MODES, AiRunBusy, AiRuns, type AiRunMode } from './ai-builder/runs.ts';
 
 /** 고객에게 내놓는 채널 — 이 채널이 있는 봇만 고객 목록에 보인다 */
@@ -299,18 +300,24 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
 
     // AI 봇 만들기 실행 — 시작하면 id 를 바로 돌려주고 뒤에서 돈다. 진행 · 결과는 실행 기록으로 읽는다(30일 뒤 지움)
     internal.post('/ai-builder/runs', async (request, reply) => {
-      const body = (request.body ?? {}) as { botId?: unknown; prompt?: unknown; mode?: unknown };
+      const body = (request.body ?? {}) as { botId?: unknown; prompt?: unknown; mode?: unknown; agent?: unknown };
       const errors: string[] = [];
       if (typeof body.botId !== 'string' || !/^[A-Za-z0-9_]{1,40}$/.test(body.botId)) errors.push('botId 는 영문 · 숫자 · 밑줄 1~40자여야 합니다.');
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
       if (!prompt || prompt.length > AI_PROMPT_MAX) errors.push(`요청 문장은 ${AI_PROMPT_MAX}자 안으로 넣어 주세요.`);
       if (!AI_RUN_MODES.includes(body.mode as AiRunMode)) errors.push(`mode 는 ${AI_RUN_MODES.join(' · ')} 가운데 하나여야 합니다.`);
+      // 만들기 도구가 부를 설계 서비스의 도구 경로와 그 실행에만 쓰는 토큰(AIB-26). 없으면 계획 도구만 쓴다
+      const agent = body.agent as { url?: unknown; token?: unknown } | undefined;
+      if (agent !== undefined && (typeof agent !== 'object' || agent === null
+        || typeof agent.url !== 'string' || !/^https?:\/\/[^\s]{1,500}$/.test(agent.url)
+        || typeof agent.token !== 'string' || !AGENT_TOKEN_PATTERN.test(agent.token))) errors.push('agent 는 도구 경로 주소(url)와 실행 토큰(token)이어야 합니다.');
       if (errors.length) return fail(reply, 422, errors[0], errors);
       const mode = body.mode as AiRunMode;
       const key = aiKeyOf(request);
       if (mode === 'claude' && !key) return fail(reply, 422, 'Claude 모드에는 키(X-AI-Key)가 필요합니다.');
       try {
-        const { id } = await aiRuns.start({ botId: body.botId as string, prompt, mode, key: mode === 'claude' ? key : '' });
+        const link = agent ? { url: agent.url as string, token: agent.token as string } : undefined;
+        const { id } = await aiRuns.start({ botId: body.botId as string, prompt, mode, key: mode === 'claude' ? key : '', agent: link });
         return reply.code(202).send({ id });
       } catch (e) {
         if (e instanceof AiRunBusy) return fail(reply, 409, e.message);
