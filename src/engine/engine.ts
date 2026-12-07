@@ -12,7 +12,7 @@ import { fetchPage } from '../fetch/page.ts';
 import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
-import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
+import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
 import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, rowByWords, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
@@ -138,7 +138,8 @@ export interface Session {
    * confirm 에 from 이 있으면 시나리오 도중 다른 시나리오의 말을 해서 「하던 것을 그만두고 넘어갈까요?」 하고 물은 것이고, from 은 그 하던 단계다.
    */
   /** confirm 의 pick 은 보기 되묻기(유사도 · 여러 보기)의 후보 보기 이름 — 그때 from 은 버튼 선택 대기, intent 는 비어 있다 */
-  wait: StepWait | { type: 'confirm'; intent: string; text: string; m: number; from?: StepWait; go?: string; pick?: string[] } | null;
+  /** confirm 의 restart 는 같은 시나리오를 새 조건으로 처음부터 다시 볼지 물은 것 — 넘어가면 그 인텐트의 슬롯을 비우고 새 값으로 채운다 */
+  wait: StepWait | { type: 'confirm'; intent: string; text: string; m: number; from?: StepWait; go?: string; pick?: string[]; restart?: boolean } | null;
   at: { flow: string; node: string } | null;
   /** 모듈을 부른 자리들 — 모듈이 끝나면 맨 위 자리로 돌아간다 */
   stack: { flow: string; node: string }[];
@@ -606,9 +607,11 @@ const flowOfKind = (bot: Bot, kind: Flow['kind']) => bot.flows.find((f) => f.kin
 export const CONFIRM_REPLIES = ['네, 맞아요', '아니에요'];
 /** 시나리오 도중 다른 시나리오로 넘어갈지 물을 때의 보기 — 앞이 넘어가기, 뒤가 하던 것 계속 */
 export const SWITCH_REPLIES = ['네, 넘어갈게요', '아니요, 하던 것 할게요'];
+/** 시나리오 도중 같은 시나리오를 새 조건으로 다시 말했을 때의 보기 — 앞이 처음부터 다시, 뒤가 하던 것 계속 */
+export const RESTART_REPLIES = ['네, 다시 볼게요', '아니요, 하던 것 할게요'];
 
 /** 인텐트의 슬롯을 발화에서 뽑은 엔터티 값으로 채운다. 개인정보는 가려서 넣는다. */
-function fillSlots(s: Session, it: Intent, ents: Found[], keep = false) {
+function fillSlots(s: Session, it: Intent, ents: Found[], keep = false): number {
   const got: string[] = [];
   it.slots.forEach((slot) => {
     const g = ents.find((x) => x.entity === slot.entity); if (!g) return;
@@ -620,6 +623,7 @@ function fillSlots(s: Session, it: Intent, ents: Found[], keep = false) {
     if (p) { s.vars[`${slot.name}_from_iso`] = isoDay(p.from); s.vars[`${slot.name}_to_iso`] = isoDay(p.to); got.push(`${slot.name}_from_iso=${isoDay(p.from)}`, `${slot.name}_to_iso=${isoDay(p.to)}`); }
   });
   if (got.length) tr(s, '슬롯', got.join(', '));
+  return got.length;
 }
 
 const YES = /^((네|넵|넹|예|응)+(맞아요?|맞습니다|그래요?|좋아요|부탁해요|부탁드려요|부탁합니다|해주세요)?|맞아요?|맞습니다|그래요?|좋아요)$/;
@@ -653,13 +657,15 @@ async function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: st
 }
 
 /** 넘어가기로 답함 — 하던 단계(s.wait 에 되돌려 둔 것)를 접고, 물을 때 들었던 말로 새 시나리오를 시작한다 */
-async function switchFlow(s: Session, bot: Bot, w: { intent: string; text: string; go?: string }) {
+async function switchFlow(s: Session, bot: Bot, w: { intent: string; text: string; go?: string; restart?: boolean }) {
   const it = bot.intents.find((i) => i.name === w.intent);
   const fl = w.go ? flowById(w.go) : undefined;
-  tr(s, '되물음', `넘어가기로 답함 → #${w.intent}`);
+  tr(s, '되물음', w.restart ? `새 조건으로 다시 보기로 답함 → #${w.intent}` : `넘어가기로 답함 → #${w.intent}`);
   abandon(s);
   s.vars.sys_utterance = w.text;
   if (!it || !fl) { say(s, 'bot', '다시 한번 말씀해 주세요.'); return; }
+  // 새 조건 — 지난 조건(슬롯 값)을 비운 뒤 이번 말의 값만 채운다(말하지 않은 조건은 다시 묻는다)
+  if (w.restart) it.slots.forEach((slot) => { delete s.vars[slot.name]; delete s.vars[`${slot.name}_from_iso`]; delete s.vars[`${slot.name}_to_iso`]; });
   fillSlots(s, it, extractEntities(w.text, bot.entities));
   s.opener = { text: w.text, flow: fl.id };
   await run(s, fl.id, startOfFlow(s, fl));
@@ -1014,7 +1020,7 @@ export async function userText(s: Session, raw: string) {
     w = from;
   } else if (w && w.type === 'confirm' && w.from) {
     // 「하던 것을 그만두고 넘어갈까요?」에 대한 답 — 넘어가면 하던 단계를 접고, 아니면 하던 단계로 돌아온다
-    const from = w.from, answer = text === SWITCH_REPLIES[0] ? 'yes' : text === SWITCH_REPLIES[1] ? 'no' : confirmAnswer(text);
+    const from = w.from, answer = text === SWITCH_REPLIES[0] || text === RESTART_REPLIES[0] ? 'yes' : text === SWITCH_REPLIES[1] ? 'no' : confirmAnswer(text);
     s.wait = from;
     if (answer === 'yes') { await switchFlow(s, bot, w); return; }
     if (answer === 'no') { tr(s, '되물음', '하던 것을 이어 감'); resumePending(s); return; }
@@ -1097,7 +1103,10 @@ export async function userText(s: Session, raw: string) {
     say(s, 'bot', `혹시 「${c.intent}」${eulreul(c.intent)} 도와드릴까요?`, { via: `되물음 · 확신도 ${c.conf.toFixed(2)}`, replies: CONFIRM_REPLIES });
     s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1 }; return;
   }
-  if (c.kind === 'intent') fillSlots(s, c.it, c.ents);
+  // 하던 시나리오와 같은 시나리오의 말이면 슬롯은 아래(같은 시나리오 처리)에서 채운다 — 하던 조건을 말없이 덮어쓰지 않게
+  const sameHere = !!w && c.kind === 'intent' && !!c.flow && !(s.from === c.flow.id && w.flow !== c.flow.id)
+    && (w.flow === c.flow.id || flowById(s.stack[0]?.flow ?? s.from ?? w.flow)?.id === c.flow.id);
+  if (c.kind === 'intent' && !sameHere) fillSlots(s, c.it, c.ents);
   if (c.kind === 'intent' && !c.flow && c.it.answer) {
     say(s, 'bot', c.it.answer, { via: `간편 답변 · #${c.intent}` });
     if (w) resumePending(s);
@@ -1120,7 +1129,26 @@ export async function userText(s: Session, raw: string) {
       await run(s, c.flow.id, startOfFlow(s, c.flow)); return;
     }
     const outer = w ? flowById(s.stack[0]?.flow ?? s.from ?? w.flow) : undefined;
-    if (w && (w.flow === c.flow.id || outer?.id === c.flow.id)) { say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return; }
+    if (w && (w.flow === c.flow.id || outer?.id === c.flow.id)) {
+      const slotEnts = c.ents.filter((g) => c.it.slots.some((slot) => slot.entity === g.entity));
+      if (slotEnts.length && !tokens(text, bot.entities).length) {
+        // 슬롯 값만 말함(주문번호만 침) — 빈 슬롯을 채우고, 버튼 대기의 「그 외 먼저」가 켜져 있으면 그 외로(물음꼴 제외)
+        const got = fillSlots(s, c.it, c.ents, true);
+        const g = gOf(s, flowById(w.flow)!), n = w.type === 'choice' ? g.nodes.find((x) => x.id === w.node) : undefined;
+        if (got && n?.cfg.elseFirst && !isQuestion(text) && edgeFrom(g, w.node, '그 외')) {
+          tr(s, '보기', '같은 시나리오 · 슬롯만 채움 → 그 외 먼저');
+          s.wait = null; await follow(s, w.flow, w.node, '그 외'); return;
+        }
+      } else if (w.type !== 'form' && slotEnts.some((x) => { const slot = c.it.slots.find((sl) => sl.entity === x.entity)!; return String(s.vars[slot.name] ?? '') !== hideEntity(x.entity, x.value); })) {
+        // 같은 시나리오를 지금과 다른 조건과 함께 다시 말함(버튼 · 목록 대기) — 새 조건으로 처음부터 다시 볼지 묻는다(하던 것을 말없이 버리지 않음).
+        // 폼 대기는 명세 9-5 대로(채울 칸이 없으면 지금처럼) 둔다
+        const shown = slotEnts.map((x) => hideEntity(x.entity, x.value));
+        say(s, 'bot', `${shown.map((x) => `「${x}」`).join(' · ')}${euro(shown[shown.length - 1])} 「${c.flow.name}」${eulreul(c.flow.name)} 처음부터 다시 볼까요?`, { via: `되물음 · 같은 시나리오 새 조건 #${c.intent}`, replies: RESTART_REPLIES });
+        s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1, from: w, go: c.flow.id, restart: true };
+        return;
+      }
+      say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return;
+    }
     // 시나리오 도중 다른 시나리오의 말 — 하던 것(입력한 값 · 모듈 안의 자리)을 말없이 버리지 않고, 넘어갈지 먼저 묻는다
     if (w && midScenario) {
       const cur = outer ?? flowById(w.flow)!;

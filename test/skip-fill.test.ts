@@ -128,3 +128,31 @@ test('못 알아들었을 때 흐름에서 시나리오로 넘어가면 첫 말�
   assert.ok(t.botTexts().includes('「파랑」으로 진행할게요.') && t.botTexts().includes('「L」로 진행할게요.'), t.raw());
   assert.equal(t.botTexts().at(-1), DONE);
 });
+
+test('같은 시나리오 · 슬롯 값만 말함 — 「그 외 먼저」인 버튼 대기면 슬롯을 채운 채 그 외로 간다', async () => {
+  const snap = coatBot({ skip: { color: false, size: true } }) as unknown as { flows: { id: string; graph: { nodes: { id: string; cfg: Record<string, unknown> }[]; edges: unknown[] } }[]; intents: { slots: unknown[] }[] };
+  snap.intents[0].slots = [{ name: 'size', entity: 'size_e' }];
+  const g = snap.flows.find((f) => f.id === 'f_coat')!.graph;
+  g.nodes.find((n) => n.id === 'nc')!.cfg.elseFirst = true;
+  g.nodes.push({ id: 'ne', type: 'message', title: '그 외', cfg: { text: '사이즈 {size} 먼저 받았어요.' } } as never);
+  g.edges.push(e('xe', 'nc', '그 외', 'ne'));
+  const { t, trace, vars } = await run(snap as unknown as Snapshot, ['코트 주문할래요', '라지']);
+  assert.equal(vars.size, 'L');
+  assert.equal(t.botTexts().at(-1), '사이즈 L 먼저 받았어요.', t.raw());
+  assert.ok(trace.some((x) => x.text === '같은 시나리오 · 슬롯만 채움 → 그 외 먼저'));
+});
+
+test('같은 시나리오 · 다른 조건으로 다시 말함 — 처음부터 다시 볼지 묻고, 네면 새 값으로 다시 시작한다', async () => {
+  const snap = coatBot();
+  const asked = await run(snap, ['코트 주문할래요', '빨강', '파랑 코트 주문할래요']);
+  assert.equal(asked.t.botTexts().at(-1), '「파랑」으로 「코트 주문」을 처음부터 다시 볼까요?', asked.t.raw());
+  const again = await run(coatBot(), ['코트 주문할래요', '빨강', '파랑 코트 주문할래요', '네, 다시 볼게요']);
+  assert.equal(again.vars.color, '파랑');
+  assert.ok(again.t.botTexts().includes('「파랑」으로 진행할게요.'), again.t.raw());
+  assert.equal(again.t.botTexts().at(-1), ASK_SIZE);
+  const keep = await run(coatBot(), ['코트 주문할래요', '빨강', '파랑 코트 주문할래요', '아니요, 하던 것 할게요']);
+  assert.equal(keep.vars.color, '빨강');
+  assert.equal(keep.t.botTexts().at(-1), '이어서 골라 주세요.');
+  const same = await run(coatBot(), ['코트 주문할래요', '빨강', '빨강 코트 주문할래요']);
+  assert.equal(same.t.botTexts().at(-2), '지금 「코트 주문」을 도와드리고 있어요.', '값이 같으면 묻지 않는다');
+});
