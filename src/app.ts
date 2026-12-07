@@ -29,6 +29,7 @@ import { Conflict, type Store } from './store/store.ts';
 import { readTurn, statusOf, turnRoute, TurnMetrics, type TurnLog } from './turn-log.ts';
 import { StageTimer, withTimer } from './timing.ts';
 import { IMPORT_LIMITS, ImportError, importPdf, importUrl } from './knowledge/import.ts';
+import { logoInfo, logoOf, publicSkin } from './logo.ts';
 
 /** 고객에게 내놓는 채널 — 이 채널이 있는 봇만 고객 목록에 보인다 */
 const WEB_CHANNEL = '웹 채팅';
@@ -679,7 +680,22 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const snapshot = await store.currentRelease(request.params.botId);
       if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
       // docs: 공개된 지식 문서 수(0 이면 화면이 「문서에서 찾아 답해요」를 뺀다), handoffMock: 상담사 연결이 흉내인지
-      return { id: snapshot.botId, name: snapshot.name, release: snapshot.release, skin: snapshot.skin, intro: snapshot.intro, docs: snapshotKnowledge(snapshot).docs.length, handoffMock: handoffProvider === 'mock', ...(demoNotice ? { notice: demoNotice } : {}) };
+      // logo: 봇 로고 주소와 가로세로(없으면 null — 화면은 봇 얼굴 + 봇 이름). 그림은 아래 /logo 가 따로 내준다
+      return { id: snapshot.botId, name: snapshot.name, release: snapshot.release, skin: publicSkin(snapshot.skin), logo: logoInfo(snapshot), intro: snapshot.intro, docs: snapshotKnowledge(snapshot).docs.length, handoffMock: handoffProvider === 'mock', ...(demoNotice ? { notice: demoNotice } : {}) };
+    });
+
+    // 봇 로고 그림 — 주소의 ?v=(해시)가 지금 로고와 같으면 오래 두고 쓰게 한다. 그림만 내주고 아무것도 실행되지 않게 막는다
+    v1.get<{ Params: { botId: string }; Querystring: { v?: string } }>('/bots/:botId/logo', async (request, reply) => {
+      const snapshot = await store.currentRelease(request.params.botId);
+      const logo = snapshot ? logoOf(snapshot) : null;
+      if (!logo) return fail(reply, 404, '이 챗봇에는 로고가 없어요.');
+      return reply
+        .header('content-type', logo.type)
+        .header('cache-control', request.query.v === logo.hash ? 'public, max-age=31536000, immutable' : 'public, max-age=300')
+        .header('x-content-type-options', 'nosniff')
+        .header('content-security-policy', "default-src 'none'; sandbox")
+        .header('cross-origin-resource-policy', 'same-site')
+        .send(logo.bytes);
     });
 
     v1.post<{ Params: { botId: string } }>('/bots/:botId/sessions', async (request, reply) => {
