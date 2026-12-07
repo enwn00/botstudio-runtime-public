@@ -882,6 +882,17 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       say(s, 'bot', `말씀하신 ${byWords.by.map((x) => `「${x}」`).join(' · ')}${wagwa(byWords.by[byWords.by.length - 1])} 맞는 줄이 ${byWords.indexes.length}건이에요. 위 목록에서 맞는 줄을 눌러 골라 주세요.`, { via: '목록 · 여러 줄과 맞음' });
       return true;
     }
+    // 목록에 이은 엔터티의 다른 값(담당 밖 브랜드) — 고를 줄이 없으니 「그 외」 출구가 있으면 그 값을 슬롯에 채워 그리로(물음꼴 제외).
+    // 출구가 없으면 지금처럼(같은 시나리오 슬롯 채우기 · 하던 단계로)
+    const g = gOf(s, flowById(w.flow)!);
+    const outside = !isQuestion(text) && edgeFrom(g, w.node, '그 외') ? outsideList(said.text, bot, texts) : [];
+    if (outside.length) {
+      const changed = slotConflict(s, bot, w.flow, outside);
+      if (changed) { askRestart(s, w, changed, text); return true; }
+      tr(s, '목록', `목록에 없는 값 ${outside.map((x) => `@${entityName(bot.entities, x.entity)}=${hideEntity(x.entity, x.value)}`).join(', ')} → 그 외`);
+      coFill(s, bot, w.flow, n.id, said.text);
+      s.wait = null; await follow(s, w.flow, w.node, '그 외'); return true;
+    }
     return false;
   }
   // 입력 폼 — 「그만할게요 · 안 할래요」는 [나가기]를 누른 것과 같다(말풍선은 고객이 한 말 그대로)
@@ -977,6 +988,19 @@ function bySynonyms(said: string, bot: Bot, texts: string[][]): string {
   let out = said;
   for (const g of [...ents].sort((a, b) => b.s - a.s)) out = out.slice(0, g.s) + g.value + out.slice(g.e);
   return out;
+}
+
+/**
+ * 말에서 뽑은 목록 엔터티 값 가운데 목록의 어느 줄에도 없는 것 — 그 엔터티가 목록과 이어진 때만(대표값 하나라도 어느 줄 값에 들어 있음).
+ * 「클린하우스」(브랜드 엔터티의 값, 담당 브랜드 목록에 없음)
+ */
+function outsideList(said: string, bot: Bot, texts: string[][]): Found[] {
+  const all = texts.flat().map(flat);
+  const inList = (v: string) => all.some((t) => t.includes(flat(v)));
+  return extractEntities(said, bot.entities).filter((g) => {
+    const e = bot.entities.find((x) => x.id === g.entity);
+    return e?.type === 'list' && !inList(g.value) && (e.values ?? []).some((v) => inList(v.value));
+  });
 }
 
 /** 버튼 선택 노드의 보기(이름이 빈 것은 뺌) */
@@ -2146,7 +2170,7 @@ const cellOf = (v: unknown): string => (typeof v === 'string' || typeof v === 'n
 function formListSpec(k: FormList): ListSpec {
   return {
     legacy: false, from: 'var', source: '', fields: k.fields.map((f) => ({ key: f.key, label: f.label, type: f.type })), rows: [], maps: k.maps,
-    layout: k.layout, cols: k.cols, max: k.max, html: k.html, css: k.css, title: '', emptyText: '', failText: '', failExit: false,
+    layout: k.layout, cols: k.cols, max: k.max, html: k.html, css: k.css, title: '', emptyText: '', failText: '', failExit: false, elseExit: false,
     pick: 'next', saveTo: '', as: '', map: [], linkField: '', echo: false, echoField: k.label || k.value,
   };
 }

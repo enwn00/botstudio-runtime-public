@@ -566,6 +566,40 @@ test('시작 말로 미리 고르기 — 맞는 항목이 여럿이면 고르지
   assert.deepEqual(one.botTexts().slice(-2), ['말씀하신 「바삭통닭 · 치킨」을 골랐어요.', '바삭통닭 · 치킨 · 2'], one.raw());
 });
 
+/** 담당 브랜드 목록(재고 봇과 같은 꼴) — 브랜드 엔터티에는 목록에 없는 「클린하우스」도 있다. withElse 면 목록에 「그 외」 출구를 켜고 이어 둔다 */
+function brands(withElse: boolean): Snapshot {
+  const BRANDS = { ...BRANCHES, rows: [{ name: '브릭월드', state: '01' }, { name: '바른식품', state: '01' }], ...(withElse ? { elseExit: true } : {}) };
+  const snap = snapWith(BRANDS) as unknown as { entities: unknown[]; flows: { id: string; graph: { nodes: unknown[]; edges: unknown[] } }[] };
+  snap.entities = [...snap.entities, { id: 'brand_e', name: '브랜드', desc: '', type: 'list', pattern: '', values: [{ value: '브릭월드', synonyms: ['완구'] }, { value: '바른식품', synonyms: [] }, { value: '클린하우스', synonyms: ['세제'] }] }];
+  if (withElse) {
+    const g = snap.flows.find((f) => f.id === 'f_list')!.graph;
+    g.nodes.push({ id: 'l9', type: 'message', title: '담당 밖', cfg: { text: '담당 밖 브랜드예요. 담당자에게 넘길게요.' } });
+    g.edges.push(e('le10', 'l4', '그 외', 'l9'), e('le11', 'l9', '다음', 'l8'));
+  }
+  return snap as unknown as Snapshot;
+}
+
+test('목록 대기 — 목록에 이은 엔터티의 다른 값(담당 밖 브랜드)은 「그 외」 출구로, 출구가 없으면 지금처럼(QA 18)', async () => {
+  assert.deepEqual(listPorts({ ...BRANCHES, html: '', elseExit: true }), ['고름', '그 외']);
+  assert.deepEqual(listPorts({ ...BRANCHES, html: '', from: 'var', failExit: false, elseExit: true, pick: 'link' }), ['다음', '0건'], '고르지 않는 목록은 그 외 출구가 없다');
+  const out = await talk((await serve(brands(true))).app);
+  await out.say('클린하우스요');
+  assert.equal(out.botTexts().at(-1), '담당 밖 브랜드예요. 담당자에게 넘길게요.', out.raw());
+  assert.notEqual(out.view().wait?.type, 'list');
+  // 목록에 있는 값은 그대로 고른다
+  const inside = await talk((await serve(brands(true))).app);
+  await inside.say('완구요');
+  assert.equal(inside.botTexts().at(-1), '브릭월드', inside.raw());
+  // 물음꼴은 그 외로 보내지 않는다
+  const ask = await talk((await serve(brands(true))).app);
+  await ask.say('클린하우스는 왜 없어요?');
+  assert.ok(!ask.botTexts().includes('담당 밖 브랜드예요. 담당자에게 넘길게요.'), ask.raw());
+  // 출구가 없으면 지금 동작 — 그 외로 가지 않고 목록을 기다린다
+  const none = await talk((await serve(brands(false))).app);
+  await none.say('클린하우스요');
+  assert.equal(none.view().wait?.type, 'list', none.raw());
+});
+
 test('말로 고르기 — 누르지 않는 목록은 순서 말을 쓰지 않는다', async () => {
   const t = await talk((await serve(snapWith({ ...BRANCHES, pick: 'link' }, '다음'))).app);
   await t.say('첫 번째');
