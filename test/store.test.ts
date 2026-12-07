@@ -271,8 +271,11 @@ for (const { name, open, ageAiRun } of subjects) {
     const list = await store.recentAiRuns(botId, 10);
     assert.deepEqual(list.map((r) => r.id).sort(), [fresh.id, old.id].sort());
     // 목록은 대화를 읽지 않고 요청 문장 · 기다리는 것만 싣는다
-    assert.deepEqual(list.find((r) => r.id === fresh.id)!.state, { prompt: '환불 봇', waitingFor: null });
-    assert.deepEqual(list.find((r) => r.id === old.id)!.state, { prompt: '예약 봇', waitingFor: null });
+    assert.deepEqual(list.find((r) => r.id === fresh.id)!.state, { prompt: '환불 봇', waitingFor: null, phase: null, report: null });
+    assert.deepEqual(list.find((r) => r.id === old.id)!.state, { prompt: '예약 봇', waitingFor: null, phase: null, report: null });
+    // 옛 기록 읽기(settledRun)에 쓰는 단계 · 끝 보고 유무
+    await store.saveAiRun({ ...old, status: 'waiting', state: { ...old.state, phase: 'building', waitingFor: 'reply', report: { summary: '끝' } } });
+    assert.deepEqual((await store.recentAiRuns(botId, 10)).find((r) => r.id === old.id)!.state, { prompt: '예약 봇', waitingFor: 'reply', phase: 'building', report: true });
 
     await ageAiRun(store, old.id, 31 * 24);
     const removed = await store.removeOldAiRuns(30 * 24 * HOUR);

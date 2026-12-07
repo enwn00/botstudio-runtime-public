@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { test } from 'node:test';
 import { buildApp } from '../src/app.ts';
 import { ollamaProbe } from '../src/ai-builder/keys.ts';
+import { AI_LIMITS } from '../src/ai-builder/loop.ts';
 import { MemoryStore } from '../src/store/memory.ts';
 import { SECRET, testKnowledge } from './helpers.ts';
 
@@ -55,6 +56,8 @@ test('Ollama 가 답하면 켜짐, 꺼져 있거나 설정이 없으면 꺼짐',
     const { app } = appWithLog({ ollamaUrl: `http://127.0.0.1:${port}/`, ollamaModel: 'qwen3:8b' });
     const on = await app.inject({ method: 'GET', url: '/internal/ai-builder/status', headers: { 'x-internal-secret': SECRET } });
     assert.deepEqual(on.json().ollama, { on: true, model: 'qwen3:8b' });
+    // 새 실행에 붙는 한도도 함께 — 실행 기록의 limits 와 같은 값
+    assert.deepEqual(on.json().limits, AI_LIMITS);
   } finally { server.close(); }
 
   const off = ollamaProbe({ ollamaUrl: 'http://127.0.0.1:9', ollamaModel: 'qwen3:8b' });

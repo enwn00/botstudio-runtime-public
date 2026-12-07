@@ -101,7 +101,8 @@ function fullScript(p: ScriptPlan): MockStep[] {
     { tools: [{ name: 'run_evals', input: {} }] },
     { text: '고객처럼 대화해 봅니다.', tools: [{ name: 'test_chat', input: { inputs: p.chat } }] },
     { text: '저장해 둔 회귀 시험을 돌리고, 시나리오에서 바뀐 것을 봅니다.', tools: [{ name: 'run_regression', input: { test_ids: [] } }, { name: 'diff_versions', input: { flow_id: p.flow.id, from: 'live', to: 'draft' } }] },
-    { text: `초안을 만들었습니다: 인텐트 ${p.intents.length}개, 엔터티 1개, 시나리오 「${p.flow.name}」, 지식 문서 「${p.doc.title}」, 평가 문장 ${p.evals.length}개. 학습과 공개는 관리자가 기존 화면에서 합니다.` },
+    // 저장한 것은 끝 보고가 실제 저장 결과로 적는다 — 대본은 계획을 되풀이하지 않는다
+    { text: '만들기를 마쳤습니다. 학습과 공개는 관리자가 기존 화면에서 합니다.' },
   ];
 }
 

@@ -30,12 +30,16 @@ export interface EvalResult { total: number; correct: number; rate: number; wron
 
 /** 끝 보고(AIB-15) — 공개 단추는 없고, 기존 화면으로 가는 링크만 있다 */
 export interface AiReport {
-  flows: { key: string; name: string; live: boolean; link: string }[];
+  /** liveVersion — 운영 판 번호(공개 전이면 null). 있으면 링크가 운영 판 ↔ 초안 비교를 연다 */
+  flows: { key: string; name: string; live: boolean; liveVersion: number | null; link: string }[];
   docs: { key: string; title: string; live: boolean; link: string }[];
   intents: { added: string[]; extended: string[] };
   entities: string[];
   evals: EvalResult | null;
   unresolved: string[];
+  /** 저장이 거절된 것 — 「시나리오 「환불 접수」」처럼 */
+  notSaved: string[];
+  /** 첫 줄은 실제로 저장된 것, 저장 못 한 것이 있으면 다음 줄, 그 뒤에 에이전트의 마지막 글 */
   summary: string;
   usage: AiUsage;
 }
@@ -62,6 +66,10 @@ interface Made {
   evals: EvalResult | null;
   /** 도구별 마지막 거절(나중에 같은 도구가 되면 지운다) */
   failures: Record<string, string>;
+  /** 도구별 마지막 거절에서 저장하지 못한 것(옛 기록에는 없음) */
+  rejected?: Record<string, string[]>;
+  /** 더한 평가 문장 수(옛 기록에는 없음) */
+  evalsAdded?: number;
 }
 
 export interface AiRunState {
@@ -121,7 +129,7 @@ export class AiRunBusy extends Error {}
 /** 이어 갈 수 없는 실행(없음 · 끝남 · 확인할 계획 없음) — 409 */
 export class AiRunNotWaiting extends Error {}
 
-const emptyMade = (): Made => ({ flows: {}, docs: {}, intentsAdded: [], intentsExtended: [], entities: [], evals: null, failures: {} });
+const emptyMade = (): Made => ({ flows: {}, docs: {}, intentsAdded: [], intentsExtended: [], entities: [], evals: null, failures: {}, rejected: {}, evalsAdded: 0 });
 
 const TOOL_LABEL: Record<string, string> = {
   read_bot: '봇 읽기', read_doc: '자료 문서 읽기', save_entities: '엔터티 저장', save_intents: '인텐트 저장', save_flow: '시나리오 저장',
@@ -204,6 +212,11 @@ export class AiRuns {
     this.options = options;
   }
 
+  /** 새 실행에 붙는 한도 — 실행 기록의 limits 와 같은 값 */
+  limits(): AiLimits {
+    return this.options.limits ?? AI_LIMITS;
+  }
+
   /**
    * 실행을 시작하고 바로 id 를 돌려준다. 한 봇에 도는 실행은 하나 — 확인을 기다리는 실행이 있으면 닫고(cancelled) 시작한다.
    * agent 는 만들기 도구가 부를 설계 서비스의 도구 경로와 그 차례에만 쓰는 토큰(AIB-26). 없으면 계획 도구만 쓴다.
@@ -215,7 +228,7 @@ export class AiRuns {
     const slot = { botId, ctrl: new AbortController(), done: Promise.resolve() };
     this.running.set(id, slot);
     let state: AiRunState = {
-      mode, prompt, phase: 'planning', waitingFor: null, plan: null, stop: null, usage: emptyUsage(), limits: this.options.limits ?? AI_LIMITS,
+      mode, prompt, phase: 'planning', waitingFor: null, plan: null, stop: null, usage: emptyUsage(), limits: this.limits(),
       calls: 0, toolRounds: 0, messages: [{ role: 'user', content: withMaterials(prompt, materials) }], events: [], lastSeq: 0, report: null, made: emptyMade(), mockAt: 0,
     };
     state = pushEvent(state, { type: 'user', kind: 'prompt', text: prompt, materials });
@@ -236,7 +249,7 @@ export class AiRuns {
    */
   async continue(id: string, { kind, text = '', materials = [], key = '', agent }: { kind: 'confirm' | 'message'; text?: string; materials?: AiMaterial[]; key?: string; agent?: AgentLink }): Promise<{ done: Promise<void> }> {
     if (this.running.has(id)) throw new AiRunBusy('이 실행은 아직 돌고 있습니다. 차례가 끝난 뒤 이어 가세요.');
-    const record = await this.store.aiRun(id);
+    const record = settledRun(await this.store.aiRun(id));
     if (!record || record.status !== 'waiting') throw new AiRunNotWaiting('기다리는 실행이 아닙니다(끝났거나 없습니다).');
     if (this.busyBot(record.botId)) throw new AiRunBusy('이 봇에서 이미 AI 봇 만들기가 돌고 있습니다.');
     let state = record.state as unknown as AiRunState;
@@ -271,7 +284,7 @@ export class AiRuns {
   async stop(id: string): Promise<boolean> {
     const run = this.running.get(id);
     if (run) { run.ctrl.abort(); return true; }
-    const record = await this.store.aiRun(id);
+    const record = settledRun(await this.store.aiRun(id));
     if (!record || record.status !== 'waiting') return false;
     await this.closeRecord(record);
     return true;
@@ -302,7 +315,7 @@ export class AiRuns {
   private async closeWaiting(botId: string): Promise<void> {
     for (const r of await this.store.recentAiRuns(botId, 20)) {
       if (r.status !== 'waiting') continue;
-      const full = await this.store.aiRun(r.id);
+      const full = settledRun(await this.store.aiRun(r.id));
       if (full?.status === 'waiting') await this.closeRecord(full);
     }
   }
@@ -348,7 +361,10 @@ export class AiRuns {
             const line = `${TOOL_LABEL[t.name] ?? t.name} 거절: ${why}`;
             add({ type: 'tool', tool: t.name, ok: false, line });
             // 받지 못한 웹 페이지는 받기 기록에 남는다 — 끝 보고의 「고치지 못한 것」에는 넣지 않는다
-            if (t.name !== 'fetch_page') state = { ...state, made: { ...state.made, failures: { ...state.made.failures, [t.name]: line } } };
+            if (t.name !== 'fetch_page') {
+              const items = rejectedOf(t.name, input);
+              state = { ...state, made: { ...state.made, failures: { ...state.made.failures, [t.name]: line }, ...(items.length ? { rejected: { ...state.made.rejected, [t.name]: items } } : {}) } };
+            }
             webNotes(t.name);
             await save('running');
             throw error;
@@ -407,7 +423,8 @@ export class AiRuns {
       add({ type: 'report', report });
     }
     let status: AiRunRecord['status'] = 'ended';
-    if (stop.reason === 'waiting' || stop.reason === 'done') {
+    // 끝 보고를 낸 만들기 차례는 끝난 실행이다 — 새 요청은 새 실행으로(흉내 대본도 처음부터). 확인 전 차례가 말로 끝나면 답을 기다린다
+    if (stop.reason === 'waiting' || (stop.reason === 'done' && state.phase !== 'building')) {
       const waitingFor: AiWaitingFor = stop.reason === 'waiting' ? 'confirm' : 'reply';
       state = { ...state, stop: null, waitingFor };
       add({ type: 'waiting', for: waitingFor });
@@ -421,13 +438,26 @@ export class AiRuns {
 
 }
 
+/**
+ * 옛 실행 기록 읽기 — 예전에는 끝 보고를 낸 만들기 차례를 waiting(reply)로 남겼다. 그런 기록은 ended(done)으로 읽는다(저장된 기록은 고치지 않는다)
+ */
+export function settledRun<T extends AiRunRecord | null | undefined>(record: T): T {
+  if (!record || record.status !== 'waiting') return record;
+  const state = record.state as unknown as Partial<AiRunState>;
+  if (state.phase !== 'building' || state.waitingFor !== 'reply' || !state.report) return record;
+  return { ...record, status: 'ended', state: { ...record.state, waitingFor: null, stop: stopOf('done') } } as T;
+}
+
 /** 끝 보고의 공개 여부 — 설계 서비스에서 다시 읽는다(읽지 못하면 초안으로 본다) */
-async function liveOf(api: AgentApi | null): Promise<{ flows: Map<string, boolean>; docs: Map<string, boolean> }> {
-  const live = { flows: new Map<string, boolean>(), docs: new Map<string, boolean>() };
+async function liveOf(api: AgentApi | null): Promise<FullLiveOf> {
+  const live: FullLiveOf = { flows: new Map(), docs: new Map(), versions: new Map() };
   if (!api) return live;
   try {
-    const bot = await api.call<{ flows?: { id: string; published?: boolean }[]; knowledge?: { id: string; published?: boolean }[] }>('GET', '');
-    for (const f of bot.flows ?? []) live.flows.set(f.id, f.published === true);
+    const bot = await api.call<{ flows?: { id: string; published?: boolean; liveVersion?: unknown }[]; knowledge?: { id: string; published?: boolean }[] }>('GET', '');
+    for (const f of bot.flows ?? []) {
+      live.flows.set(f.id, f.published === true);
+      if (typeof f.liveVersion === 'number' && f.liveVersion > 0) live.versions.set(f.id, f.liveVersion);
+    }
     for (const d of bot.knowledge ?? []) live.docs.set(d.id, d.published === true);
   } catch { /* 읽지 못하면 초안으로 본다 */ }
   return live;
@@ -441,9 +471,10 @@ function pushEvent(state: AiRunState, event: NewEvent): AiRunState {
 
 /** 도구 결과에서 만든 것을 모은다 */
 function collect(made: Made, name: string, input: unknown, out: Record<string, unknown> | null): Made {
-  const failures = { ...made.failures };
+  const failures = { ...made.failures }, rejected = { ...made.rejected };
   delete failures[name];
-  const next = { ...made, failures };
+  delete rejected[name];
+  const next = { ...made, failures, rejected };
   switch (name) {
     case 'save_entities': return { ...next, entities: [...new Set([...made.entities, ...names(out?.added)])] };
     case 'save_intents': return { ...next, intentsAdded: [...new Set([...made.intentsAdded, ...names(out?.added)])], intentsExtended: [...new Set([...made.intentsExtended, ...names(out?.extended)])] };
@@ -453,16 +484,52 @@ function collect(made: Made, name: string, input: unknown, out: Record<string, u
       const failed = Array.isArray(out?.failed) ? out.failed as { name?: unknown }[] : [];
       return failed.length ? { ...next, failures: { ...failures, run_regression: `회귀 시험 ${failed.length}개가 기대와 다릅니다: ${failed.slice(0, 3).map((f) => `「${String(f.name ?? '')}」`).join(' · ')}` } } : next;
     }
+    case 'save_evals': return { ...next, evalsAdded: (made.evalsAdded ?? 0) + Number(out?.added ?? 0) };
     case 'run_evals': return out ? { ...next, evals: { total: Number(out.total ?? 0), correct: Number(out.correct ?? 0), rate: Number(out.rate ?? 0), wrong: Array.isArray(out.wrong) ? out.wrong as EvalResult['wrong'] : [] } } : next;
     default: return next;
   }
 }
 
-export function buildReport(botId: string, state: AiRunState, final: BetaMessage | null, live: { flows: Map<string, boolean>; docs: Map<string, boolean> }): AiReport {
+/** 끝 보고에 쓰는 공개 상태 — versions 는 시나리오의 운영 판 번호 */
+export interface LiveOf { flows: Map<string, boolean>; docs: Map<string, boolean>; versions?: Map<string, number> }
+type FullLiveOf = Required<LiveOf>;
+
+/** 저장이 거절된 도구 호출에서, 저장하지 못한 것의 이름 */
+function rejectedOf(name: string, input: unknown): string[] {
+  const list = (key: string) => (Array.isArray(field(input, key)) ? field(input, key) as unknown[] : []);
+  const named = (v: unknown, ...keys: string[]) => keys.map((k) => field(v, k)).find((x) => typeof x === 'string' && x) as string | undefined;
+  switch (name) {
+    case 'save_entities': return list('entities').map((e) => named(e, 'name', 'id')).filter(Boolean).map((n) => `엔터티 「${n}」`);
+    case 'save_intents': return list('intents').map((i) => named(i, 'name')).filter(Boolean).map((n) => `인텐트 「${n}」`);
+    case 'save_flow': { const n = named(input, 'name', 'flow_id'); return n ? [`시나리오 「${n}」`] : []; }
+    case 'save_knowledge': { const n = named(input, 'title', 'url'); return n ? [`지식 문서 「${n}」`] : []; }
+    case 'save_evals': return list('evals').length ? [`평가 문장 ${list('evals').length}개`] : [];
+    default: return [];
+  }
+}
+
+/** 끝 보고 첫 줄 — 계획이 아니라 실제로 저장된 것 */
+function savedLine(m: Made, stopped: boolean): string {
+  const quoted = (xs: string[]) => xs.map((x) => `「${x}」`).join(' · ');
+  const parts = [
+    m.intentsAdded.length ? `인텐트 ${quoted(m.intentsAdded)}` : '',
+    m.intentsExtended.length ? `예시를 더한 인텐트 ${quoted(m.intentsExtended)}` : '',
+    m.entities.length ? `엔터티 ${quoted(m.entities)}` : '',
+    Object.keys(m.flows).length ? `시나리오 ${quoted(Object.values(m.flows))}` : '',
+    Object.keys(m.docs).length ? `지식 문서 ${quoted(Object.values(m.docs))}` : '',
+    m.evalsAdded ? `평가 문장 ${m.evalsAdded}개` : '',
+  ].filter(Boolean);
+  const head = stopped ? '멈추기 전까지 저장한 초안' : '초안을 만들었습니다';
+  return parts.length ? `${head}: ${parts.join(', ')}.` : (stopped ? '멈추기 전까지 저장한 것이 없습니다.' : '저장한 것이 없습니다.');
+}
+
+export function buildReport(botId: string, state: AiRunState, final: BetaMessage | null, live: LiveOf): AiReport {
   const bot = encodeURIComponent(botId);
   const m = state.made;
+  const notSaved = Object.values(m.rejected ?? {}).flat();
+  const stopped = !!state.stop && state.stop.reason !== 'done' && state.stop.reason !== 'waiting';
   return {
-    flows: Object.entries(m.flows).map(([key, name]) => ({ key, name, live: live.flows.get(key) ?? false, link: `/b/${bot}/flows/${encodeURIComponent(key)}?versions=1` })),
+    flows: Object.entries(m.flows).map(([key, name]) => ({ key, name, live: live.flows.get(key) ?? false, liveVersion: live.versions?.get(key) ?? null, link: `/b/${bot}/flows/${encodeURIComponent(key)}?versions=1` })),
     docs: Object.entries(m.docs).map(([key, title]) => ({ key, title, live: live.docs.get(key) ?? false, link: `/b/${bot}/knowledge` })),
     intents: { added: m.intentsAdded, extended: m.intentsExtended },
     entities: m.entities,
@@ -471,7 +538,8 @@ export function buildReport(botId: string, state: AiRunState, final: BetaMessage
       ...(m.evals?.wrong ?? []).map((w) => `평가 「${w.q}」가 「${w.got}」로 갔습니다(기대: ${w.expect}).`),
       ...Object.values(m.failures),
     ],
-    summary: textOf(final),
+    notSaved,
+    summary: [savedLine(m, stopped), notSaved.length ? `저장 못 함: ${notSaved.join(', ')}.` : '', textOf(final)].filter(Boolean).join('\n'),
     usage: state.usage,
   };
 }

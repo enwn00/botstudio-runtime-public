@@ -150,7 +150,8 @@ export class MemoryStore implements Store {
       .filter((r) => r.botId === botId)
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || (a.id < b.id ? -1 : 1))
       .slice(0, Math.max(1, Math.floor(limit)))
-      .map((r) => ({ id: r.id, botId: r.botId, status: r.status, state: { prompt: r.state.prompt ?? '', waitingFor: r.state.waitingFor ?? null }, createdAt: r.createdAt, updatedAt: r.updatedAt }));
+      // 목록에 쓰는 칸만 — phase · report(있는지만)는 옛 기록 읽기(settledRun)가 본다
+      .map((r) => ({ id: r.id, botId: r.botId, status: r.status, state: { prompt: r.state.prompt ?? '', waitingFor: r.state.waitingFor ?? null, phase: r.state.phase ?? null, report: r.state.report ? true : null }, createdAt: r.createdAt, updatedAt: r.updatedAt }));
   }
 
   async removeOldAiRuns(maxAgeMs: number): Promise<number> {

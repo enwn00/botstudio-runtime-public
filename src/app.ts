@@ -34,7 +34,7 @@ import { IMPORT_LIMITS, ImportError, importPdf, importUrl } from './knowledge/im
 import { logoInfo, logoOf, publicSkin } from './logo.ts';
 import { AI_KEY_REDACT, aiKeyOf, last4, ollamaProbe, type AiBuilderOptions } from './ai-builder/keys.ts';
 import { AGENT_TOKEN_PATTERN, type AgentLink } from './ai-builder/agent-api.ts';
-import { AI_MATERIALS_MAX, AI_PROMPT_MAX, AI_RUN_MODES, AiRunBusy, AiRunNotWaiting, AiRuns, type AiMaterial, type AiRunMode } from './ai-builder/runs.ts';
+import { AI_MATERIALS_MAX, AI_PROMPT_MAX, AI_RUN_MODES, AiRunBusy, AiRunNotWaiting, AiRuns, settledRun, type AiMaterial, type AiRunMode } from './ai-builder/runs.ts';
 import type { AiRunRecord } from './store/store.ts';
 
 /** 고객에게 내놓는 채널 — 이 채널이 있는 봇만 고객 목록에 보인다 */
@@ -302,7 +302,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
     // AI 봇 만들기 — 지금 쓸 수 있는 모드의 재료(Ollama 켜짐)와, 키가 실려 왔는지(끝 4자리만). 키는 담아 두지 않는다
     internal.get('/ai-builder/status', async (request) => {
       const key = aiKeyOf(request);
-      return { ollama: await probeOllama(), key: { received: key !== '', last4: last4(key) } };
+      return { ollama: await probeOllama(), key: { received: key !== '', last4: last4(key) }, limits: aiRuns.limits() };
     });
 
     // AI 봇 만들기 실행 — 시작하면 id 를 바로 돌려주고 뒤에서 돈다. 진행 · 결과는 실행 기록의 진행 줄로 읽는다(30일 뒤 지움)
@@ -351,17 +351,17 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
         if (e instanceof AiRunBusy || e instanceof AiRunNotWaiting) return fail(reply, 409, e.message);
         throw e;
       }
-      return reply.code(202).send(runView((await store.aiRun(run.id))!, 0));
+      return reply.code(202).send(runView(settledRun((await store.aiRun(run.id))!), 0));
     });
     internal.get<{ Params: { runId: string }; Querystring: { after?: string } }>('/ai-builder/runs/:runId', async (request, reply) => {
       const run = /^[a-f0-9]{32}$/.test(request.params.runId) ? await store.aiRun(request.params.runId) : null;
       if (!run) return fail(reply, 404, '없는 실행 기록입니다(30일이 지나 지워졌을 수 있습니다).');
-      return runView(run, Math.max(0, Math.floor(Number(request.query.after) || 0)));
+      return runView(settledRun(run), Math.max(0, Math.floor(Number(request.query.after) || 0)));
     });
     internal.post<{ Params: { runId: string } }>('/ai-builder/runs/:runId/stop', async (request) => ({ stopping: await aiRuns.stop(request.params.runId) }));
     internal.get<{ Params: { botId: string }; Querystring: { limit?: string } }>('/ai-builder/bots/:botId/runs', async (request) => {
       const limit = Math.min(100, Math.max(1, Number(request.query.limit) || 20));
-      const runs = await store.recentAiRuns(request.params.botId, limit);
+      const runs = (await store.recentAiRuns(request.params.botId, limit)).map((r) => settledRun(r));
       return { runs: runs.map((r) => ({ id: r.id, status: r.status, waitingFor: r.state.waitingFor ?? null, prompt: r.state.prompt ?? '', createdAt: r.createdAt, updatedAt: r.updatedAt })) };
     });
 
@@ -463,7 +463,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const state = await startPreview(bot, from, toolResults, knowledgeOf(snapshot), body.fetch === false, seeded.seed);
       const record = previews.create(bot, state, snapshot);
       const turn = await turnOf(bot, state, null, knowledgeOf(snapshot), 0);
-      return reply.code(201).send({ sessionId: record.id, ...view(bot, record.state, { debug: true }), turn, context: contextOf(state) });
+      return reply.code(201).send({ sessionId: record.id, ...view(bot, record.state, { debug: true }), turn, context: contextOf(state, bot) });
     });
 
     internal.post<{ Params: { sessionId: string } }>('/preview/sessions/:sessionId/input', async (request, reply) => {
@@ -491,7 +491,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       } finally {
         record.busy = false;
       }
-      return { ...view(record.bot, record.state, { debug: true }), turn, context: contextOf(record.state) };
+      return { ...view(record.bot, record.state, { debug: true }), turn, context: contextOf(record.state, record.bot) };
     });
 
     // 봇 테스트 창을 닫았을 때 — 미리보기 대화를 바로 지운다(없으면 이미 지워진 것이라 그대로 204)

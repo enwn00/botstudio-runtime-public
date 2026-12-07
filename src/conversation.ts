@@ -10,7 +10,7 @@ import type { ChartShown } from './engine/chart.ts';
 import { formSpec, inputKeys, multiRange, remoteInputs, stepOfKeys, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { IDV_TEXT, checkCode, choose, exitForm, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, listFresh, loadOptions, maskBiz, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, startCodeFlow, stepForm, submitForm, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
+import { IDV_TEXT, checkCode, choose, exitForm, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, listFresh, loadOptions, maskBiz, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
 import { IDV_MAX_STARTS, IDV_TTL_MS, idvMock } from './engine/context.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
@@ -437,7 +437,7 @@ export function view(bot: Bot, s: Session, { debug = false, history = false }: {
     });
     const shown: View = { messages, wait: w ? { type: w.type, index: w.m } : null, ended: s.ended, closed: s.ended && s.endedIn !== '폴백', handoff: handedOff(s) };
     if (!debug) return shown;
-    return { ...shown, debug: { trace: s.trace, vars: s.vars, at: s.at, stack: s.stack, toolResults: s.toolResults } };
+    return { ...shown, debug: { trace: s.trace, vars: shownVars(s.vars, bot.entities), at: s.at, stack: s.stack, toolResults: s.toolResults } };
   });
 }
 

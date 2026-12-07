@@ -3,7 +3,7 @@
 // 관리자에게만 간다 — 설계 서비스가 로그인한 관리자가 아니면(읽기 전용 데모) 지우고 넘긴다.
 import { classifyTexts, type ClassifyResult, type Input } from './conversation.ts';
 import type { Knowledge } from './engine/context.ts';
-import { takeWalked, type Session, type Walk } from './engine/engine.ts';
+import { shownVars, takeWalked, type Session, type Walk } from './engine/engine.ts';
 import { entityName, extractEntities, intentShape, isMasked, maskValue, tokens } from './engine/nlu.ts';
 import type { Bot } from './engine/types.ts';
 
@@ -133,9 +133,10 @@ export async function turnOf(bot: Bot, s: Session, input: Input | null, knowledg
 }
 
 /** 변수를 저장 변수와 시스템 값으로 나눈다 */
-export function contextOf(s: Session): TestContext {
+export function contextOf(s: Session, bot: Bot): TestContext {
   const saved: Record<string, unknown> = {}, system: TestContext['system'] = [];
-  for (const [key, value] of Object.entries(s.vars)) {
+  // 마지막 발화의 가림 엔터티 값은 표에서만 가린다
+  for (const [key, value] of Object.entries(shownVars(s.vars, bot.entities))) {
     if (!key.startsWith('sys_')) { saved[key] = value; continue; }
     const known = SYSTEM_VALUES[key];
     system.push({ key, label: known?.label ?? key, value, when: known?.when ?? '봇이 정하는 값입니다' });
