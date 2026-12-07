@@ -116,7 +116,7 @@ export const openapi = {
       },
       BotInfo: {
         type: 'object',
-        required: ['id', 'name', 'release', 'skin', 'intro'],
+        required: ['id', 'name', 'release', 'skin', 'intro', 'docs', 'handoffMock'],
         additionalProperties: false,
         properties: {
           id: text,
@@ -125,6 +125,8 @@ export const openapi = {
           skin: { type: 'object', description: '채팅창의 색 · 둥글기 · 글자 크기' },
           intro: ref('Intro'),
           notice: { ...text, description: '화면 맨 위에 띄울 안내(공개 데모용). 설정했을 때만 있다' },
+          docs: { type: 'integer', minimum: 0, description: '공개된 지식 문서 수. 0 이면 「문서에서 찾아 답해요」 안내를 뺀다' },
+          handoffMock: { type: 'boolean', description: '상담사 연결이 흉내(시연)인지. true 면 연결 요청 뒤 「실제 상담사는 연결되지 않아요」를 보인다' },
         },
       },
       Intro: {

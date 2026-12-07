@@ -73,6 +73,7 @@ const app = buildApp({
   trustProxyHops: config.trustProxyHops,
   demoNotice: config.demoNotice,
   idvProvider: config.idvProvider,
+  handoffProvider: config.handoffProvider,
   resumeHours: config.sessionIdleHours > 0 ? config.sessionIdleHours : 24,
   keepReleases: config.releaseKeep,
   toolAllowedHosts: config.toolAllowedHosts,

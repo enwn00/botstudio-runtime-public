@@ -40,6 +40,8 @@ export interface Config {
   demoNotice: string;
   /** 휴대폰 본인인증 제공자(IDV_PROVIDER). 지금은 시험용 흉내(mock)만 — 다른 값이면 본인인증 항목은 「사용할 수 없음」 */
   idvProvider: string;
+  /** 상담사 연결 제공자(HANDOFF_PROVIDER). 지금은 흉내(mock)만 — 연결을 알리기만 하고 실제 상담사에게 넘기지 않는다. 챗봇 화면이 「시연이라 연결되지 않아요」를 띄운다 */
+  handoffProvider: string;
   /** 관리자가 등록한 API 도구가 부를 수 있는 호스트. 비어 있으면 아무 데도 부르지 않는다(「시스템 오류」) */
   toolAllowedHosts: string[];
   /**
@@ -207,6 +209,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     demoNotice: demoNotice(env),
     idvProvider: (env.IDV_PROVIDER ?? '').trim() || 'mock',
+    handoffProvider: (env.HANDOFF_PROVIDER ?? '').trim() || 'mock',
     toolAllowedHosts: hostList(env.TOOL_ALLOWED_HOSTS),
     fetchPrivateHosts: hostList(env.FETCH_PRIVATE_HOSTS),
     mediaRateLimitPerMinute: wholeNumber(env, 'MEDIA_RATE_LIMIT_PER_MINUTE', 600),
