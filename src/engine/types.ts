@@ -33,6 +33,8 @@ export interface Flow {
   name: string;
   kind: FlowKind;
   active: boolean;
+  /** 보관함 — 목록 · 손볼 곳에서 빼고 늘 꺼 둔다. 지우지 않으므로 [복원]으로 되돌린다(없으면 보관 안 함) */
+  archived?: boolean;
   graph: Graph;
   /** 마지막으로 서버에 저장한 그래프 — 저장 안 됨 판정·버리고 나가기 기준 */
   saved: Graph;
