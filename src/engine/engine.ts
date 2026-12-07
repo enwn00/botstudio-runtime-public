@@ -14,7 +14,7 @@ import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
-import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, rowByWords, rowsByWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
+import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, rowsByWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
@@ -447,7 +447,17 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       // 시작 말에 항목 이름이 들어 있으면(「유산균 200개 발주」) 그 항목을 고른 것으로 — 흐름의 첫 목록 한 번만
       const opener = s.opener?.flow === (s.stack[0]?.flow ?? flow.id) ? s.opener.text : '';
       delete s.opener;
-      const pre = opener ? openerRow(spec, drawn.rows as Record<string, unknown>[], opener) : null;
+      const found = opener ? openerRow(spec, drawn.rows as Record<string, unknown>[], opener) : null;
+      const pre = found && 'index' in found ? found : null;
+      if (found && 'many' in found) {
+        // 시작 말이 여러 줄과 맞음 — 고르지 않고 목록을 기다리며, 맞는 줄이 몇 건인지 말한다(말로 고를 때의 안내와 같은 말)
+        tr(s, '목록', `시작 말이 여러 줄과 맞음(${found.many.map((i) => i + 1).join(' · ')}번째) → 고르지 않음`);
+        say(s, 'bot', found.name
+          ? `「${found.name}」${iga(found.name)} 목록에 ${found.many.length}건 있어요. 위 목록에서 맞는 줄을 눌러 골라 주세요.`
+          : found.words.length
+            ? `말씀하신 ${found.words.map((x) => `「${x}」`).join(' · ')}${wagwa(found.words[found.words.length - 1])} 맞는 줄이 ${found.many.length}건이에요. 위 목록에서 맞는 줄을 눌러 골라 주세요.`
+            : `말씀하신 것과 맞는 줄이 ${found.many.length}건이에요. 위 목록에서 맞는 줄을 눌러 골라 주세요.`, { via: '목록 · 시작 말이 여러 줄과 맞음' });
+      }
       if (pre) {
         const m = s.msgs[s.msgs.length - 1], row = drawn.rows[pre.index] as Record<string, string>;
         m.chosen = pre.index; m.done = true;
@@ -872,6 +882,17 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       say(s, 'bot', `말씀하신 ${byWords.by.map((x) => `「${x}」`).join(' · ')}${wagwa(byWords.by[byWords.by.length - 1])} 맞는 줄이 ${byWords.indexes.length}건이에요. 위 목록에서 맞는 줄을 눌러 골라 주세요.`, { via: '목록 · 여러 줄과 맞음' });
       return true;
     }
+    // 목록에 이은 엔터티의 다른 값(담당 밖 브랜드) — 고를 줄이 없으니 「그 외」 출구가 있으면 그 값을 슬롯에 채워 그리로(물음꼴 제외).
+    // 출구가 없으면 지금처럼(같은 시나리오 슬롯 채우기 · 하던 단계로)
+    const g = gOf(s, flowById(w.flow)!);
+    const outside = !isQuestion(text) && edgeFrom(g, w.node, '그 외') ? outsideList(said.text, bot, texts) : [];
+    if (outside.length) {
+      const changed = slotConflict(s, bot, w.flow, outside);
+      if (changed) { askRestart(s, w, changed, text); return true; }
+      tr(s, '목록', `목록에 없는 값 ${outside.map((x) => `@${entityName(bot.entities, x.entity)}=${hideEntity(x.entity, x.value)}`).join(', ')} → 그 외`);
+      coFill(s, bot, w.flow, n.id, said.text);
+      s.wait = null; await follow(s, w.flow, w.node, '그 외'); return true;
+    }
     return false;
   }
   // 입력 폼 — 「그만할게요 · 안 할래요」는 [나가기]를 누른 것과 같다(말풍선은 고객이 한 말 그대로)
@@ -934,13 +955,24 @@ async function answerBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extr
  * 시작 말로 목록 항목 미리 고르기 — 말풍선 칸 값을 말이 통째로 품거나, 낱말이 맞는 항목이 하나일 때. 항목이 하나뿐인 목록은 고르지 않는다
  * (검색 결과가 하나일 때 그 목록을 보지도 못하고 지나가지 않게)
  */
-function openerRow(spec: ListSpec, rows: Record<string, unknown>[], opener: string): { index: number; by: string } | null {
+function openerRow(spec: ListSpec, rows: Record<string, unknown>[], opener: string): { index: number; by: string } | { many: number[]; name: string; words: string[] } | null {
   if (rows.length < 2) return null;
   const said = tidy(opener).text;
-  const hit = matchOption(rows.map((r) => ({ label: String(r?.[spec.echoField] ?? '') })), said);
-  if (hit) return hit.how === 'many' ? null : { index: hit.index, by: hit.by };
-  const w = rowByWords(said, rows.map((r) => rowTexts(spec, r)));
-  return w && { index: w.index, by: w.by.join(' · ') };
+  const names = rows.map((r) => ({ label: String(r?.[spec.echoField] ?? '') }));
+  const hit = matchOption(names, said);
+  if (hit && hit.how !== 'many') {
+    // 정확히 같은 이름이 여러 줄이면(「판교점」 둘) 첫 줄로 고르지 않는다
+    const twins = names.flatMap((x, i) => (flat(x.label) === flat(names[hit.index].label) ? [i] : []));
+    return twins.length > 1 ? { many: twins, name: names[hit.index].label, words: [] } : { index: hit.index, by: hit.by };
+  }
+  if (hit) {
+    const same = new Set(hit.indexes.map((i) => flat(names[i].label))).size === 1;
+    return { many: hit.indexes, name: same ? names[hit.indexes[0]].label : '', words: [] };
+  }
+  const w = rowsByWords(said, rows.map((r) => rowTexts(spec, r)));
+  if (!w) return null;
+  // 맞는 낱말이 가장 많은 줄이 하나일 때만 고른다 — 여럿이면(「치킨」 주문 둘) 고르지 않고 후보로 묻는다
+  return w.indexes.length === 1 ? { index: w.indexes[0], by: w.by.join(' · ') } : { many: w.indexes, name: '', words: w.by };
 }
 
 /** 목록 항목을 말로 고를 때 견줄 값 — 이미지 · 링크를 뺀 칸과 코드 값을 바꾼 글자({칸}_label) */
@@ -956,6 +988,19 @@ function bySynonyms(said: string, bot: Bot, texts: string[][]): string {
   let out = said;
   for (const g of [...ents].sort((a, b) => b.s - a.s)) out = out.slice(0, g.s) + g.value + out.slice(g.e);
   return out;
+}
+
+/**
+ * 말에서 뽑은 목록 엔터티 값 가운데 목록의 어느 줄에도 없는 것 — 그 엔터티가 목록과 이어진 때만(대표값 하나라도 어느 줄 값에 들어 있음).
+ * 「클린하우스」(브랜드 엔터티의 값, 담당 브랜드 목록에 없음)
+ */
+function outsideList(said: string, bot: Bot, texts: string[][]): Found[] {
+  const all = texts.flat().map(flat);
+  const inList = (v: string) => all.some((t) => t.includes(flat(v)));
+  return extractEntities(said, bot.entities).filter((g) => {
+    const e = bot.entities.find((x) => x.id === g.entity);
+    return e?.type === 'list' && !inList(g.value) && (e.values ?? []).some((v) => inList(v.value));
+  });
 }
 
 /** 버튼 선택 노드의 보기(이름이 빈 것은 뺌) */
@@ -2125,7 +2170,7 @@ const cellOf = (v: unknown): string => (typeof v === 'string' || typeof v === 'n
 function formListSpec(k: FormList): ListSpec {
   return {
     legacy: false, from: 'var', source: '', fields: k.fields.map((f) => ({ key: f.key, label: f.label, type: f.type })), rows: [], maps: k.maps,
-    layout: k.layout, cols: k.cols, max: k.max, html: k.html, css: k.css, title: '', emptyText: '', failText: '', failExit: false,
+    layout: k.layout, cols: k.cols, max: k.max, html: k.html, css: k.css, title: '', emptyText: '', failText: '', failExit: false, elseExit: false,
     pick: 'next', saveTo: '', as: '', map: [], linkField: '', echo: false, echoField: k.label || k.value,
   };
 }

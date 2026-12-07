@@ -539,6 +539,67 @@ test('시작 말로 미리 고르기 — 시작 말에 든 항목 이름이 하�
   assert.equal(one.view().wait?.type, 'list', '항목이 하나뿐이면 미리 고르지 않는다');
 });
 
+/** 주문 두 건이 같은 낱말(「치킨」)을 품는 목록 — 시연 봇 배달 주문 후보와 같은 꼴(고를 이름 · 가게 · 메뉴 낱말) */
+const ORDERS = { ...BRANCHES, fields: [...BRANCHES.fields, { key: 'hint', label: '가게 · 메뉴 낱말', type: 'text' }],
+  rows: [
+    { name: '동네치킨 대명점 · 치킨', hint: '치킨 후라이드 양념 반반 동네치킨', state: '01' },
+    { name: '바삭통닭 · 치킨', hint: '치킨 통닭 바삭', state: '02' },
+    { name: '한그릇국밥 · 국밥', hint: '국밥 돼지국밥 한그릇 공깃밥', state: '02' },
+    { name: '골목분식 · 분식', hint: '분식 떡볶이 순대 튀김 골목', state: '01' },
+  ] };
+
+test('시작 말로 미리 고르기 — 맞는 항목이 여럿이면 고르지 않고 후보로 묻는다, 하나면 고른다(시연 버그)', async () => {
+  const two = await talk((await serve(byIntent(ORDERS))).app);
+  await two.say('치킨 지점 보여줘');
+  assert.equal(listOf(two.view())!.chosen, null, two.raw());
+  assert.equal(two.view().wait?.type, 'list');
+  assert.equal(two.botTexts().at(-1), '말씀하신 「치킨」과 맞는 줄이 2건이에요. 위 목록에서 맞는 줄을 눌러 골라 주세요.', two.raw());
+  // 항목 이름이 똑같은 두 줄 — 첫 줄로 고르지 않는다
+  const SAME = { ...BRANCHES, rows: [{ name: '판교점', state: '01' }, { name: '판교점', state: '02' }, { name: '성수점', state: '01' }] };
+  const twins = await talk((await serve(byIntent(SAME))).app);
+  await twins.say('판교점 지점 보여줘');
+  assert.equal(listOf(twins.view())!.chosen, null, twins.raw());
+  assert.equal(twins.botTexts().at(-1), '「판교점」이 목록에 2건 있어요. 위 목록에서 맞는 줄을 눌러 골라 주세요.', twins.raw());
+  const one = await talk((await serve(byIntent(ORDERS))).app);
+  await one.say('통닭 지점 보여줘');
+  assert.equal(listOf(one.view())!.chosen, 1, one.raw());
+  assert.deepEqual(one.botTexts().slice(-2), ['말씀하신 「바삭통닭 · 치킨」을 골랐어요.', '바삭통닭 · 치킨 · 2'], one.raw());
+});
+
+/** 담당 브랜드 목록(재고 봇과 같은 꼴) — 브랜드 엔터티에는 목록에 없는 「클린하우스」도 있다. withElse 면 목록에 「그 외」 출구를 켜고 이어 둔다 */
+function brands(withElse: boolean): Snapshot {
+  const BRANDS = { ...BRANCHES, rows: [{ name: '브릭월드', state: '01' }, { name: '바른식품', state: '01' }], ...(withElse ? { elseExit: true } : {}) };
+  const snap = snapWith(BRANDS) as unknown as { entities: unknown[]; flows: { id: string; graph: { nodes: unknown[]; edges: unknown[] } }[] };
+  snap.entities = [...snap.entities, { id: 'brand_e', name: '브랜드', desc: '', type: 'list', pattern: '', values: [{ value: '브릭월드', synonyms: ['완구'] }, { value: '바른식품', synonyms: [] }, { value: '클린하우스', synonyms: ['세제'] }] }];
+  if (withElse) {
+    const g = snap.flows.find((f) => f.id === 'f_list')!.graph;
+    g.nodes.push({ id: 'l9', type: 'message', title: '담당 밖', cfg: { text: '담당 밖 브랜드예요. 담당자에게 넘길게요.' } });
+    g.edges.push(e('le10', 'l4', '그 외', 'l9'), e('le11', 'l9', '다음', 'l8'));
+  }
+  return snap as unknown as Snapshot;
+}
+
+test('목록 대기 — 목록에 이은 엔터티의 다른 값(담당 밖 브랜드)은 「그 외」 출구로, 출구가 없으면 지금처럼(QA 18)', async () => {
+  assert.deepEqual(listPorts({ ...BRANCHES, html: '', elseExit: true }), ['고름', '그 외']);
+  assert.deepEqual(listPorts({ ...BRANCHES, html: '', from: 'var', failExit: false, elseExit: true, pick: 'link' }), ['다음', '0건'], '고르지 않는 목록은 그 외 출구가 없다');
+  const out = await talk((await serve(brands(true))).app);
+  await out.say('클린하우스요');
+  assert.equal(out.botTexts().at(-1), '담당 밖 브랜드예요. 담당자에게 넘길게요.', out.raw());
+  assert.notEqual(out.view().wait?.type, 'list');
+  // 목록에 있는 값은 그대로 고른다
+  const inside = await talk((await serve(brands(true))).app);
+  await inside.say('완구요');
+  assert.equal(inside.botTexts().at(-1), '브릭월드', inside.raw());
+  // 물음꼴은 그 외로 보내지 않는다
+  const ask = await talk((await serve(brands(true))).app);
+  await ask.say('클린하우스는 왜 없어요?');
+  assert.ok(!ask.botTexts().includes('담당 밖 브랜드예요. 담당자에게 넘길게요.'), ask.raw());
+  // 출구가 없으면 지금 동작 — 그 외로 가지 않고 목록을 기다린다
+  const none = await talk((await serve(brands(false))).app);
+  await none.say('클린하우스요');
+  assert.equal(none.view().wait?.type, 'list', none.raw());
+});
+
 test('말로 고르기 — 누르지 않는 목록은 순서 말을 쓰지 않는다', async () => {
   const t = await talk((await serve(snapWith({ ...BRANCHES, pick: 'link' }, '다음'))).app);
   await t.say('첫 번째');
