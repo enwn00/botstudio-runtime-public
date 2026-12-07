@@ -409,15 +409,17 @@ export class WebFetcher {
   }
 
   private async extract(text: string, type: string, url: string, site: string): Promise<FetchedPage> {
-    let title = site, body: string;
+    let title = site, body: string, cut = false;
     if (type === 'text/plain') {
       body = text.trim();
     } else {
       const shown = await runRenderPage({ html: text, selector: '', base: url, images: false, title: '' });
       body = shown.found ? richToMarkdown(shown.body) : '';
+      // 그리기가 먼저 잘랐으면(웹 콘텐츠 글자 상한) 그것도 잘림이다
+      cut = shown.found && shown.truncated;
       title = (shown.title || site).replace(/\s+/g, ' ').trim().slice(0, 80);
     }
-    const truncated = body.length > this.limits.bodyChars;
+    const truncated = cut || body.length > this.limits.bodyChars;
     if (truncated) body = body.slice(0, this.limits.bodyChars);
     return { url, title, body: body || '(본문 글을 찾지 못했습니다)', truncated, instructions: findInstructions(`${title}\n${body}`) };
   }

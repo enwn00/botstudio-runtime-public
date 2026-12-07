@@ -341,3 +341,12 @@ test('막는 경로 — 쿼리 값 · 붙은 낱말 · 낙타 꼴도 보고, 낱
   for (const p of ['/preview', '/blog/reviewing-2026', '/guide/ordering', '/bbs/board.php?bo_table=notice', '/products?page=2&sort=new', '/faq', '/apiary-honey', '/author/kim'])
     assert.equal(at(p), null, `${p} 는 통과해야 한다`);
 });
+
+test('잘림 — 웹 콘텐츠 그리기가 글자 상한에서 자르면 truncated 로 알리고 끝 알림에 적는다', async () => {
+  const long = Array.from({ length: 400 }, (_, i) => `<p>${i}번째 문단입니다. 환불과 배송에 관한 긴 안내 글이 이어집니다. 같은 내용을 여러 번 적습니다.</p>`).join('');
+  const s = await site({ '/long': page('긴 안내', long) });
+  const got = await fetcherFor().fetch(`${s.base}/long`);
+  assert.ok(got.body.length <= 12_500, String(got.body.length));
+  assert.equal(got.truncated, true);
+  assert.match(asData(got), /본문이 길어 앞부분만 실었다\.$/);
+});
