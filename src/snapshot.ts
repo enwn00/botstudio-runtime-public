@@ -120,6 +120,8 @@ function toolErrors(t: unknown): string[] {
   t.forEach((x, i) => {
     if (!isObject(x) || !isText(x.id) || !isText(x.name) || !isText(x.url) || !['GET', 'POST'].includes(String(x.method)) || !Array.isArray(x.inputs) || !Array.isArray(x.outputs)) {
       errors.push(`tools[${i}] 의 모양이 맞지 않습니다(id · name · method · url · inputs · outputs).`);
+    } else if (x.headers !== undefined && (!Array.isArray(x.headers) || !x.headers.every((h) => isObject(h) && isText(h.name) && isText(h.secret)))) {
+      errors.push(`tools[${i}].headers 의 모양이 맞지 않습니다(name · secret).`);
     }
   });
   return errors;

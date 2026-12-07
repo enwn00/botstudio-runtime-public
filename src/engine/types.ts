@@ -81,6 +81,8 @@ export interface ApiTool {
    * (항목의 마스킹 · 휴대폰 번호 · 사업자등록번호 · 이메일). 본인 확인처럼 원본이 있어야 하는 API 만 켠다
    */
   raw?: boolean;
+  /** 요청 헤더(API 키 같은 비밀) — 값은 설계 서비스가 잠근 것(secret)만 온다. 부를 때만 푼다(tool-secret.ts) */
+  headers?: { name: string; secret: string }[];
 }
 export interface ApiToolOutput {
   /** 값을 넣을 변수 이름 */

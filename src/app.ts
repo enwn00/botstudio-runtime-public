@@ -3,6 +3,7 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { verifyCustomerToken } from './customer-token.ts';
+import { setToolSecretKey } from './engine/tool-secret.ts';
 import { apply, classifyTexts, handedOff, idvTxOf, NotApplicable, previewNode, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
 import { maskForModel } from './knowledge/text.ts';
 import { sampleHttp, withBot, toolHttp } from './engine/context.ts';
@@ -239,6 +240,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
   setWebHosts(webAllowedHosts);
   // 이미지 대신 받기 주소의 서명 열쇠 — 이것도 내부 비밀에서 갈라 쓴다(내부 비밀을 바꾸면 이미 열려 있던 화면의 이미지만 깨진다)
   setMediaKey('media-key:' + internalSecret);
+  setToolSecretKey(internalSecret);
   setIdvProvider(idvProvider);
   // 흉내 본인인증 거래 → 대화(실시간 · 미리보기). 창 요청이 어느 대화의 것인지 찾는 데만 쓴다
   const idvTxs = new IdvTxTable(IDV_TTL_MS);

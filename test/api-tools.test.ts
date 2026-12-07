@@ -6,10 +6,12 @@ import type { AddressInfo } from 'node:net';
 import { SECRET, cardTexts, fixture, serve, talk } from './helpers.ts';
 import { setToolHosts } from '../src/engine/context.ts';
 import { setPrivateHosts } from '../src/fetch/safe-fetch.ts';
+import { sealToolSecret, setToolSecretKey } from '../src/engine/tool-secret.ts';
 
 let api: Server;
 let down = false;
 let lastQuery = '';
+let lastKey: string | undefined;
 let many = false;
 const ITEMS = [
   { no: '101', name: '울 코트 01', price: 'KRW 500,000', stock: '구매 가능', category: '아우터' },
@@ -24,6 +26,7 @@ before(async () => {
     if (url.pathname === '/products') {
       const q = url.searchParams.get('q') ?? '';
       lastQuery = q;
+      lastKey = req.headers['x-api-key'] as string | undefined;
       if (many) return json(200, { items: Array.from({ length: 25 }, (_, i) => ({ no: String(200 + i), name: 'x'.repeat(1000), price: i === 0 ? 'https://img.example.test/' + 'a'.repeat(900) : i === 1 ? 'https://img.example.test/' + 'a'.repeat(1100) : '1', stock: '구매 가능', category: '기타', extra: 'y' })), total: 25 });
       if (url.searchParams.get('q') === '돌아가기') { res.writeHead(302, { location: `http://localhost:${(api.address() as AddressInfo).port}/products?q=${encodeURIComponent('코트')}` }).end(); return; }
       if (url.searchParams.get('q') === '큰응답') return json(200, { items: [{ no: '1', name: 'z'.repeat(1100 * 1024) }], total: 1 });
@@ -251,4 +254,24 @@ test('도구 입력 — 값 넣기 노드로 옮긴 빈 변수는 「(값 없음
   lastQuery = 'x';
   await t.send({ type: 'form', values: { product_query: '코트' } });
   assert.equal(lastQuery, '');
+});
+
+test('요청 헤더 — 잠근 값을 부를 때 풀어 싣고, 풀지 못하면 「시스템 오류」(시연 요청 15)', async () => {
+  setToolSecretKey(SECRET);
+  const withKey = (secret: string) => {
+    const snap = productSnapshot() as unknown as { tools: { headers?: unknown }[] };
+    snap.tools[0].headers = [{ name: 'X-Api-Key', secret }];
+    return snap as unknown as ReturnType<typeof fixture>;
+  };
+  const open = async (secret: string) => { const { app } = await serve(withKey(secret)); allowLocal(); const t = await talk(app); await t.choose('상품 찾기'); return t; };
+  // 예시 값 — 실제 키가 아니다
+  const t = await open(sealToolSecret('example-key-123'));
+  lastKey = undefined;
+  await t.send({ type: 'form', values: { product_query: '코트' } });
+  assert.equal(lastKey, 'example-key-123');
+  const broken = await open('v1.broken');
+  lastQuery = '';
+  const out = await broken.send({ type: 'form', values: { product_query: '코트' } });
+  assert.equal(lastQuery, '', '풀지 못하면 부르지 않는다');
+  assert.equal(out.messages.filter((m) => m.type === 'bot').at(-1)!.type === 'bot' && (out.messages.filter((m) => m.type === 'bot').at(-1) as { text: string }).text, '지금 상품 정보를 불러오지 못했어요.');
 });

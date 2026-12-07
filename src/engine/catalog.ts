@@ -1,4 +1,5 @@
 // API 도구 계약 · 노드 종류 · 출구 규칙. 지식 문서는 봇마다 설계 서비스에 있다(지식 화면) — 여기에 두지 않는다.
+import { openToolSecret } from './tool-secret.ts';
 import { curBot } from './context.ts';
 import { formPorts } from './form.ts';
 import { listPorts } from './list.ts';
@@ -49,7 +50,7 @@ const MAX_VALUE = 500;
 const MAX_URL = 1000;
 const MAX_LIST_BYTES = 32 * 1024;
 /** 바깥 호출 — 실행 서비스가 넣어 준다(안전한 가져오기: 허용 호스트 · 사설 주소 · 리다이렉트 · 시간 · 크기). 실패는 예외 */
-export type ToolHttp = (req: { method: 'GET' | 'POST'; url: string; body?: string }) => Promise<{ status: number; data: unknown }>;
+export type ToolHttp = (req: { method: 'GET' | 'POST'; url: string; body?: string; headers?: Record<string, string> }) => Promise<{ status: number; data: unknown }>;
 const clip = (v: unknown): string => {
   const text = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
   if (/^https?:\/\//i.test(text)) return text.length > MAX_URL ? '' : text;
@@ -67,7 +68,12 @@ export const pathGet = (data: unknown, path: string | undefined): unknown =>
 export function requestTool(t: ApiTool, inputs: Record<string, string>, http: ToolHttp): Promise<{ status: number; data: unknown }> {
   const url = t.url.replace(/\{([^{}]+)\}/g, (_m, k: string) => encodeURIComponent(inputs[k] ?? ''));
   const body = t.method === 'POST' ? String(t.body || '{}').replace(/\{([^{}]+)\}/g, (_m, k: string) => JSON.stringify(inputs[k] ?? '').slice(1, -1)) : undefined;
-  return http({ method: t.method, url, body });
+  // 요청 헤더 — 잠근 값을 이번 호출에서만 푼다(풀지 못하면 부르지 않고 「시스템 오류」). 이름은 소문자로(기본 머리말과 겹쳐 두 번 가지 않게)
+  let headers: Record<string, string> | undefined;
+  try {
+    if (t.headers?.length) headers = Object.fromEntries(t.headers.map((h) => [h.name.toLowerCase(), openToolSecret(h.secret)]));
+  } catch (error) { return Promise.reject(error); }
+  return http({ method: t.method, url, body, ...(headers ? { headers } : {}) });
 }
 
 /** 등록 도구를 부르고 결과를 꺼낸다 — 도구 노드가 쓴다 */
