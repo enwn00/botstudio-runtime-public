@@ -7,7 +7,7 @@ import { chartCfgErrors, chartPublishErrors } from './chart.ts';
 import { NO, PICK_TYPES, YES, checkVars, derivedVars, keepVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
 import { evalRow, type CondRow } from './cond.ts';
 import { ancestors, edgeFrom, reachable, START_CODE_RE, startCodeOf, startIntent, startOf } from './graph.ts';
-import { eulreul, euro, finalOf, iga, VAR_REF } from './josa.ts';
+import { eulreul, eunneun, euro, finalOf, iga, VAR_REF } from './josa.ts';
 import { bandOf, entityName, extractEntities, intentShape, scoreIntents, type Found } from './nlu.ts';
 import { curBot, curKnowledge, type DocReply } from './context.ts';
 import { COMMON_SYNONYMS, nounIn, questionNouns } from '../knowledge/ground.ts';
@@ -56,7 +56,7 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
     case 'choice': return c.saveTo ? [{ key: c.saveTo, label: '고른 보기', type: 'choice', options: (c.options || []).map((o: { label: string }) => o.label) }] : [];
     case 'tool': { const p = partById(c.part, bot?.tools); return p ? p.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })) : []; }
     case 'list': return listVars(listSpec(c, (src) => listColumnsOf(src, bot?.tools)));
-    case 'set': return c.key ? [{ key: c.key, label: '설정한 값', type: 'text' }] : [];
+    case 'set': return [...new Set(setLines(c).flatMap((l) => (l.op === 'set' && l.key ? [l.key] : [])))].map((key) => ({ key, label: '설정한 값', type: 'text' as const }));
     case 'doc': return [{ key: 'rag_answer', label: '문서 답변', type: 'text' }];
     default: return [];
   }
@@ -65,6 +65,11 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
 export const tokensOf = (t: unknown) => [...String(t || '').matchAll(new RegExp(VAR_REF.source, 'g'))].map((m) => m[1]);
 
 export function varsUsed(n: GNode, bot?: Bot): { key: string; where: string }[] {
+  // 들어갈 때 비우기(4-CTX)에 고른 이름 · 남길 이름도 쓰는 곳이다 — 쓰지 않는 변수 지우기가 지우지 않게
+  return [...cfgVarsUsed(n, bot), ...clearNames(clearOf(n.clear), '들어갈 때 비우기')];
+}
+
+function cfgVarsUsed(n: GNode, bot?: Bot): { key: string; where: string }[] {
   const c = n.cfg || {};
   switch (n.type) {
     case 'tool': return Object.entries(c.inputs || {}).filter(([, v]) => v).map(([k, v]) => ({ key: v as string, where: `입력 「${k}」` }));
@@ -96,9 +101,97 @@ export function varsUsed(n: GNode, bot?: Bot): { key: string; where: string }[] 
     case 'chart': return [...(c.source ? [{ key: String(c.source), where: '차트 원본' }] : []), ...[c.title, c.desc, c.emptyText, c.failText].flatMap((t) => tokensOf(t)).map((k) => ({ key: k, where: '문구' }))];
     case 'web': return [...(c.from === 'html' ? [] : tokensOf(c.url).map((k) => ({ key: k, where: '페이지 주소' }))), ...tokensOf(c.title).concat(tokensOf(c.desc)).map((k) => ({ key: k, where: '카드 문구' }))];
     case 'message': case 'end': case 'choice': return tokensOf(c.text).map((k) => ({ key: k, where: '문구' }));
-    case 'set': return tokensOf(c.value).map((k) => ({ key: k, where: '값' }));
+    case 'set': return setLines(c).flatMap((l) => (l.op === 'set' ? tokensOf(l.value).map((k) => ({ key: k, where: '값' })) : clearNames(l, '비우기')));
     default: return [];
   }
+}
+
+/* ── 값 설정 줄 · 비우기(4-CTX) ── */
+/** 비우기 — 고른 이름(keys) 또는 범위(flow: 이 흐름에서 만드는 값, all: 시스템 값 빼고 전부)와 남길 이름 */
+export type ClearSpec = { keys: string[] } | { scope: 'flow' | 'all'; keep: string[] };
+/** 값 설정 한 줄 — 값 넣기 또는 비우기 */
+export type SetLine = { op: 'set'; key: string; value: string } | ({ op: 'clear' } & ClearSpec);
+/** 한 노드의 줄 수 · 비우기 한 줄의 이름 수 상한(설계 서비스 SetRules 와 같은 수) */
+export const SET_LIMITS = { lines: 20, keys: 50 } as const;
+/** 비우기 범위의 이름 — 실행 기록 · 검사 문장에 쓴다 */
+export const CLEAR_SCOPE_NAMES: Record<'keys' | 'flow' | 'all', string> = { keys: '고른 값', flow: '이 흐름 값', all: '시스템 값 빼고 전부' };
+/** 이름을 만드는 노드가 함께 만드는 이름의 끝 — 그 이름을 비우면 같이 비운다(표시명 · 개수 · 예약 칸 · 날짜 · 기간 · 주소 · 인증 · 가린 값) */
+export const DERIVED_SUFFIXES = ['_label', '_count', '_id', '_no', '_iso', '_from_iso', '_to_iso', '_detail', '_zip', '_verified', '_masked'] as const;
+
+const strList = (x: unknown): string[] => (Array.isArray(x) ? x.filter((k): k is string => typeof k === 'string') : []);
+/** 비우기 설정을 읽는다 — 모양이 아니면 null(검사가 따로 알린다) */
+export function clearOf(x: unknown): ClearSpec | null {
+  if (!x || typeof x !== 'object') return null;
+  const o = x as Record<string, unknown>;
+  if (o.scope === 'flow' || o.scope === 'all') return { scope: o.scope, keep: strList(o.keep) };
+  return Array.isArray(o.keys) ? { keys: strList(o.keys) } : null;
+}
+/** 값 설정 노드의 줄 — 옛 모양 { key, value } 는 값 넣기 한 줄로 읽는다(빈 값이면 지금처럼 빈 글자를 넣는다) */
+export function setLines(c: Record<string, unknown>): SetLine[] {
+  if (!Array.isArray(c.lines)) return [{ op: 'set', key: String(c.key ?? ''), value: String(c.value ?? '') }];
+  return c.lines.flatMap((l): SetLine[] => {
+    if (!l || typeof l !== 'object') return [];
+    const o = l as Record<string, unknown>;
+    if (o.op === 'set') return [{ op: 'set', key: String(o.key ?? ''), value: String(o.value ?? '') }];
+    const spec = o.op === 'clear' ? clearOf(o) : null;
+    return spec ? [{ op: 'clear', ...spec }] : [];
+  });
+}
+/** 비우기가 이름으로 고른 것(고른 이름 · 남길 이름) — 쓰는 곳 · 이름 바꾸기가 본다 */
+function clearNames(spec: ClearSpec | null, where: string): { key: string; where: string }[] {
+  if (!spec) return [];
+  return 'keys' in spec ? spec.keys.map((key) => ({ key, where })) : spec.keep.map((key) => ({ key, where: `${where} 남길 이름` }));
+}
+/** 비울 이름에 딸린 이름까지 — 이름마다 DERIVED_SUFFIXES 를 붙인 것 */
+export const withDerived = (keys: Iterable<string>): string[] => [...new Set([...keys].flatMap((k) => [k, ...DERIVED_SUFFIXES.map((x) => k + x)]))];
+/** 비우기 줄 · 들어갈 때 비우기의 저장 막는 오류(설계 서비스 SetRules::clearErrors 와 같은 문장) */
+export function clearCfgErrors(x: unknown, W: string): string[] {
+  const o = x && typeof x === 'object' ? x as Record<string, unknown> : null;
+  const named = o && !('scope' in o);
+  if (!o || (named ? !Array.isArray(o.keys) : o.scope !== 'flow' && o.scope !== 'all') || (o.keep !== undefined && !Array.isArray(o.keep))) return [`${W}: 비우기 범위는 고른 이름 · 이 흐름 값 · 시스템 값 빼고 전부 중 하나입니다`];
+  const out: string[] = [];
+  const list = (named ? o.keys : o.keep ?? []) as unknown[], what = named ? '비울 이름' : '남길 이름';
+  if (named && !list.length) out.push(`${W}: 비울 이름을 고르세요`);
+  if (list.length > SET_LIMITS.keys) out.push(`${W}: ${what}은 ${SET_LIMITS.keys}개까지입니다`);
+  list.forEach((k) => {
+    if (typeof k !== 'string' || !KEY_RE.test(k)) out.push(`${W}: ${what} 「${typeof k === 'string' || typeof k === 'number' ? String(k) : ''}」 — 저장 이름 규칙(영문 소문자로 시작)에 맞지 않습니다`);
+    else if (named && k.startsWith('sys_')) out.push(`${W}: 「${k}」${eunneun(k)} 시스템 값이라 비울 수 없습니다`);
+  });
+  return out;
+}
+/** 노드 하나의 값 설정 줄 · 들어갈 때 비우기 오류 — 설계 서비스 SetRules::errors 와 같은 차례 · 문장(사례 파일 test/fixtures/set-rules.json 을 세 곳이 읽는다) */
+export function ctxNodeErrors(n: Pick<GNode, 'type' | 'cfg' | 'clear'>, T: string): string[] {
+  const out = n.type === 'set' ? setCfgErrors(n.cfg || {}, T) : [];
+  if (n.clear !== undefined) out.push(...(n.type === 'start' ? [`${T}: 시작 노드에는 「들어갈 때 비우기」를 둘 수 없습니다 — 시작 다음 노드에 두세요(시작 슬롯은 남길 이름에 넣으세요)`] : clearCfgErrors(n.clear, `${T} 들어갈 때 비우기`)));
+  return out;
+}
+/**
+ * 시작 노드의 선이 바로 닿는 노드의 들어갈 때 비우기(이 흐름 값 · 시스템 값 빼고 전부)가 방금 채운 시작 인텐트 슬롯까지 지우면 경고 문장, 아니면 null.
+ * 엔진은 그대로 비운다(「처음부터 다시」 고리로 돌아올 때는 슬롯도 비워야 한다). 설계 서비스 SetRules::startSlotWarning 과 같은 문장
+ */
+export function startSlotWarning(n: Pick<GNode, 'type' | 'clear'>, T: string, slots: string[]): string | null {
+  const spec = n.type !== 'start' ? clearOf(n.clear) : null;
+  if (!spec || !('scope' in spec)) return null;
+  const lost = slots.filter((k) => !spec.keep.includes(k));
+  return lost.length ? `${T}에 들어갈 때 비우기가 시작 슬롯(${lost.join(', ')})도 지웁니다 — 남기려면 남길 이름에 넣으세요` : null;
+}
+/** 값 설정 노드의 저장 막는 오류 — 새 모양(lines)만 본다. 옛 모양은 지금까지의 검사 그대로(설계 서비스 SetRules::errors 와 같은 문장) */
+export function setCfgErrors(c: Record<string, unknown>, T: string): string[] {
+  if (c.lines === undefined) return [];
+  if (!Array.isArray(c.lines) || !c.lines.length) return [`${T}: 값 설정 줄이 없습니다`];
+  const out: string[] = [];
+  if (c.lines.length > SET_LIMITS.lines) out.push(`${T}: 값 설정은 ${SET_LIMITS.lines}줄까지입니다`);
+  c.lines.forEach((l: unknown, i: number) => {
+    const W = `${T} ${i + 1}번째 줄`, o = l && typeof l === 'object' ? l as Record<string, unknown> : {};
+    if (o.op === 'set') {
+      const key = typeof o.key === 'string' ? o.key : '';
+      if (key.startsWith('sys_')) out.push(`${W}: 「sys_」로 시작하는 시스템 값에는 넣을 수 없습니다`);
+      else if (!KEY_RE.test(key)) out.push(`${W}: 저장 이름을 영문 소문자로 넣어 주세요`);
+      if (o.value !== undefined && typeof o.value !== 'string') out.push(`${W}: 값은 글자여야 합니다`);
+    } else if (o.op === 'clear') out.push(...clearCfgErrors(o, W));
+    else out.push(`${W}: 값 넣기 · 비우기 중 하나여야 합니다`);
+  });
+  return out;
 }
 
 export function allVars(flow: Flow, bot: Bot | undefined = currentBot()): Record<string, VarInfo> {
@@ -292,6 +385,15 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
     if (dup.length) out.push({ level: 'err', node: n.id, text: `${T}의 출구 이름 「${dup[0]}」${iga(dup[0])} 겹칩니다` });
     ports.forEach((p) => { if (!edgeFrom(g, n.id, p) && !(ENDABLE[n.type] || []).includes(p)) out.push({ level: 'warn', node: n.id, port: p, text: `${T}의 「${p}」 출구가 비어 있습니다. 이 경우 대화가 끝납니다` }); });
     const anc = ancestors(g, n.id);
+    // 값 설정 줄 · 들어갈 때 비우기(4-CTX) — 저장 막는 오류는 설계 서비스와 같은 문장, 경고는 여기서만
+    ctxNodeErrors(n, T).forEach((text) => out.push({ level: 'err', node: n.id, text }));
+    const entry = n.type !== 'start' ? clearOf(n.clear) : null;
+    if (entry) clearWarnings(entry, `${T} 들어갈 때 비우기`, flow, bot).forEach((text) => out.push({ level: 'warn', node: n.id, text }));
+    if (entry && starts.some((st) => g.edges.some((x) => x.from === st.id && x.to === n.id))) {
+      const slots = bot.intents.find((x) => x.name === startIntent(flow))?.slots.map((sl) => sl.name) ?? [];
+      const warn = startSlotWarning(n, T, slots);
+      if (warn) out.push({ level: 'warn', node: n.id, text: warn });
+    }
     switch (n.type) {
       case 'tool': {
         const part = partById(c.part, bot.tools ?? []);
@@ -404,7 +506,15 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         else if (!mf.live) out.push({ level: 'err', node: n.id, text: `${T}: 「${mf.name}」 모듈이 아직 공개되지 않았습니다. 모듈을 먼저 공개하세요` });
         break;
       }
-      case 'set': if (!KEY_RE.test(c.key || '')) out.push({ level: 'err', node: n.id, text: `${T}: 저장 이름을 영문 소문자로 넣어 주세요` }); break;
+      case 'set': {
+        if (c.lines === undefined) { if (!KEY_RE.test(c.key || '')) out.push({ level: 'err', node: n.id, text: `${T}: 저장 이름을 영문 소문자로 넣어 주세요` }); break; }
+        const lines = setLines(c), twice = new Set<string>();
+        lines.forEach((l, i) => {
+          if (l.op === 'set' && l.key && lines.findIndex((x) => x.op === 'set' && x.key === l.key) !== i && !twice.has(l.key)) { twice.add(l.key); out.push({ level: 'warn', node: n.id, text: `${T}: 「${l.key}」에 값을 두 번 넣습니다 — 뒤 줄 값이 남습니다` }); }
+          if (l.op === 'clear') out.push(...clearWarnings(l, `${T} ${i + 1}번째 줄`, flow, bot).map((text) => ({ level: 'warn' as const, node: n.id, text })));
+        });
+        break;
+      }
       case 'start': {
         if (flow.kind !== '일반') break;
         // 시작 코드 — 챗봇을 연 주소(?start=…)로 이 시나리오부터 시작한다. 켜 둔 시나리오 둘이 같은 코드를 쓰면 하나로만 시작하므로 알린다
@@ -427,6 +537,8 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
     varsUsed(n, bot).forEach((u) => {
       // 도구 입력 · 조건 · 목록 원본은 위 노드별 검사가 이미 본다
       if (['tool', 'condition'].includes(n.type) || (n.type === 'list' && u.where === '목록 원본')) return;
+      // 비우기에 고른 이름은 다른 흐름에서 만든 값이어도 된다 — 어디에서도 만들지 않는 것만 clearWarnings 가 알린다
+      if (u.where.startsWith('비우기') || u.where.startsWith('들어갈 때 비우기')) return;
       if (!vars[u.key] && elsewhere.has(u.key)) out.push({ level: 'warn', node: n.id, text: elseNote(`${T} ${u.where}`, u.key) });
       else if (!vars[u.key]) out.push({ level: 'warn', node: n.id, text: `${T} ${u.where}: 변수 「${u.key}」가 이 흐름에 없습니다${noCaller}` });
       else { const gap = outerGap(vars[u.key], `${T} ${u.where}`); if (gap) out.push({ level: 'warn', node: n.id, text: gap }); }
@@ -434,6 +546,13 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
   });
   Object.values(vars).filter((v) => !v.sys && !v.outer && !isRegistered(bot, v.key)).forEach((v) => out.push({ level: 'info', node: v.from[0], text: `「${v.key}」(${v.label})는 변수 목록에 아직 없습니다. 저장할 때 함께 등록합니다`, ctx: v.key }));
   return out;
+}
+
+/** 비우기의 경고 — 고른 이름을 이 봇 어디에서도 만들지 않음(오타일 수 있음), 모듈 안의 「시스템 값 빼고 전부」 */
+function clearWarnings(spec: ClearSpec, W: string, flow: Flow, bot: Bot): string[] {
+  if ('scope' in spec) return spec.scope === 'all' && flow.kind === '모듈' ? [`${W}: 모듈 안에서 「시스템 값 빼고 전부」를 비우면 부른 시나리오의 값까지 지웁니다`] : [];
+  const made = new Set(bot.flows.flatMap((f) => f.graph.nodes.flatMap((x) => varsProduced(x, bot).map((v) => v.key))));
+  return spec.keys.filter((k) => KEY_RE.test(k) && !k.startsWith('sys_') && !made.has(k)).map((k) => `${W}: 「${k}」${eunneun(k)} 이 봇 어디에서도 만들지 않습니다 — 이름이 틀렸을 수 있습니다`);
 }
 
 export const errCount = (f: Flow, bot: Bot) => problems(f, bot).filter((p) => p.level === 'err').length;
