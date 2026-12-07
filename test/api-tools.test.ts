@@ -222,3 +222,14 @@ test('도구 시험 호출(/internal/preview/tool) — 저장된 도구를 시�
   assert.equal((await call({ tool: 'shop_search', inputs: {} })).statusCode, 422);
   assert.equal((await call({ tool: 'member_find', inputs: {} })).statusCode, 422, '예시 도구(정해 둔 값)는 시험 호출하지 않는다');
 });
+
+test('도구 입력 — 긴 숫자 ID 는 사업자등록번호 · 휴대폰 번호로 가리지 않는다', async () => {
+  const t = await openSearch();
+  lastQuery = '';
+  await t.send({ type: 'form', values: { product_query: '코트 2026120300101 01012345678901' } });
+  assert.equal(lastQuery, '코트 2026120300101 01012345678901');
+  lastQuery = '';
+  const again = await openSearch();
+  await again.send({ type: 'form', values: { product_query: '코트 123-45-67890' } });
+  assert.equal(lastQuery, '코트 [사업자등록번호]', '10자리 사업자등록번호는 그대로 가린다');
+});

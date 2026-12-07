@@ -121,3 +121,19 @@ test('숫자는 값은 숫자만, 자리는 단위까지 — 남은 단위가 �
   const top = scoreIntents('여의도점 중회의실 내일 2시간 예약하고 싶어요', bot.intents, bot.entities)[0];
   assert.equal(top.intent.name, '회의실 예약');
 });
+
+test('엔터티가 겹치면 엔터티 순서가 아니라 긴 낱말이 이긴다', () => {
+  const ents = [
+    { id: 'e_period', name: '기간', type: 'list', values: [{ value: '이번 달', synonyms: ['11월'] }] },
+    { id: 'e_month', name: '정산 월', type: 'list', values: [{ value: '11월분', synonyms: [] }] },
+  ] as unknown as Parameters<typeof extractEntities>[1];
+  assert.deepEqual(extractEntities('11월분 정산 보여줘', ents).map((g) => [g.entity, g.value]), [['e_month', '11월분']]);
+  assert.deepEqual(extractEntities('11월 주문', ents).map((g) => [g.entity, g.value]), [['e_period', '이번 달']]);
+});
+
+test('휴대폰 · 사업자등록번호는 더 긴 숫자의 일부를 잡지 않는다', () => {
+  const ids = (t: string) => extractEntities(t, []).filter((g) => g.entity === 'sys.bizno' || g.entity === 'sys.phone').map((g) => g.entity);
+  assert.deepEqual(ids('주문번호 2026120300101'), []);
+  assert.deepEqual(ids('01012345678901'), []);
+  assert.deepEqual(ids('123-45-67890 · 010-1234-5678'), ['sys.bizno', 'sys.phone']);
+});
