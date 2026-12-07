@@ -60,6 +60,8 @@ test('공인 주소인지 — 사설 · 루프백 · 링크로컬 · CGNAT · �
 test('사설 · 루프백 주소는 FETCH_PRIVATE_HOSTS 에 있을 때만 가져온다 — IP 그대로든 이름(localhost)이든', async () => {
   await failsWith(fetchSafe(local('/ok'), POLICY), 'private_address');
   await failsWith(fetchSafe(`http://localhost:${port}/ok`, POLICY), 'private_address');
+  // 이름이 풀린 내부 IP 는 문구에 싣지 않는다(관리자 화면에 그대로 나가는 문구다)
+  await assert.rejects(fetchSafe(`http://localhost:${port}/ok`, POLICY), (e: Error) => e.message.includes('localhost') && !/127\.0\.0\.1|::1/.test(e.message));
   setPrivateHosts(['127.0.0.1']);
   const got = await fetchSafe(local('/ok'), POLICY);
   assert.equal(got.status, 200);
