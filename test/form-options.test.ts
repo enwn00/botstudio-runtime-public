@@ -491,6 +491,10 @@ test('시험 호출 /internal/preview/tool — 등록 도구 · 예시 API 도�
   const sample = await call('sample_regions');
   assert.equal(sample.status, 200);
   assert.equal(sample.body.regions.length, 5);
+  // 검증에 쓰는 도구(POST)도 같은 응답 보기 — 제출 시 검증 · 단계 검증 설정이 경로를 눌러 넣는다
+  const check = await call('sample_company');
+  assert.deepEqual([check.result, check.status, check.body], ['성공', 200, { result: 'OK', company: { name: '' } }]);
+  assert.equal(check.bodyCut, undefined);
 });
 
 test('bodyShown — 작은 값은 그대로, 긴 글자 하나는 잘라 담고, 늘 8KB 안', () => {
