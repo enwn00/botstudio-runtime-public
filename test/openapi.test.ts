@@ -138,3 +138,12 @@ test('문서의 입력 스키마는 서비스가 받는 입력을 받고, 서비
     assert.equal(input(bad), false, JSON.stringify(bad));
   }
 });
+
+test('대화 이어 보기 — 시작 응답(resumeToken)과 GET /v1/sessions/{id} 응답 · 404 가 문서와 같다', async () => {
+  const { app } = await serve();
+  const started = await app.inject({ method: 'POST', url: '/v1/bots/b1/sessions' });
+  assertMatches('/v1/bots/{botId}/sessions', 'post', started);
+  const { sessionId, resumeToken } = started.json() as { sessionId: string; resumeToken: string };
+  assertMatches('/v1/sessions/{sessionId}', 'get', await app.inject({ method: 'GET', url: `/v1/sessions/${sessionId}`, headers: { 'x-resume-token': resumeToken } }));
+  assertMatches('/v1/sessions/{sessionId}', 'get', await app.inject({ method: 'GET', url: `/v1/sessions/${sessionId}` }));
+});
