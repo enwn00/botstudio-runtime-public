@@ -18,7 +18,7 @@ import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exit
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
-import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp } from './context.ts';
+import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp, type DocReply } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readPeriod, readTime } from './when.ts';
 import type { Bot, Entity, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
@@ -1445,6 +1445,12 @@ export async function userText(s: Session, raw: string) {
     await run(s, c.flow.id, startOfFlow(s, c.flow)); return;
   }
   if (w) {
+    // 폼을 채우는 중의 다른 질문은 문서 근거가 더 뚜렷할 때만 답한다 — 약한 근거의 엉뚱한 조각 대신 입력부터 마치라고 안내한다(고칠목록 E-3)
+    if (c.kind === 'doc' && w.type === 'form' && belowFormFloor(c.doc)) {
+      tr(s, '검색', `폼 대기 중 · 근거 점수 ${c.doc.score} < 하한 ${formFloor(c.doc.basis!)}${c.doc.basis!.by === 'vector' ? '(낱말 근거 없음)' : ''} → 답하지 않고 입력 먼저 안내`);
+      say(s, 'bot', FORM_ASIDE_REPLY, { via: '폼 대기 · 근거 약함' });
+      resumePending(s); return;
+    }
     if (c.kind === 'doc') say(s, 'bot', c.doc.answer, { src: `${c.doc.source} · 근거 점수 ${c.doc.score}`, srcs: c.doc.sources, via: '문서 검색 · 하던 단계는 그대로' });
     else if (w.type === 'choice' && edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그 외')) { s.wait = null; await follow(s, w.flow, w.node, '그 외'); return; }
     else if (c.limited) say(s, 'bot', LIMIT_NOTICE[c.limited], { via: '언어 모델 상한 · 하던 단계는 그대로' });
@@ -1457,6 +1463,16 @@ export async function userText(s: Session, raw: string) {
   if (fb) { s.stack = []; s.opener = { text, flow: fb.id }; await run(s, fb.id, startOfFlow(s, fb)); return; }
   say(s, 'bot', NO_GROUND_REPLY.top, { via: '근거 없음 · 답하지 않음' });
 }
+
+/**
+ * 폼 대기 중 문서 답의 하한(고칠목록 E-3).
+ * 유사도로 찾았으면 — 앞 조각에 질문 낱말 근거가 있으면 평소대로, 낱말 근거 없이 뜻만 가까우면 평소 기준보다 0.1 높아야 답한다.
+ * 낱말로만 찾았으면 — 질문 낱말이 절반 이상(0.5, 평소 0.3) 조각에 있어야 답한다. 근거 방식이 없는 답(목차 답)은 보지 않는다
+ */
+const FORM_DOC_MARGIN = 0.1, FORM_DOC_WORDS = 0.5;
+const formFloor = (b: NonNullable<DocReply['basis']>): number => (b.by === 'words' ? FORM_DOC_WORDS : Math.round(Math.min(0.99, b.min + FORM_DOC_MARGIN) * 1000) / 1000);
+const belowFormFloor = (d: DocReply): boolean => !!d.basis && (d.basis.by === 'words' || !d.basis.grounded) && d.score < formFloor(d.basis);
+export const FORM_ASIDE_REPLY = '입력하던 내용을 먼저 마쳐 주세요. 다른 질문은 입력을 끝낸 뒤 물어봐 주시면 안내해 드릴게요. 그만두시려면 [나가기]를 누르거나 「그만할게요」라고 말씀해 주세요.';
 
 /* ── 입력 폼 · 목록 ── */
 // 가리기 규칙은 mask.ts 에 모았다(휴대폰 · 사업자등록번호 · 항목별 마스킹이 같은 규칙)

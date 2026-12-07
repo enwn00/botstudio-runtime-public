@@ -13,7 +13,14 @@ import { sampleApi } from '../fetch/sample-api.ts';
  * answer 는 고객에게 보일 답, source 는 대표 근거(「환불 규정 › 제2조 …」), sources 는 인용한 근거 전부,
  * label 은 짧은 이름(문서 제목), score 는 근거가 질문과 얼마나 가까운지다(임베딩이 있으면 유사도, 낱말로만 찾았으면 낱말 겹침. 0~1).
  */
-export interface DocReply { answer: string; label: string; source: string; sources: string[]; score: number }
+export interface DocReply {
+  answer: string; label: string; source: string; sources: string[]; score: number;
+  /**
+   * score 를 무엇으로 쟀나(vector 유사도 · words 낱말 겹침), 그때의 「근거가 약하다」 기준(min), 가장 앞 조각에 질문 낱말 근거가 있는지(grounded).
+   * 엔진이 더 엄한 하한(폼 대기 중)을 잴 때 쓴다. 목차 답처럼 없으면 하한을 보지 않는다
+   */
+  basis?: { by: 'vector' | 'words'; min: number; grounded: boolean };
+}
 
 /**
  * 찾은 결과와, 실행 기록에 남길 줄(어느 조각이 몇 점이었는지, 왜 답하지 않았는지).
