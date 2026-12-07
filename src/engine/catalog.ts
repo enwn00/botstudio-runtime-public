@@ -260,7 +260,7 @@ export const PALETTE: [string, NodeType[]][] = [
   ['연동', ['tool', 'handoff', 'doc']],
 ];
 
-export const FIELD_TYPES: Record<string, string> = { radio: '선택(버튼)', select: '선택(목록)', text: '글자', number: '숫자', date: '날짜', time: '시간', phone_verify: '휴대폰 인증', bizno: '사업자등록번호', consent: '동의', address: '주소', list: '목록에서 고르기', idv: '휴대폰 본인인증(시험용)' };
+export const FIELD_TYPES: Record<string, string> = { radio: '선택(버튼)', select: '선택(목록)', checkbox: '여러 개 고르기', text: '글자', number: '숫자', date: '날짜', time: '시간', phone_verify: '휴대폰 인증', bizno: '사업자등록번호', consent: '동의', address: '주소', list: '목록에서 고르기', idv: '휴대폰 본인인증(시험용)' };
 /** 글자로 받는 항목의 입력칸에 흐리게 보여 줄 적는 법. 날짜 · 시간은 고객이 말로 적고(「내일」 · 「오후 2시」) 서버가 읽어서 「11/29(일)」 · 「14:00」으로 남긴다 */
 export const FIELD_HINTS: Record<string, string> = { bizno: '숫자 10자리', date: '내일, 12월 3일', time: '오후 2시, 14:30' };
 

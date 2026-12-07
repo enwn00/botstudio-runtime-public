@@ -17,10 +17,24 @@ export const FORM_LIMITS = {
 } as const;
 /** 저장 이름 — 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄 41자까지(다른 노드의 저장 이름과 같은 규칙) */
 export const FIELD_KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;
-export const FORM_FIELD_TYPES = ['radio', 'select', 'text', 'number', 'date', 'time', 'phone_verify', 'bizno', 'consent', 'address', 'list', 'idv'] as const;
+export const FORM_FIELD_TYPES = ['radio', 'select', 'checkbox', 'text', 'number', 'date', 'time', 'phone_verify', 'bizno', 'consent', 'address', 'list', 'idv'] as const;
 export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
 /** 보기 안에서 고르는 항목 */
 export const PICK_TYPES: readonly string[] = ['radio', 'select'];
+/** 여러 개 고르는 항목 — 값은 고른 저장값들을 쉼표로 이은 글(보기 순서대로), 저장값에는 쉼표를 쓸 수 없다 */
+export const MULTI_TYPES: readonly string[] = ['checkbox'];
+/** 보기가 있는 항목 — 하나 고르기 · 여러 개 고르기 */
+export const CHOICE_TYPES: readonly string[] = [...PICK_TYPES, ...MULTI_TYPES];
+/** 여러 개 고르기 값의 구분자 */
+export const MULTI_SEP = ',';
+/** 여러 개 고르기 값을 저장값 목록으로 — 빈 칸은 버린다 */
+export const multiValues = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : String(v ?? '').split(MULTI_SEP)).map((x) => x.trim()).filter(Boolean);
+/** 여러 개 고르기에서 받을 값 — 보기 안의 값만, 겹친 값은 하나로, 보기 순서대로 */
+export const multiPicked = (choices: Choice[], v: unknown): Choice[] => { const got = new Set(multiValues(v)); return choices.filter((c, i) => got.has(c.value) && choices.findIndex((x) => x.value === c.value) === i); };
+/** 여러 개 고르기의 개수 범위 — 필수면 최소 1, max 0 은 제한 없음 */
+export const multiRange = (f: Pick<FormField, 'required' | 'min' | 'max'>): { min: number; max: number } => ({ min: Math.max(f.min, f.required ? 1 : 0), max: f.max });
+/** 이 폼들에서 여러 개 고르기 항목의 저장 이름 — 조건의 「포함」을 글자 단위가 아니라 값 단위로 판정할 대상 */
+export const multiKeysOf = (cfgs: Cfg[]): string[] => [...new Set(cfgs.flatMap((c) => (Array.isArray(c.fields) ? c.fields : []).filter((f: unknown) => !!f && typeof f === 'object' && (f as Record<string, unknown>).type === 'checkbox').map((f: Record<string, unknown>) => str(f.key)).filter(Boolean)))];
 /** API 로 고를 값을 불러올 수 있는 항목 — 선택 항목(보기)과 날짜(고를 수 있는 날) */
 export const SOURCE_TYPES: readonly string[] = [...PICK_TYPES, 'date'];
 /** API 날짜의 받은 값 형식 — 비우면 YYYY-MM-DD */
@@ -131,6 +145,8 @@ export interface FormField {
   keepRaw: boolean;
   /** 선택 버튼 배치 — 0 이면 자동 */
   columns: number;
+  /** 여러 개 고르기: 최소 개수(0~보기 수) · 최대 개수(0 이면 제한 없음) */
+  min: number; max: number;
   verify: { tries: number; ttlMin: number; resendSec: number };
   /** 보기를 API 로 불러온다 — 있으면 choices 는 비어 있고 늘 {key}_label 을 만든다(날짜는 고를 수 있는 날을 불러오고 _label 은 없다) */
   source: ChoiceSource | null;
@@ -242,6 +258,7 @@ function readField(f: Record<string, unknown>): FormField {
     range: f.range === 'any' ? 'any' : 'future',
     mask: str(f.mask), keepRaw: f.keepRaw === true,
     columns: int(f.columns, 1, 4, 0),
+    min: int(f.min, 0, FORM_LIMITS.options, 0), max: int(f.max, 1, FORM_LIMITS.options, 0),
     verify: { tries: int(vf.tries, 1, FORM_LIMITS.tries, VERIFY_DEFAULTS.tries), ttlMin: int(vf.ttlMin, 1, FORM_LIMITS.ttlMin, VERIFY_DEFAULTS.ttlMin), resendSec: int(vf.resendSec, 0, FORM_LIMITS.resendSec, VERIFY_DEFAULTS.resendSec) },
     source,
     search: readSearch(f.search),
@@ -313,6 +330,7 @@ export const choicesFor = (f: FormField, values: Record<string, string>): Choice
 export function derivedVars(f: Pick<FormField, 'key' | 'type' | 'labeled' | 'keepRaw' | 'mask'>): { key: string; label: string }[] {
   const out: { key: string; label: string }[] = [];
   if (PICK_TYPES.includes(f.type) && f.labeled) out.push({ key: `${f.key}_label`, label: '표시명' });
+  if (MULTI_TYPES.includes(f.type)) out.push({ key: `${f.key}_label`, label: '표시명들' }, { key: `${f.key}_count`, label: '고른 개수' });
   if (f.type === 'date') out.push({ key: `${f.key}_iso`, label: '날짜(YYYY-MM-DD)' });
   if (f.type === 'address') out.push({ key: `${f.key}_detail`, label: '상세주소' }, { key: `${f.key}_zip`, label: '우편번호' });
   if (f.type === 'phone_verify') out.push({ key: `${f.key}_verified`, label: '인증 여부' });
@@ -387,6 +405,7 @@ export function formCfgErrors(c: Cfg, T: string): string[] {
         if (wrong.length) out.push(`${T} 「${label}」의 보기 「${wrong[0].label}」의 상위값 「${wrong[0].parent ?? ''}」가 「${p.label}」의 저장값에 없습니다`);
       }
     } else if (f.choices.some((o) => o.parent)) out.push(`${T} 「${label}」의 보기에 상위값이 있는데 상위 항목을 고르지 않았습니다`);
+    if (f.type === 'checkbox') out.push(...multiErrors(f, r, T));
     if (f.type === 'list' || r.list !== undefined) out.push(...listFieldErrors(f, r, i, spec, T));
     if (f.type !== 'list' && f.source) out.push(...sourceErrors(f, i, spec.fields, T));
     if (f.type === 'idv' || r.idv !== undefined) out.push(...idvErrors(f, r, T));
@@ -414,6 +433,19 @@ export function formCfgErrors(c: Cfg, T: string): string[] {
   out.push(...checkErrors(c.check, spec.check, spec, made, T));
   out.push(...stepErrors(c, spec, made, T));
   if (new TextEncoder().encode(JSON.stringify(c)).length > L.cfgBytes) out.push(`${T}: 입력 폼 설정이 ${L.cfgBytes / 1024}KB 를 넘습니다`);
+  return out;
+}
+
+/** 여러 개 고르기의 저장 규칙 — 저장값의 쉼표, 최소 · 최대 개수 */
+function multiErrors(f: FormField, r: Record<string, unknown>, T: string): string[] {
+  const out: string[] = [], label = f.label;
+  if (f.choices.some((o) => o.value.includes(MULTI_SEP))) out.push(`${T} 「${label}」: 여러 개 고르기 항목의 값에는 쉼표를 쓸 수 없습니다`);
+  // 상위 항목이 있으면 상위값마다 보기 수가 다르다 — 가장 많은 쪽을 기준으로 본다
+  const n = f.parent ? Math.max(0, ...f.choices.map((o) => f.choices.filter((x) => x.parent === o.parent).length)) : f.choices.length;
+  const bad = (k: 'min' | 'max', lo: number) => r[k] !== undefined && r[k] !== null && r[k] !== '' && (r[k] !== f[k] || f[k] < lo || (n > 0 && f[k] > n));
+  if (bad('min', 0)) out.push(`${T} 「${label}」의 최소 개수는 0~보기 수(${n}개)입니다`);
+  if (bad('max', 1)) out.push(`${T} 「${label}」의 최대 개수는 1~보기 수(${n}개)이고, 비우면 제한이 없습니다`);
+  if (f.max && f.min > f.max) out.push(`${T} 「${label}」의 최소 개수가 최대 개수보다 큽니다`);
   return out;
 }
 
@@ -591,7 +623,7 @@ export function formPublishErrors(c: Cfg, T: string): string[] {
   const spec = formSpec(c);
   const out: string[] = [];
   if (!spec.fields.length) out.push(`${T}에 입력 항목이 없습니다`);
-  spec.fields.forEach((f) => { if (PICK_TYPES.includes(f.type) && !f.source && !f.choices.length) out.push(`${T} 「${f.label}」에 보기가 없습니다`); });
+  spec.fields.forEach((f) => { if (CHOICE_TYPES.includes(f.type) && !f.source && !f.choices.length) out.push(`${T} 「${f.label}」에 보기가 없습니다`); });
   const keys = spec.fields.map((f) => f.key);
   spec.steps.forEach((st, i) => {
     if (!st.title.trim()) out.push(`${T}: ${i + 1}단계 제목을 적어 주세요`);

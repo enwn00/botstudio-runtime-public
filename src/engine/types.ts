@@ -112,7 +112,7 @@ export interface Bot {
 export interface VarInfo {
   key: string;
   label: string;
-  type: 'text' | 'number' | 'choice' | 'list';
+  type: 'text' | 'number' | 'choice' | 'list' | 'multi';
   options?: string[];
   sys?: boolean;
   from: string[];
