@@ -60,11 +60,38 @@ const transcriptOf = (messages: ViewMessage[]) => messages.map((m) => {
   return `${who}: ${said}${m.replies?.length ? ` [보기: ${m.replies.join(' · ')}]` : ''}`;
 });
 
-/** 만들기 도구 묶음 — api 는 그 봇 · 그 실행의 토큰을 실은 클라이언트 */
-export function builderTools(api: AgentApi): BetaRunnableTool[] {
+/** 쓰기 도구 — 관리자가 계획을 확인하기 전에는 거절한다(AIB-12). api 도 토큰의 확인 표시로 한 번 더 막는다 */
+export const WRITE_TOOL_NAMES = ['save_entities', 'save_intents', 'save_flow', 'save_knowledge', 'save_evals'];
+export const NOT_CONFIRMED = '관리자가 계획을 확인하기 전에는 초안을 쓸 수 없습니다. show_plan 으로 계획을 보이고 확인을 기다리세요.';
+
+/** 확인 전이면 쓰기 도구의 실행을 거절로 바꾼다 — 입력 검사는 그대로 하고, 설계 서비스는 부르지 않는다 */
+function gated(t: BetaRunnableTool, canWrite: () => boolean): BetaRunnableTool {
+  if (!WRITE_TOOL_NAMES.includes(t.name)) return t;
+  const run = t.run.bind(t);
+  return { ...t, run: async (input, ctx) => { if (!canWrite()) throw new Error(NOT_CONFIRMED); return run(input, ctx); } } as BetaRunnableTool;
+}
+
+/**
+ * 만들기 도구 묶음 — api 는 그 봇 · 그 실행의 토큰을 실은 클라이언트.
+ * canWrite 는 대화 상태(관리자가 계획을 확인했는가)를 본다. 주지 않으면 늘 쓸 수 있다(도구만 따로 시험할 때).
+ */
+export function builderTools(api: AgentApi, { canWrite = () => true }: { canWrite?: () => boolean } = {}): BetaRunnableTool[] {
+  return allTools(api).map((t) => gated(t, canWrite));
+}
+
+function allTools(api: AgentApi): BetaRunnableTool[] {
   return [
     tool('read_bot', '지금 봇의 인텐트 · 엔터티 · 시나리오 · 지식 문서 · 평가 세트를 읽는다. 만들기 전에, 그리고 저장이 막혔을 때 다시 읽는다.',
       obj({}), () => ({}), () => api.call('GET', '')),
+
+    tool('read_doc', '지식 문서 하나의 제목 · 본문을 읽는다. 관리자가 넘긴 자료 문서(요청에 적힌 키)를 읽을 때 쓴다.',
+      obj({ doc_id: str('문서 키') }),
+      (v) => {
+        const id = text(v.doc_id, 'doc_id', 40);
+        if (!/^[A-Za-z0-9_]{1,40}$/.test(id)) throw new BadInput('doc_id 는 영문 · 숫자 · 밑줄 1~40자여야 합니다.');
+        return { id };
+      },
+      (input) => api.call('GET', `/knowledge/${encodeURIComponent(input.id)}`)),
 
     tool('save_entities', '새 엔터티를 더한다(있는 엔터티는 바꿀 수 없다 — 관리자가 고친다). type 이 list 면 values(값과 동의어), regex 면 pattern 을 쓴다. id 는 영문 소문자로 시작하는 영문 소문자 · 숫자 · 밑줄.',
       obj({ entities: { type: 'array', items: obj({
@@ -162,4 +189,4 @@ export function builderTools(api: AgentApi): BetaRunnableTool[] {
 }
 
 /** 만들기 도구 이름 — 공개 · 학습 · 삭제 도구가 없음을 시험이 본다 */
-export const BUILDER_TOOL_NAMES = ['read_bot', 'save_entities', 'save_intents', 'save_flow', 'save_knowledge', 'test_chat', 'classify', 'save_evals', 'run_evals'];
+export const BUILDER_TOOL_NAMES = ['read_bot', 'read_doc', 'save_entities', 'save_intents', 'save_flow', 'save_knowledge', 'test_chat', 'classify', 'save_evals', 'run_evals'];
