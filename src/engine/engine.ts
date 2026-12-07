@@ -19,7 +19,7 @@ import { DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, NO as FORM_NO, PICK_TYPES, ST
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
 import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
-import { clockText, dayText, isoDay, kstDay, readDate, readTime } from './when.ts';
+import { clockText, dayText, isoDay, kstDay, readDate, readPeriod, readTime } from './when.ts';
 import type { Bot, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
 
 /** 검증 상태 — 업무 실패 횟수(tries) · 부른 횟수(calls) · 지금 보일 실패 문구(error: 업무 실패 check · 시스템 오류 system) */
@@ -526,6 +526,9 @@ function fillSlots(s: Session, it: Intent, ents: Found[], keep = false) {
     if (keep && String(s.vars[slot.name] ?? '').trim()) return;
     s.vars[slot.name] = hideEntity(g.entity, g.value);
     got.push(`${slot.name}=${s.vars[slot.name]}`);
+    // 기간(4-10) — 표시 글과 함께 시작 · 끝 날짜(YYYY-MM-DD, 끝 포함)를 도구 입력에 쓸 수 있게 넣는다
+    const p = g.entity === 'sys.period' ? readPeriod(g.text) : null;
+    if (p) { s.vars[`${slot.name}_from_iso`] = isoDay(p.from); s.vars[`${slot.name}_to_iso`] = isoDay(p.to); got.push(`${slot.name}_from_iso=${isoDay(p.from)}`, `${slot.name}_to_iso=${isoDay(p.to)}`); }
   });
   if (got.length) tr(s, '슬롯', got.join(', '));
 }
