@@ -259,7 +259,10 @@ for (const { name, open, ageAiRun } of subjects) {
     await store.createAiRun(fresh);
     await store.createAiRun(old);
 
-    await store.saveAiRun({ ...fresh, status: 'ended', state: { ...fresh.state, stop: { reason: 'done' } } });
+    // 계획을 보이고 확인을 기다리는 상태도 그대로 읽힌다
+    await store.saveAiRun({ ...fresh, status: 'waiting', state: { ...fresh.state, waitingFor: 'confirm' } });
+    assert.equal((await store.aiRun(fresh.id))!.status, 'waiting');
+    await store.saveAiRun({ ...fresh, status: 'ended', state: { ...fresh.state, waitingFor: null, stop: { reason: 'done' } } });
     const read = (await store.aiRun(fresh.id))!;
     assert.equal(read.status, 'ended');
     assert.deepEqual(read.state.stop, { reason: 'done' });
@@ -267,7 +270,9 @@ for (const { name, open, ageAiRun } of subjects) {
 
     const list = await store.recentAiRuns(botId, 10);
     assert.deepEqual(list.map((r) => r.id).sort(), [fresh.id, old.id].sort());
-    assert.deepEqual(list[0].state, {}); // 목록은 대화를 읽지 않는다
+    // 목록은 대화를 읽지 않고 요청 문장 · 기다리는 것만 싣는다
+    assert.deepEqual(list.find((r) => r.id === fresh.id)!.state, { prompt: '환불 봇', waitingFor: null });
+    assert.deepEqual(list.find((r) => r.id === old.id)!.state, { prompt: '예약 봇', waitingFor: null });
 
     await ageAiRun(store, old.id, 31 * 24);
     const removed = await store.removeOldAiRuns(30 * 24 * HOUR);

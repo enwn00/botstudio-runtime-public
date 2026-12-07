@@ -39,9 +39,10 @@ export function addUsage(sum: AiUsage, u: BetaUsage): AiUsage {
  * 멈춘 까닭.
  * done: 모델이 일을 마침 · tool_limit: 도구 반복 상한 · token_limit: 합계 토큰 상한 · refusal: 모델이 거절 ·
  * max_tokens: 한 번의 출력이 상한에서 잘림 · context_limit: 대화가 모델이 읽을 수 있는 양을 넘음 ·
- * api_error: API 오류(다시 시도 뒤에도) · cancelled: 멈추기 · error: 그 밖의 오류
+ * api_error: API 오류(다시 시도 뒤에도) · cancelled: 멈추기 · error: 그 밖의 오류 ·
+ * waiting: 계획을 보이고 관리자 확인을 기다림(그 차례의 도구는 실행하고 다음 요청을 보내지 않음, AIB-12)
  */
-export type AiStopReason = 'done' | 'tool_limit' | 'token_limit' | 'refusal' | 'max_tokens' | 'context_limit' | 'api_error' | 'cancelled' | 'error';
+export type AiStopReason = 'done' | 'waiting' | 'tool_limit' | 'token_limit' | 'refusal' | 'max_tokens' | 'context_limit' | 'api_error' | 'cancelled' | 'error';
 
 export interface AiStop {
   reason: AiStopReason;
@@ -55,6 +56,7 @@ export interface AiStop {
 
 const STOP_TEXT: Record<AiStopReason, string> = {
   done: '끝났습니다.',
+  waiting: '관리자 확인을 기다립니다.',
   tool_limit: '도구 반복 상한에 닿아 멈췄습니다.',
   token_limit: '토큰 상한에 닿아 멈췄습니다.',
   refusal: '모델이 이 요청을 거절해 멈췄습니다. 이번 차례의 도구는 실행하지 않았습니다.',
@@ -85,6 +87,8 @@ export interface AiRunInput {
   signal?: AbortSignal;
   /** 응답 하나를 받을 때마다(도구를 실행하기 전) — 진행 저장 · 표시에 쓴다 */
   onTurn?: (turn: AiTurn) => void | Promise<void>;
+  /** 참이면 그 차례의 도구까지만 실행하고 다음 요청을 보내지 않는다(계획을 보인 뒤 관리자 확인을 기다릴 때) */
+  pauseAfterTools?: (message: BetaMessage) => boolean;
 }
 
 export interface AiRunResult {
@@ -123,6 +127,7 @@ export async function runAgent(input: AiRunInput): Promise<AiRunResult> {
   let calls = 0, toolRounds = 0;
   let final: BetaMessage | null = null;
   let stop: AiStop | null = null;
+  let paused: BetaMessageParam[] | null = null;
   try {
     for await (const message of runner) {
       calls += 1;
@@ -143,7 +148,16 @@ export async function runAgent(input: AiRunInput): Promise<AiRunResult> {
         case 'tool_use':
           if (toolRounds >= limits.maxToolRounds) stop = stopOf('tool_limit');
           else if (usage.total >= limits.maxTotalTokens) stop = stopOf('token_limit');
-          else toolRounds += 1; // 반복을 이어 가면 Tool Runner 가 이 차례의 도구를 실행한다
+          else if (input.pauseAfterTools?.(message)) {
+            // 이 차례의 도구는 실행해 결과를 대화에 남기고, 모델에게 다시 묻지 않는다 — 이어 가기는 관리자 말을 붙여 새로 돈다
+            toolRounds += 1;
+            const results = await runner.generateToolResponse();
+            const history = [...runner.params.messages];
+            if (history.at(-1)?.role !== 'assistant') history.push({ role: 'assistant', content: message.content });
+            if (results) history.push(results);
+            paused = history;
+            stop = stopOf('waiting');
+          } else toolRounds += 1; // 반복을 이어 가면 Tool Runner 가 이 차례의 도구를 실행한다
           break;
         case 'pause_turn':
           // 서버가 이어서 하는 차례 — 다음 요청을 보내기 전에 토큰 상한만 본다
@@ -161,5 +175,5 @@ export async function runAgent(input: AiRunInput): Promise<AiRunResult> {
     else if (error instanceof APIError) stop = stopOf('api_error', { status: error.status ?? null });
     else stop = stopOf('error');
   }
-  return { stop, usage, calls, toolRounds, messages: [...runner.params.messages], final };
+  return { stop, usage, calls, toolRounds, messages: paused ?? [...runner.params.messages], final };
 }

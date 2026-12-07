@@ -31,8 +31,9 @@ import { StageTimer, withTimer } from './timing.ts';
 import { IMPORT_LIMITS, ImportError, importPdf, importUrl } from './knowledge/import.ts';
 import { logoInfo, logoOf, publicSkin } from './logo.ts';
 import { AI_KEY_REDACT, aiKeyOf, last4, ollamaProbe, type AiBuilderOptions } from './ai-builder/keys.ts';
-import { AGENT_TOKEN_PATTERN } from './ai-builder/agent-api.ts';
-import { AI_PROMPT_MAX, AI_RUN_MODES, AiRunBusy, AiRuns, type AiRunMode } from './ai-builder/runs.ts';
+import { AGENT_TOKEN_PATTERN, type AgentLink } from './ai-builder/agent-api.ts';
+import { AI_MATERIALS_MAX, AI_PROMPT_MAX, AI_RUN_MODES, AiRunBusy, AiRunNotWaiting, AiRuns, type AiMaterial, type AiRunMode } from './ai-builder/runs.ts';
+import type { AiRunRecord } from './store/store.ts';
 
 /** 고객에게 내놓는 채널 — 이 채널이 있는 봇만 고객 목록에 보인다 */
 const WEB_CHANNEL = '웹 채팅';
@@ -298,42 +299,62 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       return { ollama: await probeOllama(), key: { received: key !== '', last4: last4(key) } };
     });
 
-    // AI 봇 만들기 실행 — 시작하면 id 를 바로 돌려주고 뒤에서 돈다. 진행 · 결과는 실행 기록으로 읽는다(30일 뒤 지움)
+    // AI 봇 만들기 실행 — 시작하면 id 를 바로 돌려주고 뒤에서 돈다. 진행 · 결과는 실행 기록의 진행 줄로 읽는다(30일 뒤 지움)
+    // 계획을 보이면 멈추고 관리자 확인을 기다린다(waiting). 이어 가기(continue)마다 api 가 키 · 새 실행 토큰을 다시 넘긴다
     internal.post('/ai-builder/runs', async (request, reply) => {
-      const body = (request.body ?? {}) as { botId?: unknown; prompt?: unknown; mode?: unknown; agent?: unknown };
+      const body = (request.body ?? {}) as { botId?: unknown; prompt?: unknown; mode?: unknown; agent?: unknown; materials?: unknown };
       const errors: string[] = [];
       if (typeof body.botId !== 'string' || !/^[A-Za-z0-9_]{1,40}$/.test(body.botId)) errors.push('botId 는 영문 · 숫자 · 밑줄 1~40자여야 합니다.');
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
       if (!prompt || prompt.length > AI_PROMPT_MAX) errors.push(`요청 문장은 ${AI_PROMPT_MAX}자 안으로 넣어 주세요.`);
       if (!AI_RUN_MODES.includes(body.mode as AiRunMode)) errors.push(`mode 는 ${AI_RUN_MODES.join(' · ')} 가운데 하나여야 합니다.`);
-      // 만들기 도구가 부를 설계 서비스의 도구 경로와 그 실행에만 쓰는 토큰(AIB-26). 없으면 계획 도구만 쓴다
-      const agent = body.agent as { url?: unknown; token?: unknown } | undefined;
-      if (agent !== undefined && (typeof agent !== 'object' || agent === null
-        || typeof agent.url !== 'string' || !/^https?:\/\/[^\s]{1,500}$/.test(agent.url)
-        || typeof agent.token !== 'string' || !AGENT_TOKEN_PATTERN.test(agent.token))) errors.push('agent 는 도구 경로 주소(url)와 실행 토큰(token)이어야 합니다.');
+      const agent = agentLinkOf(body.agent, errors);
+      const materials = materialsOf(body.materials, errors);
       if (errors.length) return fail(reply, 422, errors[0], errors);
       const mode = body.mode as AiRunMode;
       const key = aiKeyOf(request);
       if (mode === 'claude' && !key) return fail(reply, 422, 'Claude 모드에는 키(X-AI-Key)가 필요합니다.');
       try {
-        const link = agent ? { url: agent.url as string, token: agent.token as string } : undefined;
-        const { id } = await aiRuns.start({ botId: body.botId as string, prompt, mode, key: mode === 'claude' ? key : '', agent: link });
+        const { id } = await aiRuns.start({ botId: body.botId as string, prompt, mode, key: mode === 'claude' ? key : '', agent, materials });
         return reply.code(202).send({ id });
       } catch (e) {
         if (e instanceof AiRunBusy) return fail(reply, 409, e.message);
         throw e;
       }
     });
-    internal.get<{ Params: { runId: string } }>('/ai-builder/runs/:runId', async (request, reply) => {
+    // 이어 가기 — confirm: 계획 확인(쓰기 도구가 열림) · message: 고쳐 줘 · 이어 말하기
+    internal.post<{ Params: { runId: string } }>('/ai-builder/runs/:runId/continue', async (request, reply) => {
+      const body = (request.body ?? {}) as { kind?: unknown; text?: unknown; agent?: unknown; materials?: unknown };
+      const errors: string[] = [];
+      if (body.kind !== 'confirm' && body.kind !== 'message') errors.push('kind 는 confirm · message 가운데 하나여야 합니다.');
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (body.text !== undefined && typeof body.text !== 'string') errors.push('text 는 글이어야 합니다.');
+      if (text.length > AI_PROMPT_MAX || (body.kind === 'message' && !text)) errors.push(`말은 1~${AI_PROMPT_MAX}자로 넣어 주세요.`);
+      const agent = agentLinkOf(body.agent, errors);
+      const materials = materialsOf(body.materials, errors);
+      if (errors.length) return fail(reply, 422, errors[0], errors);
       const run = /^[a-f0-9]{32}$/.test(request.params.runId) ? await store.aiRun(request.params.runId) : null;
       if (!run) return fail(reply, 404, '없는 실행 기록입니다(30일이 지나 지워졌을 수 있습니다).');
-      return { id: run.id, botId: run.botId, status: run.status, createdAt: run.createdAt, updatedAt: run.updatedAt, ...run.state };
+      const key = aiKeyOf(request);
+      if (run.state.mode === 'claude' && !key) return fail(reply, 422, 'Claude 모드에는 키(X-AI-Key)가 필요합니다.');
+      try {
+        await aiRuns.continue(run.id, { kind: body.kind as 'confirm' | 'message', text, materials, key: run.state.mode === 'claude' ? key : '', agent });
+      } catch (e) {
+        if (e instanceof AiRunBusy || e instanceof AiRunNotWaiting) return fail(reply, 409, e.message);
+        throw e;
+      }
+      return reply.code(202).send(runView((await store.aiRun(run.id))!, 0));
     });
-    internal.post<{ Params: { runId: string } }>('/ai-builder/runs/:runId/stop', async (request) => ({ stopping: aiRuns.stop(request.params.runId) }));
+    internal.get<{ Params: { runId: string }; Querystring: { after?: string } }>('/ai-builder/runs/:runId', async (request, reply) => {
+      const run = /^[a-f0-9]{32}$/.test(request.params.runId) ? await store.aiRun(request.params.runId) : null;
+      if (!run) return fail(reply, 404, '없는 실행 기록입니다(30일이 지나 지워졌을 수 있습니다).');
+      return runView(run, Math.max(0, Math.floor(Number(request.query.after) || 0)));
+    });
+    internal.post<{ Params: { runId: string } }>('/ai-builder/runs/:runId/stop', async (request) => ({ stopping: await aiRuns.stop(request.params.runId) }));
     internal.get<{ Params: { botId: string }; Querystring: { limit?: string } }>('/ai-builder/bots/:botId/runs', async (request) => {
       const limit = Math.min(100, Math.max(1, Number(request.query.limit) || 20));
       const runs = await store.recentAiRuns(request.params.botId, limit);
-      return { runs: runs.map((r) => ({ id: r.id, status: r.status, createdAt: r.createdAt, updatedAt: r.updatedAt })) };
+      return { runs: runs.map((r) => ({ id: r.id, status: r.status, waitingFor: r.state.waitingFor ?? null, prompt: r.state.prompt ?? '', createdAt: r.createdAt, updatedAt: r.updatedAt })) };
     });
 
     // 릴리스에는 지식 문서의 조각까지 실리므로 대화 API 보다 크게 받는다
@@ -814,4 +835,40 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
   }, { prefix: '/v1' });
 
   return app;
+}
+
+/** 실행 기록을 화면 모양으로 — after 보다 뒤의 진행 줄만. 대화 원문(messages)은 길어서 싣지 않는다 */
+function runView(run: AiRunRecord, after: number) {
+  const state: Record<string, unknown> = { ...run.state };
+  for (const hidden of ['messages', 'made', 'mockAt']) delete state[hidden];
+  const events = (Array.isArray(state.events) ? state.events : []) as { seq: number }[];
+  return { id: run.id, botId: run.botId, status: run.status, createdAt: run.createdAt, updatedAt: run.updatedAt, ...state, events: events.filter((e) => e.seq > after) };
+}
+
+/** 만들기 도구가 부를 설계 서비스의 도구 경로와 그 차례에만 쓰는 토큰(AIB-26). 없으면 계획 도구만 쓴다 */
+function agentLinkOf(value: unknown, errors: string[]): AgentLink | undefined {
+  if (value === undefined) return undefined;
+  const agent = value as { url?: unknown; token?: unknown } | null;
+  if (typeof agent !== 'object' || agent === null
+    || typeof agent.url !== 'string' || !/^https?:\/\/[^\s]{1,500}$/.test(agent.url)
+    || typeof agent.token !== 'string' || !AGENT_TOKEN_PATTERN.test(agent.token)) {
+    errors.push('agent 는 도구 경로 주소(url)와 실행 토큰(token)이어야 합니다.');
+    return undefined;
+  }
+  return { url: agent.url, token: agent.token };
+}
+
+/** 자료 문서(AIB-11) — api 가 지식 문서 초안으로 넣은 것의 키 · 제목 */
+function materialsOf(value: unknown, errors: string[]): AiMaterial[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > AI_MATERIALS_MAX) { errors.push(`materials 는 ${AI_MATERIALS_MAX}개까지의 목록이어야 합니다.`); return []; }
+  const out: AiMaterial[] = [];
+  for (const m of value as { docKey?: unknown; title?: unknown }[]) {
+    if (!m || typeof m.docKey !== 'string' || !/^[A-Za-z0-9_]{1,40}$/.test(m.docKey) || typeof m.title !== 'string' || !m.title.trim() || m.title.length > 120) {
+      errors.push('materials 의 칸은 문서 키(docKey)와 제목(title)이어야 합니다.');
+      return [];
+    }
+    out.push({ docKey: m.docKey, title: m.title.trim() });
+  }
+  return out;
 }

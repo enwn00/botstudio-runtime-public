@@ -282,11 +282,12 @@ export class MysqlStore implements Store {
 
   async recentAiRuns(botId: string, limit: number): Promise<AiRunRecord[]> {
     const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT id, bot_id, status, UNIX_TIMESTAMP(created_at) AS created, UNIX_TIMESTAMP(updated_at) AS updated FROM ${this.t.aiRuns}
+      `SELECT id, bot_id, status, JSON_UNQUOTE(JSON_EXTRACT(state, '$.prompt')) AS prompt, JSON_UNQUOTE(JSON_EXTRACT(state, '$.waitingFor')) AS waiting_for,
+         UNIX_TIMESTAMP(created_at) AS created, UNIX_TIMESTAMP(updated_at) AS updated FROM ${this.t.aiRuns}
        WHERE bot_id = ? ORDER BY updated_at DESC, id LIMIT ?`,
       [botId, Math.max(1, Math.floor(limit))],
     );
-    return rows.map((row) => toAiRun(row, {}));
+    return rows.map((row) => toAiRun(row, { prompt: row.prompt ?? '', waitingFor: row.waiting_for === 'confirm' || row.waiting_for === 'reply' ? row.waiting_for : null }));
   }
 
   async removeOldAiRuns(maxAgeMs: number): Promise<number> {
@@ -310,7 +311,7 @@ export class MysqlStore implements Store {
 const toAiRun = (row: RowDataPacket, state: Record<string, unknown>): AiRunRecord => ({
   id: String(row.id),
   botId: String(row.bot_id),
-  status: row.status === 'running' ? 'running' : 'ended',
+  status: row.status === 'running' || row.status === 'waiting' ? row.status : 'ended',
   state,
   createdAt: Math.round(Number(row.created) * 1000),
   updatedAt: Math.round(Number(row.updated) * 1000),
