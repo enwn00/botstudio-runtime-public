@@ -13,7 +13,7 @@ import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
-import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
+import { branchTrue, classify, clearOf, CLEAR_SCOPE_NAMES, setLines, varsProduced, withDerived, type Branch, type ClearSpec, type Classified } from './rules.ts';
 import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, rowsByWords, saidWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
@@ -288,6 +288,9 @@ async function run(s: Session, flowId: string, nodeId: string) {
   while (node) {
     if (++guard > 60) { say(s, 'sys', '60단계를 넘었어요. 같은 곳을 맴도는 연결이 없는지 확인해 주세요.', { tone: 'err' }); s.ended = true; return; }
     s.at = { flow: flow.id, node: node.id };
+    // 들어갈 때 비우기 — run 이 노드를 실행하는 것은 선 · 다른 흐름으로 들어온 것뿐이다(하던 단계로 돌아오기 · 폼 단계 이동은 run 을 거치지 않는다). 시작 노드는 비우지 않는다
+    const entry = node.type !== 'start' ? clearOf(node.clear) : null;
+    if (entry) tr(s, '들어갈 때 비움', clearNote(entry, clearVars(s, flow, entry)));
     const r: StepResult = await step(s, flow, node);
     if (r.wait) { walkedOut(s, '기다림'); return; }
     if (r.end) { walkedOut(s, '끝'); delete s.from; s.wait = null; s.ended = true; s.endedIn = flow.kind; return; }
@@ -594,7 +597,13 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       }
       return { port: res };
     }
-    case 'set': s.vars[c.key] = fill(s, c.value, ''); tr(s, '값', `${c.key} = ${s.vars[c.key]}`); return { port: '다음' };
+    case 'set':
+      // 줄을 위에서 아래로 — 아래 줄의 {이름}은 위 줄에서 넣은 값을 읽는다. 옛 모양 { key, value } 는 값 넣기 한 줄이다
+      for (const l of setLines(c)) {
+        if (l.op === 'set') { s.vars[l.key] = fill(s, l.value, ''); tr(s, '값', `${l.key} = ${s.vars[l.key]}`); }
+        else tr(s, '비움', clearNote(l, clearVars(s, flow, l)));
+      }
+      return { port: '다음' };
     case 'jump': return { jump: c.flow };
     case 'module': return { call: c.module };
     case 'end':
@@ -603,6 +612,34 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       say(s, 'sys', flow.kind === '모듈' ? `모듈 끝 · 결과 「${c.result || '완료'}」 (부른 시나리오가 없어 여기서 끝)` : `대화 끝 · 「${flow.name}」`); return { end: true };
   }
   return { end: true };
+}
+
+/**
+ * 비운다(4-CTX) — 이름을 대화 변수에서 없앤다(빈 글자가 아니라 없앤다: 「비어 있음」 조건은 참, 「값이 있으면 묻지 않기」는 다시 묻는다).
+ * 고른 이름 · 이 흐름 값은 딸린 이름(_label · _count …)도 함께. sys_ 는 어느 범위에서도 남고, 남길 이름(과 그 딸린 이름)도 남는다.
+ * 이 흐름 값은 지금 달리는 그래프(모듈 안이면 그 모듈)의 노드가 만드는 이름이다 — 모듈 호출 노드가 데려오는 모듈 값과 바깥에서 넘어온 값은 들지 않는다.
+ * 돌려주는 것은 실제로 값이 있던 이름(실행 기록에 센다)
+ */
+function clearVars(s: Session, flow: Flow, spec: ClearSpec): string[] {
+  const bot = curBot();
+  const names = 'keys' in spec ? withDerived(spec.keys)
+    : spec.scope === 'flow' ? withDerived(gOf(s, flow).nodes.filter((n) => n.type !== 'module').flatMap((n) => varsProduced(n, bot).map((v) => v.key)))
+      : Object.keys(s.vars);
+  const keep = new Set('keep' in spec ? withDerived(spec.keep) : []);
+  const had: string[] = [];
+  for (const k of names) {
+    if (k.startsWith('sys_') || keep.has(k) || !(k in s.vars)) continue;
+    const v = s.vars[k];
+    if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) had.push(k);
+    delete s.vars[k];
+  }
+  return had;
+}
+/** 비우기 실행 기록 한 줄 — 「이 흐름 값 7개(role, goal, industry 외 4)」, 값이 있던 이름이 없으면 「비울 값 없음」 */
+function clearNote(spec: ClearSpec, had: string[]): string {
+  if (!had.length) return '비울 값 없음';
+  const what = CLEAR_SCOPE_NAMES['keys' in spec ? 'keys' : spec.scope];
+  return `${what} ${had.length}개(${had.slice(0, 3).join(', ')}${had.length > 3 ? ` 외 ${had.length - 3}` : ''})`;
 }
 
 /**

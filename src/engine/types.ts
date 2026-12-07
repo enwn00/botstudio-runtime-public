@@ -18,6 +18,8 @@ export interface GNode {
   ai?: boolean;
   aiNote?: string;
   missing?: string;
+  /** 들어갈 때 비우기(4-CTX) — 선이나 다른 흐름으로 이 노드에 들어올 때 실행 전에 비운다. 시작 노드에는 두지 않는다 */
+  clear?: { keys: string[] } | { scope: 'flow' | 'all'; keep?: string[] };
 }
 
 export interface GEdge { id: string; from: string; port: string; to: string }

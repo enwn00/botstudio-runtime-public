@@ -56,7 +56,7 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
     case 'choice': return c.saveTo ? [{ key: c.saveTo, label: '고른 보기', type: 'choice', options: (c.options || []).map((o: { label: string }) => o.label) }] : [];
     case 'tool': { const p = partById(c.part, bot?.tools); return p ? p.outputs.map((o) => ({ key: o.key, label: o.label, type: o.type })) : []; }
     case 'list': return listVars(listSpec(c, (src) => listColumnsOf(src, bot?.tools)));
-    case 'set': return c.key ? [{ key: c.key, label: '설정한 값', type: 'text' }] : [];
+    case 'set': return [...new Set(setLines(c).flatMap((l) => (l.op === 'set' && l.key ? [l.key] : [])))].map((key) => ({ key, label: '설정한 값', type: 'text' as const }));
     case 'doc': return [{ key: 'rag_answer', label: '문서 답변', type: 'text' }];
     default: return [];
   }
@@ -65,6 +65,11 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
 export const tokensOf = (t: unknown) => [...String(t || '').matchAll(new RegExp(VAR_REF.source, 'g'))].map((m) => m[1]);
 
 export function varsUsed(n: GNode, bot?: Bot): { key: string; where: string }[] {
+  // 들어갈 때 비우기(4-CTX)에 고른 이름 · 남길 이름도 쓰는 곳이다 — 쓰지 않는 변수 지우기가 지우지 않게
+  return [...cfgVarsUsed(n, bot), ...clearNames(clearOf(n.clear), '들어갈 때 비우기')];
+}
+
+function cfgVarsUsed(n: GNode, bot?: Bot): { key: string; where: string }[] {
   const c = n.cfg || {};
   switch (n.type) {
     case 'tool': return Object.entries(c.inputs || {}).filter(([, v]) => v).map(([k, v]) => ({ key: v as string, where: `입력 「${k}」` }));
@@ -96,10 +101,49 @@ export function varsUsed(n: GNode, bot?: Bot): { key: string; where: string }[] 
     case 'chart': return [...(c.source ? [{ key: String(c.source), where: '차트 원본' }] : []), ...[c.title, c.desc, c.emptyText, c.failText].flatMap((t) => tokensOf(t)).map((k) => ({ key: k, where: '문구' }))];
     case 'web': return [...(c.from === 'html' ? [] : tokensOf(c.url).map((k) => ({ key: k, where: '페이지 주소' }))), ...tokensOf(c.title).concat(tokensOf(c.desc)).map((k) => ({ key: k, where: '카드 문구' }))];
     case 'message': case 'end': case 'choice': return tokensOf(c.text).map((k) => ({ key: k, where: '문구' }));
-    case 'set': return tokensOf(c.value).map((k) => ({ key: k, where: '값' }));
+    case 'set': return setLines(c).flatMap((l) => (l.op === 'set' ? tokensOf(l.value).map((k) => ({ key: k, where: '값' })) : clearNames(l, '비우기')));
     default: return [];
   }
 }
+
+/* ── 값 설정 줄 · 비우기(4-CTX) ── */
+/** 비우기 — 고른 이름(keys) 또는 범위(flow: 이 흐름에서 만드는 값, all: 시스템 값 빼고 전부)와 남길 이름 */
+export type ClearSpec = { keys: string[] } | { scope: 'flow' | 'all'; keep: string[] };
+/** 값 설정 한 줄 — 값 넣기 또는 비우기 */
+export type SetLine = { op: 'set'; key: string; value: string } | ({ op: 'clear' } & ClearSpec);
+/** 한 노드의 줄 수 · 비우기 한 줄의 이름 수 상한(설계 서비스 SetRules 와 같은 수) */
+export const SET_LIMITS = { lines: 20, keys: 50 } as const;
+/** 비우기 범위의 이름 — 실행 기록 · 검사 문장에 쓴다 */
+export const CLEAR_SCOPE_NAMES: Record<'keys' | 'flow' | 'all', string> = { keys: '고른 값', flow: '이 흐름 값', all: '시스템 값 빼고 전부' };
+/** 이름을 만드는 노드가 함께 만드는 이름의 끝 — 그 이름을 비우면 같이 비운다(표시명 · 개수 · 예약 칸 · 날짜 · 기간 · 주소 · 인증 · 가린 값) */
+export const DERIVED_SUFFIXES = ['_label', '_count', '_id', '_no', '_iso', '_from_iso', '_to_iso', '_detail', '_zip', '_verified', '_masked'] as const;
+
+const strList = (x: unknown): string[] => (Array.isArray(x) ? x.filter((k): k is string => typeof k === 'string') : []);
+/** 비우기 설정을 읽는다 — 모양이 아니면 null(검사가 따로 알린다) */
+export function clearOf(x: unknown): ClearSpec | null {
+  if (!x || typeof x !== 'object') return null;
+  const o = x as Record<string, unknown>;
+  if (o.scope === 'flow' || o.scope === 'all') return { scope: o.scope, keep: strList(o.keep) };
+  return Array.isArray(o.keys) ? { keys: strList(o.keys) } : null;
+}
+/** 값 설정 노드의 줄 — 옛 모양 { key, value } 는 값 넣기 한 줄로 읽는다(빈 값이면 지금처럼 빈 글자를 넣는다) */
+export function setLines(c: Record<string, unknown>): SetLine[] {
+  if (!Array.isArray(c.lines)) return [{ op: 'set', key: String(c.key ?? ''), value: String(c.value ?? '') }];
+  return c.lines.flatMap((l): SetLine[] => {
+    if (!l || typeof l !== 'object') return [];
+    const o = l as Record<string, unknown>;
+    if (o.op === 'set') return [{ op: 'set', key: String(o.key ?? ''), value: String(o.value ?? '') }];
+    const spec = o.op === 'clear' ? clearOf(o) : null;
+    return spec ? [{ op: 'clear', ...spec }] : [];
+  });
+}
+/** 비우기가 이름으로 고른 것(고른 이름 · 남길 이름) — 쓰는 곳 · 이름 바꾸기가 본다 */
+function clearNames(spec: ClearSpec | null, where: string): { key: string; where: string }[] {
+  if (!spec) return [];
+  return 'keys' in spec ? spec.keys.map((key) => ({ key, where })) : spec.keep.map((key) => ({ key, where: `${where} 남길 이름` }));
+}
+/** 비울 이름에 딸린 이름까지 — 이름마다 DERIVED_SUFFIXES 를 붙인 것 */
+export const withDerived = (keys: Iterable<string>): string[] => [...new Set([...keys].flatMap((k) => [k, ...DERIVED_SUFFIXES.map((x) => k + x)]))];
 
 export function allVars(flow: Flow, bot: Bot | undefined = currentBot()): Record<string, VarInfo> {
   const map: Record<string, VarInfo> = {};

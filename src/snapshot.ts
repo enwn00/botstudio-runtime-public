@@ -92,6 +92,14 @@ const HASH = /^[0-9a-f]{64}$/;
  * 여기서는 설계 서비스보다 엄하지 않게 크기와 모양만 본다(설계 서비스가 받은 릴리스를 여기서 영영 거절하는 일이 없게)
  */
 function nodeCfgErrors(flow: string, n: unknown): string[] {
+  // 값 설정 줄 · 들어갈 때 비우기(4-CTX) — 모양만. 줄 하나하나는 엔진이 읽으며 모르는 줄을 건너뛴다
+  const shape: string[] = [];
+  if (isObject(n) && n.type === 'set' && isObject(n.cfg) && n.cfg.lines !== undefined && !Array.isArray(n.cfg.lines)) shape.push(`흐름 「${flow}」의 값 설정 「${String(n.title ?? n.id)}」: lines 는 배열이어야 합니다.`);
+  if (isObject(n) && n.clear !== undefined && !isObject(n.clear)) shape.push(`흐름 「${flow}」의 노드 「${String(n.title ?? n.id)}」: clear 는 객체여야 합니다.`);
+  return [...shape, ...cfgShapeErrors(flow, n)];
+}
+
+function cfgShapeErrors(flow: string, n: unknown): string[] {
   if (!isObject(n) || (n.type !== 'list' && n.type !== 'web' && n.type !== 'chart') || !isObject(n.cfg)) return [];
   const c = n.cfg, name = `흐름 「${flow}」의 ${n.type === 'web' ? '웹 콘텐츠' : n.type === 'chart' ? '차트' : '목록'} 「${String(n.title ?? n.id)}」`;
   const errors: string[] = [];
