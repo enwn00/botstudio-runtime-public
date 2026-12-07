@@ -1195,6 +1195,12 @@ function askRestart(s: Session, w: StepWait, c: { flow: Flow; intent: string; sh
 /** 고객에게 보이는 흐름 이름 — 고객용 이름이 있으면 그것, 없으면 시나리오 이름(옛 봇은 그대로) */
 export const shownName = (f: Flow): string => f.customerName?.trim() || f.name;
 
+/**
+ * 기다리는 보기와 유사도로 맞는 짧은 대답(물음꼴 아님 · 다듬은 말 10자 이하) — 다른 시나리오의 확신보다 먼저 받아들인다(고칠목록 E-1).
+ * 짧은 말은 인텐트 예시와 우연히 겹치기 쉬워, 버튼에 대한 답을 다른 시나리오의 시작으로 잘못 잡지 않게 한다. 상담사 요청은 그대로 가로챈다
+ */
+const shortReply = (text: string): boolean => { const f = flat(tidy(text).text); return f.length > 0 && f.length <= 10 && !isQuestion(text); };
+
 /** 버튼 보기 유사도(4단계) — 바로 고를 보기 또는 되물을 보기. 없거나 꺼졌으면 null(실행 기록에 이유를 남긴다) */
 async function bySimilarity(s: Session, w: StepWait, text: string): Promise<{ pick: string | null; ask: string[] } | null> {
   const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node);
@@ -1303,7 +1309,7 @@ export async function userText(s: Session, raw: string) {
       const sim = await bySimilarity(s, w, text);
       if (sim?.pick) {
         const q = await classify(text, bot, { docs: false });
-        if (!(q.kind === 'handoff' || (q.kind === 'intent' && q.band === 'ok' && q.flow))) {
+        if (!(q.kind === 'handoff' || (q.kind === 'intent' && q.band === 'ok' && q.flow && !shortReply(text)))) {
           tr(s, '보기', `유사도 → ${sim.pick}`);
           coFill(s, bot, w.flow, w.node, text);
           await choose(s, sim.pick, true); return;
@@ -1322,8 +1328,10 @@ export async function userText(s: Session, raw: string) {
     const sim = await bySimilarity(s, w, text);
     if (sim) {
       const q = await classify(text, bot, { docs: false });
-      if (!(q.kind === 'handoff' || (q.kind === 'intent' && q.band === 'ok' && q.flow))) {
-        if (q.kind === 'intent' && q.flow && await answerBySlot(s, w, q, text)) return;
+      // 고를 보기가 정해진 짧은 대답은 다른 시나리오의 확신보다 먼저(E-1)
+      const shortPick = !!sim.pick && shortReply(text);
+      if (!(q.kind === 'handoff' || (q.kind === 'intent' && q.band === 'ok' && q.flow && !shortPick))) {
+        if (q.kind === 'intent' && q.flow && !shortPick && await answerBySlot(s, w, q, text)) return;
         if (sim.pick) {
           tr(s, '보기', `유사도 → ${sim.pick}`);
           coFill(s, bot, w.flow, w.node, text);

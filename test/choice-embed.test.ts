@@ -138,3 +138,19 @@ test('유사도 — 미리보기 세션을 열 때도 보기 벡터를 미리 �
   const k = service.knowledgeFor(snap());
   assert.equal((await k.matchChoice!('물건 어디쯤 왔어', LABELS.map((label) => ({ label, texts: [label] })))).pick, '배송 조회');
 });
+
+test('유사도로 고를 보기가 정해진 짧은 대답은 다른 시나리오의 확신보다 먼저 받는다(고칠목록 E-1)', async () => {
+  const base = snap();
+  // 「물건 어디쯤 왔어」를 예시로 가진 다른 시나리오 — 고치기 전에는 버튼 대신 이 시나리오로 튀었다
+  const ship = { id: 'f_ship', name: '배송 문의(내부)', kind: '일반', active: true, ver: 1, graph: { nodes: [{ id: 's1', type: 'start', title: '시작', cfg: { intent: '배송 문의' } }, { id: 's2', type: 'message', title: '안내', cfg: { text: '배송 흐름' } }, { id: 's9', type: 'end', title: '끝', cfg: { text: '' } }], edges: [e('se1', 's1', '다음', 's2'), e('se2', 's2', '다음', 's9')] } };
+  const snapshot = { ...base, intents: [...base.intents, { name: '배송 문의', examples: ['물건 어디쯤 왔어', '물건 어디쯤 왔어요'], slots: [], answer: '' }], flows: [...base.flows, ship] } as unknown as Snapshot;
+  const store = new MemoryStore();
+  const knowledge = new KnowledgeService({ store, embedder: new TableEmbedder(), answerer: new ExtractiveAnswerer() });
+  const { app } = await serve(snapshot, store, knowledge);
+  await new Promise((r) => setTimeout(r, 10));
+  const t = await talk(app);
+  await t.say('물건 어디쯤 왔어요');
+  assert.equal(t.botTexts().at(-1), '→ 배송 조회', t.raw());
+  assert.ok(!t.botTexts().includes('배송 흐름'));
+});
+
