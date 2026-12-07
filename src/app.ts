@@ -8,6 +8,7 @@ import { sampleHttp, withBot, toolHttp } from './engine/context.ts';
 import { apiToolOf, mapOutputs, partById, requestTool } from './engine/catalog.ts';
 import { FORM_LIMITS, formSpec } from './engine/form.ts';
 import type { GNode } from './engine/types.ts';
+import { newResumeToken, resumeKey, resumeMatches } from './engine/context.ts';
 import { CODE_DELIVERY, CODE_TTL_MS, IDV_TTL_MS, idvMock, setHashKey, setIdvProvider, setToolHosts } from './engine/context.ts';
 import { IDV_PAGE_TEXT, IdvTxTable, idvPage, idvPageHeaders, newNonce } from './idv-mock.ts';
 import type { Bot } from './engine/types.ts';
@@ -61,6 +62,8 @@ export interface AppOptions {
   notifier?: Notifier;
   /** 휴대폰 본인인증 제공자(IDV_PROVIDER). 기본 mock(시험용 흉내 창) — 다른 값이면 본인인증 항목 · 흉내 창 경로를 쓰지 않는다 */
   idvProvider?: string;
+  /** 새로 고쳐도 대화 이어짐 — 마지막 입력 뒤 몇 시간까지 지난 말을 돌려줄지(세션 정리 SESSION_IDLE_HOURS 와 같게, 꺼져 있으면 24) */
+  resumeHours?: number;
 }
 
 /** 안 쓰는 벡터는 만든 지 이만큼 지난 것만 지운다 — 막 임베딩했지만 릴리스가 아직 저장되지 않은 조각을 지우지 않게 */
@@ -198,7 +201,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics(), idvProvider = 'mock' }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics(), idvProvider = 'mock', resumeHours = 24 }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -638,13 +641,30 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
       const bot = botOf(snapshot);
       const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: await timedTurn(request, () => start(bot, snapshot.intro.use, knowledgeOf(snapshot))) };
+      // 이어 보기 토큰 — 원문은 이 응답에만 싣고, 대화 상태에는 HMAC 만 둔다
+      const resumeToken = newResumeToken();
+      record.state.resume = resumeKey(resumeToken);
       await store.createSession(record);
       const shown = view(bot, record.state);
       noteTurn(request, snapshot.botId, record.state, 0, 0, shown, null, { session: record.id, release: record.release });
       // 알림은 기다리지 않는다(notify.ts) — 고객 주소는 같은 사람의 다시 시작을 가려내는 데만 쓴다
       notifier.sessionStarted({ botId: snapshot.botId, botName: snapshot.name, sessionId: record.id, visitor: request.ip });
       if (shown.handoff) notifier.handedOff({ botId: snapshot.botId, botName: snapshot.name, sessionId: record.id });
-      return reply.code(201).send({ sessionId: record.id, release: record.release, ...shown });
+      return reply.code(201).send({ sessionId: record.id, release: record.release, resumeToken, ...shown });
+    });
+
+    // 새로 고쳐도 대화 이어짐 — 이어 보기 토큰(X-Resume-Token)이 맞을 때만 지난 말을 돌려준다. 틀림 · 없음 · 오래됨은 모두 같은 404
+    v1.get<{ Params: { sessionId: string } }>('/sessions/:sessionId', async (request, reply) => {
+      const gone = () => fail(reply, 404, '대화를 찾을 수 없어요. 새로 시작해 주세요.');
+      const header = request.headers['x-resume-token'];
+      const token = typeof header === 'string' && header.length <= 100 ? header : '';
+      const record = await store.session(request.params.sessionId);
+      if (!record || !resumeMatches(token, record.state.resume)) return gone();
+      const at = record.updatedAt ?? record.createdAt ?? 0;
+      if (Date.now() - at > resumeHours * 3_600_000) return gone();
+      const snapshot = await store.release(record.botId, record.release);
+      if (!snapshot) return gone();
+      return { sessionId: record.id, release: record.release, ...view(botOf(snapshot), record.state, { history: true }) };
     });
 
     v1.post<{ Params: { sessionId: string } }>('/sessions/:sessionId/input', async (request, reply) => {

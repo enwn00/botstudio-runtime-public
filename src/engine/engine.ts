@@ -34,6 +34,8 @@ export interface Msg {
   srcs?: string[];
   tone?: 'warn' | 'err';
   replies?: string[];
+  /** 제안만(4-9) 버튼 노드의 말 — 새로 고친 화면이 지난 말을 그릴 때 알려 준다 */
+  suggest?: true;
   /** 링크 버튼(메시지 노드의 cfg.links — 라벨과 주소에 {변수}를 넣을 수 있다) */
   links?: { label: string; url: string }[];
   flow?: string;
@@ -123,6 +125,8 @@ export interface WebShown {
 }
 
 export interface Session {
+  /** 이어 보기 토큰의 HMAC(새로 고쳐도 대화 이어짐) — 원문은 대화를 시작할 때 화면에만 준다 */
+  resume?: string;
   id: 'test' | 'phone';
   msgs: Msg[];
   vars: Record<string, unknown>;
@@ -313,7 +317,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
     case 'choice': {
       const skip = skipBySet(s, n);
       if (skip) return { port: skip };
-      say(s, 'bot', fill(s, c.text), { via, replies: (c.options || []).map((o: { label: string }) => o.label) });
+      say(s, 'bot', fill(s, c.text), { via, replies: (c.options || []).map((o: { label: string }) => o.label), ...(c.suggest === true ? { suggest: true as const } : {}) });
       s.wait = { type: 'choice', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
     }
     case 'form': {

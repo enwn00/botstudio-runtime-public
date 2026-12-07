@@ -91,7 +91,7 @@ interface IdvView { state: 'ready' | 'open' | 'cancel' | 'fail' | 'done' | 'expi
 /** via · tone · tries 는 미리보기(관리자 테스트 탭)에만 들어간다 */
 export type ViewMessage =
   | { index: number; type: 'user'; text: string }
-  | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; links?: { label: string; url: string }[]; via?: string }
+  | { index: number; type: 'bot'; text: string; source?: string; sources?: string[]; replies?: string[]; stale?: true; suggest?: true; links?: { label: string; url: string }[]; via?: string }
   | { index: number; type: 'notice'; text: string; tone?: 'warn' | 'err' }
   | { index: number; type: 'form'; title: string; desc: string; fields: FieldSpec[]; values: Record<string, string>; errors: Record<string, string>; verify: Record<string, { sent: boolean; ok: boolean; tries?: number; testCode?: string; until?: number; left?: number; wait?: number }>; done: boolean; abandoned: boolean; fixed?: Record<string, boolean>; submitLabel?: string; display?: 'sheet'; open?: 'auto'; steps?: { title: string; desc: string; keys: string[] }[]; step?: number; adjusted?: string[]; formError?: { kind: 'check' | 'system'; text: string }; checking?: boolean; remote?: Record<string, RemoteView>; address?: Record<string, AddressView>; lists?: Record<string, FormListView>; idv?: Record<string, IdvView>; closedBy?: FormClosedBy }
   /**
@@ -308,9 +308,9 @@ async function applyInput(s: Session, input: Input): Promise<void> {
  * 고객 화면이 그릴 메시지. 실행 기록(trace) · 지나간 노드(via) · 넘긴 값 같은 관리 정보는 넣지 않는다.
  * debug(미리보기)이면 관리 정보를 함께 넣는다 — 시나리오를 만든 사람에게 하는 경고도 원문 그대로 보여 준다.
  */
-export function view(bot: Bot, s: Session): View;
+export function view(bot: Bot, s: Session, options?: { history?: boolean }): View;
 export function view(bot: Bot, s: Session, options: { debug: true }): PreviewView;
-export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean } = {}): View | PreviewView {
+export function view(bot: Bot, s: Session, { debug = false, history = false }: { debug?: boolean; history?: boolean } = {}): View | PreviewView {
   return withBot(bot, () => {
     const w = s.wait, messages: ViewMessage[] = [];
     s.msgs.forEach((m, index) => {
@@ -323,7 +323,7 @@ export function view(bot: Bot, s: Session, { debug = false }: { debug?: boolean 
       if (m.who === 'bot') {
         const waitingHere = !!w && w.m === index && (w.type === 'choice' || w.type === 'confirm');
         const source = m.src ? (debug ? m.src : m.src.replace(/ · 근거 점수.*$/, '')) : '';
-        messages.push({ index, type: 'bot', text: m.text || '', ...(source ? { source } : {}), ...(m.srcs?.length ? { sources: m.srcs } : {}), ...(waitingHere && m.replies ? { replies: m.replies } : {}), ...(m.links?.length ? { links: m.links } : {}), ...(debug && m.via ? { via: m.via } : {}) });
+        messages.push({ index, type: 'bot', text: m.text || '', ...(source ? { source } : {}), ...(m.srcs?.length ? { sources: m.srcs } : {}), ...(waitingHere && m.replies ? { replies: m.replies } : history && m.replies?.length ? { replies: m.replies, stale: true as const } : {}), ...(history && m.suggest ? { suggest: true as const } : {}), ...(m.links?.length ? { links: m.links } : {}), ...(debug && m.via ? { via: m.via } : {}) });
         return;
       }
       if (m.who === 'web') {

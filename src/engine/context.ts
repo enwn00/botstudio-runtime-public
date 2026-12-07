@@ -103,6 +103,15 @@ export const sampleHttp: ToolHttp = (req) => sampleApi(req);
 let hashKey = '';
 /** 원문 대신 남길 대조 값을 만들 때 쓰는 열쇠. 서버가 뜰 때 한 번 정한다 */
 export const setHashKey = (key: string) => { hashKey = key; };
+/** 이어 보기 토큰(새로 고쳐도 대화 이어짐) — 대화 상태에는 원문 대신 이 값만 둔다 */
+export const newResumeToken = (): string => randomBytes(32).toString('base64url');
+export const resumeKey = (token: string): string => createHmac('sha256', hashKey).update(`resume:${token}`).digest('hex');
+/** 받은 토큰이 저장한 값과 맞는가 — 시간 일정 비교 */
+export const resumeMatches = (token: string, expected: string | undefined): boolean => {
+  if (!expected || !token) return false;
+  const given = Buffer.from(resumeKey(token)), want = Buffer.from(expected);
+  return given.length === want.length && timingSafeEqual(given, want);
+};
 /**
  * 휴대폰 번호의 대조 값. 인증번호를 보낸 번호와 낸 번호가 같은지 볼 때 쓴다 — 대화 상태에는 번호 원문 대신 이 값만 남는다.
  * 열쇠가 있어야 만들 수 있는 값(HMAC)이라, 저장된 값만으로 번호를 하나씩 넣어 보며 찾아낼 수 없다.

@@ -64,6 +64,14 @@ export const openapi = {
         responses: { 200: json({ type: 'object', required: ['ok'], properties: { ok: { const: true } } }, '받음'), 404: error('거래 · 창 주소 값이 맞지 않음'), 409: error('이미 끝난 거래'), 410: error('10분이 지남'), 422: error('본문 모양이 틀림'), 429: tooMany },
       },
     },
+    '/v1/sessions/{sessionId}': {
+      get: {
+        summary: '대화 이어 보기(새로 고친 뒤)',
+        description: '대화를 시작할 때 받은 resumeToken 이 맞을 때만 지난 말을 돌려준다. 토큰이 틀림 · 없음, 대화 없음, 마지막 입력 뒤 오래됨(SESSION_IDLE_HOURS, 꺼져 있으면 24시간)은 모두 같은 404',
+        parameters: [{ name: 'sessionId', in: 'path', required: true, schema: text }, { name: 'X-Resume-Token', in: 'header', required: true, schema: text }],
+        responses: { 200: json(ref('Resumed'), '지난 말'), 404: error('대화가 없거나 토큰이 맞지 않거나 오래됨'), 429: tooMany },
+      },
+    },
     '/v1/sessions/{sessionId}/input': {
       post: {
         summary: '고객의 입력 한 번',
@@ -176,11 +184,26 @@ export const openapi = {
       },
       Started: {
         type: 'object',
-        required: ['sessionId', 'release', 'messages', 'wait', 'ended', 'closed', 'handoff'],
+        required: ['sessionId', 'release', 'resumeToken', 'messages', 'wait', 'ended', 'closed', 'handoff'],
         additionalProperties: false,
         properties: {
           sessionId: { type: 'string', pattern: '^[0-9a-f]{32}$' },
           release: { type: 'integer', description: '이 대화가 끝까지 쓰는 릴리스' },
+          resumeToken: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$', description: '이 대화만의 이어 보기 토큰. 새로 고친 뒤 GET /v1/sessions/{sessionId} 의 X-Resume-Token 헤더로 보낸다. 서버는 원문을 저장하지 않는다(다시 받을 수 없음)' },
+          messages: { type: 'array', items: ref('Message') },
+          wait: { $ref: '#/components/schemas/View/properties/wait' },
+          ended: { type: 'boolean' },
+          closed: { type: 'boolean' },
+          handoff: { type: 'boolean' },
+        },
+      },
+      Resumed: {
+        type: 'object', description: '새로 고친 화면이 다시 그릴 대화 — 지난 보기 버튼도 replies(stale)로 온다',
+        required: ['sessionId', 'release', 'messages', 'wait', 'ended', 'closed', 'handoff'],
+        additionalProperties: false,
+        properties: {
+          sessionId: { type: 'string', pattern: '^[0-9a-f]{32}$' },
+          release: { type: 'integer' },
           messages: { type: 'array', items: ref('Message') },
           wait: { $ref: '#/components/schemas/View/properties/wait' },
           ended: { type: 'boolean' },
@@ -204,7 +227,9 @@ export const openapi = {
           text,
           source: { ...text, description: '문서로 답했을 때의 대표 근거(「문서 제목 › 소제목」)' },
           sources: { type: 'array', items: text, description: '답이 인용한 근거 전부' },
-          replies: { type: 'array', items: text, description: '고를 보기. 이 메시지가 답을 기다리는 동안에만 있다' },
+          replies: { type: 'array', items: text, description: '고를 보기. 이 메시지가 답을 기다리는 동안에만 있다(이어 보기 GET 에서는 지난 보기도 stale 과 함께 온다)' },
+          stale: { const: true, description: '이어 보기 GET 에서만 — 지난 보기라 누를 수 없음(회색)' },
+          suggest: { const: true, description: '이어 보기 GET 에서만 — 「제안만」 버튼 노드의 말' },
           links: {
             type: 'array', description: '링크 버튼(예: 상품 페이지로 이동). 주소는 http(s) 만',
             items: { type: 'object', required: ['label', 'url'], additionalProperties: false, properties: { label: text, url: { type: 'string', format: 'uri' } } },
