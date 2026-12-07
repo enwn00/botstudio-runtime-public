@@ -592,7 +592,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       const res = s.toolResults.handoff || '연결됨';
       if (res === '연결됨') {
         s.handedOff = true;
-        say(s, 'bot', fill(s, c.message), { via });
+        say(s, 'bot', fill(s, handoffText(c.message)), { via });
         say(s, 'sys', '상담사 연결 · 넘긴 값: ' + (((c.pass || []) as string[]).map((k) => `${k}=${s.vars[k] ?? '(없음)'}`).join(', ') || '없음'));
       }
       return { port: res };
@@ -1191,6 +1191,10 @@ function askRestart(s: Session, w: StepWait, c: { flow: Flow; intent: string; sh
   say(s, 'bot', `${c.shown.map((x) => `「${x}」`).join(' · ')}${euro(last)} 「${shownName(c.flow)}」${eulreul(shownName(c.flow))} 처음부터 다시 볼까요?`, { via: `되물음 · 같은 시나리오 새 조건 #${c.intent}`, replies: RESTART_REPLIES });
   s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1, from: w, go: c.flow.id, restart: true };
 }
+
+/** 상담사 연결 안내 — 노드 문구 → 봇 설정의 상담사 연결 문구 → 일반 문구 차례(고칠목록 E-7) */
+export const HANDOFF_DEFAULT = '상담사에게 연결할게요. 잠시만 기다려 주세요.';
+const handoffText = (message: unknown): string => String(message ?? '').trim() || curBot().handoff?.message.trim() || HANDOFF_DEFAULT;
 
 /** 고객에게 보이는 흐름 이름 — 고객용 이름이 있으면 그것, 없으면 시나리오 이름(옛 봇은 그대로) */
 export const shownName = (f: Flow): string => f.customerName?.trim() || f.name;

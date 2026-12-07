@@ -36,6 +36,8 @@ export interface Snapshot {
   knowledge?: SnapshotKnowledge;
   /** 관리자가 등록한 API 도구. 도구가 들어가기 전에 만든 릴리스에는 없다 */
   tools?: ApiTool[];
+  /** 상담사 연결 문구(고칠목록 E-7) — 상담사 연결 노드의 안내 문구가 비면 쓴다. 넣은 봇만 있다 */
+  handoff?: { message: string };
 }
 
 /** 지식이 없는 릴리스(지식이 들어가기 전에 만든 것)도 같은 모양으로 읽는다 */
@@ -84,6 +86,7 @@ export function snapshotErrors(input: unknown, { preview = false }: { preview?: 
   }
   if (input.knowledge !== undefined) errors.push(...knowledgeErrors(input.knowledge));
   if (input.tools !== undefined) errors.push(...toolErrors(input.tools));
+  if (input.handoff !== undefined && (!isObject(input.handoff) || !isText(input.handoff.message))) errors.push('handoff 의 모양이 맞지 않습니다(message).');
   return errors;
 }
 
@@ -161,7 +164,7 @@ export function toBot(s: Snapshot): Bot {
   return {
     id: s.botId, name: s.name, desc: '', channels: s.channels, created: null,
     intents: s.intents.map((it) => ({ name: it.name, desc: '', examples: it.examples.map((text) => ({ text, trained: true })), slots: it.slots, answer: it.answer || '', ...(it.refuse ? { refuse: true } : {}) })),
-    entities: s.entities, nlu: s.nlu, contexts: [], history: [], evals: [], evalRun: null, tools: s.tools ?? [],
+    entities: s.entities, nlu: s.nlu, contexts: [], history: [], evals: [], evalRun: null, tools: s.tools ?? [], ...(s.handoff?.message.trim() ? { handoff: { message: s.handoff.message.trim() } } : {}),
     flows: s.flows.map((f) => {
       const graph = normalizeGraph(structuredClone(f.graph));
       return { id: f.id, name: f.name, ...(f.customerName ? { customerName: f.customerName } : {}), kind: f.kind, active: f.active ?? true, graph, saved: graph, savedName: f.name, live: { ver: f.ver, graph, at: '' }, updated: '', dirty: false };

@@ -118,6 +118,8 @@ export interface Bot {
   evalRun: EvalResult[] | null;
   /** 관리자가 등록한 API 도구(봇 설정). 정해 둔 예시 도구(PARTS)와 함께 쓴다 */
   tools?: ApiTool[];
+  /** 상담사 연결 문구(봇 설정) — 상담사 연결 노드의 안내 문구가 비면 쓴다 */
+  handoff?: { message: string };
 }
 
 export interface VarInfo {
