@@ -478,6 +478,29 @@ test('말로 고르기 — 항목 값의 일부 낱말 · 다른 글자 칸으�
   assert.equal(listOf(ask.view())!.chosen, null, '물음꼴은 고르지 않는다');
 });
 
+/** 인사 뒤 기다리고, 「지점 보기」 인텐트로 목록 흐름을 시작하는 봇 */
+function byIntent(listCfg: Record<string, unknown>): Snapshot {
+  const snap = snapWith(listCfg, '{picked_name} · {selected_branch}') as unknown as { flows: { id: string; graph: { nodes: { id: string; cfg: Record<string, unknown> }[]; edges: unknown[] } }[]; intents: unknown[]; intro: { use: boolean } };
+  const w = snap.flows.find((f) => f.id === 'f_welcome')!.graph;
+  w.nodes = w.nodes.filter((n) => n.id === 'w1'); w.edges = [];
+  snap.flows.find((f) => f.id === 'f_list')!.graph.nodes.find((n) => n.id === 'l1')!.cfg.intent = '지점 보기';
+  snap.intents = [{ name: '지점 보기', examples: ['지점 보여줘', '지점 목록 보여줘', '지점 알려줘'], slots: [], answer: '' }];
+  return snap as unknown as Snapshot;
+}
+
+test('시작 말로 미리 고르기 — 시작 말에 든 항목 이름이 하나와 맞으면 묻지 않고 그 항목을 고른다', async () => {
+  const pre = await talk((await serve(byIntent(BRANCHES))).app);
+  await pre.say('판교점 지점 보여줘');
+  assert.deepEqual(pre.botTexts().slice(-2), ['말씀하신 「판교점」을 골랐어요.', '판교점 · 2'], pre.raw());
+  assert.equal(listOf(pre.view())!.chosen, 1);
+  const none = await talk((await serve(byIntent(BRANCHES))).app);
+  await none.say('지점 보여줘');
+  assert.equal(none.view().wait?.type, 'list', '이름이 없으면 그대로 고르게 한다');
+  const one = await talk((await serve(byIntent({ ...BRANCHES, rows: BRANCHES.rows.slice(1, 2) }))).app);
+  await one.say('판교점 지점 보여줘');
+  assert.equal(one.view().wait?.type, 'list', '항목이 하나뿐이면 미리 고르지 않는다');
+});
+
 test('말로 고르기 — 누르지 않는 목록은 순서 말을 쓰지 않는다', async () => {
   const t = await talk((await serve(snapWith({ ...BRANCHES, pick: 'link' }, '다음'))).app);
   await t.say('첫 번째');

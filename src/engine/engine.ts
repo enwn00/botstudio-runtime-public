@@ -165,6 +165,11 @@ export interface Session {
    * 거기서 기다리는 것도 시나리오 중간으로 본다(4-8 y3 · y4 — 시작 흐름이라고 새 문의로 보면 같은 인텐트로 되묻는다)
    */
   from?: string;
+  /**
+   * 시나리오(또는 「못 알아들었을 때」 흐름)를 시작하게 한 고객의 말. 그 흐름의 첫 목록에서 말에 든 항목을 미리 고르고,
+   * 「못 알아들었을 때」 흐름에서 시나리오로 넘어갈 때 슬롯을 채우는 데 쓴다
+   */
+  opener?: { text: string; flow: string };
 }
 
 export function newSession(id: Session['id'], version: Session['version'], toolResults: Record<string, string>): Session {
@@ -421,6 +426,20 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       });
       compactRich(s);
       if (spec.pick !== 'next') return { port: '다음' };
+      // 시작 말에 항목 이름이 들어 있으면(「유산균 200개 발주」) 그 항목을 고른 것으로 — 흐름의 첫 목록 한 번만
+      const opener = s.opener?.flow === (s.stack[0]?.flow ?? flow.id) ? s.opener.text : '';
+      delete s.opener;
+      const pre = opener ? openerRow(spec, drawn.rows as Record<string, unknown>[], opener) : null;
+      if (pre) {
+        const m = s.msgs[s.msgs.length - 1], row = drawn.rows[pre.index] as Record<string, string>;
+        m.chosen = pre.index; m.done = true;
+        const picked = pickValues(spec, row);
+        Object.assign(s.vars, picked);
+        const name = String(row[spec.echoField] || pre.index + 1);
+        tr(s, '목록', `시작 말 「${pre.by}」 → ${pre.index + 1}번째 미리 고름`);
+        say(s, 'bot', `말씀하신 「${name}」${eulreul(name)} 골랐어요.`, { via: '목록 · 시작 말로 고름' });
+        return { port: '고름' };
+      }
       s.wait = { type: 'list', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
     }
     case 'chart': {
@@ -615,6 +634,7 @@ async function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: st
   if (yes) {
     const it = bot.intents.find((i) => i.name === w.intent);
     const fl = it && bot.flows.find((f) => f.kind === '일반' && f.active && startIntent(f) === it.name);
+    if (fl) s.opener = { text: w.text, flow: fl.id };
     tr(s, '되물음', `맞다고 답함 → #${w.intent}`);
     // 바로 시작했을 때와 같게, 처음 한 말에서 뽑은 값으로 슬롯을 채운다
     if (it) fillSlots(s, it, extractEntities(w.text, bot.entities));
@@ -622,7 +642,7 @@ async function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: st
     if (it && it.answer) { say(s, 'bot', it.answer, { via: `간편 답변 · #${it.name}` }); return; }
   } else tr(s, '되물음', '아니라고 답함');
   const fb = flowOfKind(bot, '폴백');
-  if (fb) { await run(s, fb.id, startOfFlow(s, fb)); return; }
+  if (fb) { s.opener = { text: w.text, flow: fb.id }; await run(s, fb.id, startOfFlow(s, fb)); return; }
   say(s, 'bot', '다시 한번 말씀해 주세요.');
 }
 
@@ -635,6 +655,7 @@ async function switchFlow(s: Session, bot: Bot, w: { intent: string; text: strin
   s.vars.sys_utterance = w.text;
   if (!it || !fl) { say(s, 'bot', '다시 한번 말씀해 주세요.'); return; }
   fillSlots(s, it, extractEntities(w.text, bot.entities));
+  s.opener = { text: w.text, flow: fl.id };
   await run(s, fl.id, startOfFlow(s, fl));
 }
 
@@ -826,6 +847,19 @@ async function answerBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extr
   coFill(s, curBot(), w.flow, n.id, without(text, c.ents.filter((g) => g.entity === slot.entity && g.value === value).map((g) => g.text)));
   await choose(s, options[index].label, true);
   return true;
+}
+
+/**
+ * 시작 말로 목록 항목 미리 고르기 — 말풍선 칸 값을 말이 통째로 품거나, 낱말이 맞는 항목이 하나일 때. 항목이 하나뿐인 목록은 고르지 않는다
+ * (검색 결과가 하나일 때 그 목록을 보지도 못하고 지나가지 않게)
+ */
+function openerRow(spec: ListSpec, rows: Record<string, unknown>[], opener: string): { index: number; by: string } | null {
+  if (rows.length < 2) return null;
+  const said = tidy(opener).text;
+  const hit = matchOption(rows.map((r) => ({ label: String(r?.[spec.echoField] ?? '') })), said);
+  if (hit) return hit.how === 'many' ? null : { index: hit.index, by: hit.by };
+  const w = rowByWords(said, rows.map((r) => rowTexts(spec, r)));
+  return w && { index: w.index, by: w.by.join(' · ') };
 }
 
 /** 목록 항목을 말로 고를 때 견줄 값 — 이미지 · 링크를 뺀 칸과 코드 값을 바꾼 글자({칸}_label) */
@@ -1076,6 +1110,7 @@ export async function userText(s: Session, raw: string) {
     if (w && s.from === c.flow.id && w.flow !== c.flow.id) {
       tr(s, '나누기', `하던 시나리오 「${c.flow.name}」 · 인사 메뉴에서 다시 말함 → 채운 값으로 다시 시작`);
       abandon(s);
+      s.opener = { text, flow: c.flow.id };
       await run(s, c.flow.id, startOfFlow(s, c.flow)); return;
     }
     const outer = w ? flowById(s.stack[0]?.flow ?? s.from ?? w.flow) : undefined;
@@ -1089,6 +1124,7 @@ export async function userText(s: Session, raw: string) {
     }
     if (w) abandon(s);
     s.stack = [];
+    s.opener = { text, flow: c.flow.id };
     await run(s, c.flow.id, startOfFlow(s, c.flow)); return;
   }
   if (w) {
@@ -1101,7 +1137,7 @@ export async function userText(s: Session, raw: string) {
   // 문서로 답할 수 있었는데 비용 상한에 닿았다 — 「못 알아들었어요」 대신 그 사정을 알린다
   if (c.kind === 'none' && c.limited) { say(s, 'bot', LIMIT_NOTICE[c.limited], { via: '언어 모델 상한' }); return; }
   const fb = flowOfKind(bot, '폴백');
-  if (fb) { s.stack = []; await run(s, fb.id, startOfFlow(s, fb)); return; }
+  if (fb) { s.stack = []; s.opener = { text, flow: fb.id }; await run(s, fb.id, startOfFlow(s, fb)); return; }
   say(s, 'bot', NO_GROUND_REPLY.top, { via: '근거 없음 · 답하지 않음' });
 }
 
