@@ -6,6 +6,7 @@ import type { ClassifyResult, Input, PreviewView } from '../src/conversation.ts'
 import type { Snapshot } from '../src/snapshot.ts';
 import type { TestContext, Turn } from '../src/bot-test.ts';
 import { SECRET, dayAfter, fixture, serve, shownCode } from './helpers.ts';
+import { shownVars } from '../src/engine/engine.ts';
 
 const headers = { 'x-internal-secret': SECRET };
 
@@ -212,4 +213,22 @@ test('봇 테스트 창을 닫으면 미리보기 대화를 지운다', async ()
   assert.equal(after.statusCode, 404);
   assert.equal((await app.inject({ method: 'DELETE', url: `/internal/preview/sessions/${started.sessionId}`, headers })).statusCode, 204, '이미 지운 것을 다시 닫아도 된다');
   assert.equal((await app.inject({ method: 'DELETE', url: `/internal/preview/sessions/${started.sessionId}` })).statusCode, 401, '내부 비밀이 없으면 닫지 못한다');
+});
+
+test('가림 엔터티 값이 든 마지막 발화는 디버그 변수 표 · 시스템 값에서만 ●●●● 로 보인다', async () => {
+  const { app } = await serve();
+  const { send } = await startPreview(app, { snapshot: draft((s) => { (s.entities[0] as { echoHide?: boolean }).echoHide = true; }) });
+  const after = await send({ type: 'text', text: '강남점 예약하고 싶어요' }) as unknown as TestView;
+  assert.equal(after.debug.vars.sys_utterance, '●●●● 예약하고 싶어요');
+  const sys = Object.fromEntries(after.context.system.map((v) => [v.key, v.value]));
+  assert.equal(sys.sys_utterance, '●●●● 예약하고 싶어요');
+  assert.ok(!JSON.stringify(after.debug.trace).includes('강남점'), '실행 기록 줄도 가린다');
+});
+
+test('shownVars — 사본만 가리고 변수 자체는 그대로 둔다', () => {
+  const ents = [{ id: 'order', name: '주문번호', desc: '', type: 'regex', pattern: 'AD\\d+', values: [], echoHide: true }] as unknown as Parameters<typeof shownVars>[1];
+  const vars = { sys_utterance: '주문 AD1001 취소', order_no: 'AD1001' };
+  assert.deepEqual(shownVars(vars, ents), { sys_utterance: '주문 ●●●● 취소', order_no: 'AD1001' });
+  assert.equal(vars.sys_utterance, '주문 AD1001 취소');
+  assert.equal(shownVars(vars, []), vars, '가림 엔터티가 없으면 그대로');
 });

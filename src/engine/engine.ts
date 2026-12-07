@@ -1568,6 +1568,13 @@ export function echoMasked(text: string, entities: Entity[]): string {
   return extractEntities(text, hidden).filter((g) => ids.has(g.entity)).sort((a, b) => b.s - a.s).reduce((t, g) => t.slice(0, g.s) + ECHO_HIDDEN + t.slice(g.e), text);
 }
 
+/** 화면(디버그 변수 표 · 실행 기록)에 보일 변수 사본 — 마지막 발화의 가림 엔터티 값만 ●●●● 로. 변수 자체와 도구에 넘기는 값은 그대로 */
+export function shownVars(vars: Record<string, unknown>, entities: Entity[]): Record<string, unknown> {
+  if (typeof vars.sys_utterance !== 'string') return vars;
+  const masked = echoMasked(vars.sys_utterance, entities);
+  return masked === vars.sys_utterance ? vars : { ...vars, sys_utterance: masked };
+}
+
 /**
  * 저장할 값을 만든다 — stored 는 변수에 들어갈 값(가린 값), raw 는 가리기 전 값(원본을 받는 도구에만 넘긴다), read 는 화면 값으로 바꿔 둘 읽은 값, shown 은 말풍선
  */

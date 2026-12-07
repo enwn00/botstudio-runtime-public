@@ -463,7 +463,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const state = await startPreview(bot, from, toolResults, knowledgeOf(snapshot), body.fetch === false, seeded.seed);
       const record = previews.create(bot, state, snapshot);
       const turn = await turnOf(bot, state, null, knowledgeOf(snapshot), 0);
-      return reply.code(201).send({ sessionId: record.id, ...view(bot, record.state, { debug: true }), turn, context: contextOf(state) });
+      return reply.code(201).send({ sessionId: record.id, ...view(bot, record.state, { debug: true }), turn, context: contextOf(state, bot) });
     });
 
     internal.post<{ Params: { sessionId: string } }>('/preview/sessions/:sessionId/input', async (request, reply) => {
@@ -491,7 +491,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       } finally {
         record.busy = false;
       }
-      return { ...view(record.bot, record.state, { debug: true }), turn, context: contextOf(record.state) };
+      return { ...view(record.bot, record.state, { debug: true }), turn, context: contextOf(record.state, record.bot) };
     });
 
     // 봇 테스트 창을 닫았을 때 — 미리보기 대화를 바로 지운다(없으면 이미 지워진 것이라 그대로 204)
