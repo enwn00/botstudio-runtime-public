@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { fixture, serve, talk } from './helpers.ts';
 import { createHash } from 'node:crypto';
 import type { Snapshot } from '../src/snapshot.ts';
+import { echoMasked } from '../src/engine/engine.ts';
 
 const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
 const msg = (id: string, text: string) => ({ id, type: 'message', title: id, cfg: { text } });
@@ -198,6 +199,32 @@ test('엔터티의 말풍선에서 가림 — 고객이 친 말풍선에서 그 
   const plain = await atForm();
   await plain.t.say('뷰티 광고 대행이고 월 천만 원이요');
   assert.ok(plain.t.view().messages.some((m) => m.type === 'user' && (m as { text: string }).text.includes('월 천만 원')));
+});
+
+test('엔터티의 말풍선에서 가림 — 실행 기록(관리자 디버그 · 미리보기 응답 · 저장된 대화)에도 그 값을 ●●●● 로 남긴다', async () => {
+  const snap = formBot() as unknown as { entities: { id: string; echoHide?: boolean }[] };
+  snap.entities.find((e) => e.id === 'budget_e')!.echoHide = true;
+  const { app, store } = await serve(snap as unknown as Snapshot);
+  const t = await talk(app);
+  await t.say('광고 대행 상담');
+  await t.choose('국내');
+  await t.choose('매출(구매)');
+  await t.say('뷰티 광고 대행이고 월 천만 원이요');
+  const form = t.last();
+  assert.deepEqual(form.type === 'form' && form.values, { industry: 'beauty', budget: '월 1,000만 원' }, '폼 칸 값은 그대로');
+  const state = (await store.session(t.id))!.state;
+  const trace = JSON.stringify(state.trace);
+  assert.ok(!trace.includes('천만') && !trace.includes('1,000만'), trace.slice(-600));
+  assert.ok(trace.includes('●●●●'), trace.slice(-600));
+  assert.ok(trace.includes('beauty'), '가리지 않은 엔터티 값은 그대로');
+  // 고객 말 원문(도구에 넘기는 값)은 그대로
+  assert.equal(state.vars.sys_utterance, '뷰티 광고 대행이고 월 천만 원이요');
+});
+
+test('echoMasked — 가림을 켠 엔터티 자리만 가리고 기본 엔터티(전화 …)는 그대로 둔다', () => {
+  const ents = [{ id: 'order', name: '주문번호', desc: '', type: 'regex', pattern: 'AD\\d+', values: [], echoHide: true }] as unknown as Parameters<typeof echoMasked>[1];
+  assert.equal(echoMasked('010-1234-5678 AD1001', ents), '010-1234-5678 ●●●●');
+  assert.equal(echoMasked('010-1234-5678 AD1001', []), '010-1234-5678 AD1001');
 });
 
 test('폼 칸 채우기 — 이미 든 칸은 덮어쓰지 않고, 휴대폰 인증 칸은 채우지 않는다', async () => {
