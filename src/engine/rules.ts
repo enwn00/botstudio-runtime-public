@@ -205,10 +205,11 @@ export const CHOICE_LIMITS = { syn: 10, synText: 30, desc: 100, skipText: 200 } 
  * 버튼 선택 보기의 말로 고르기 칸(동의어 · 엔터티 값 · 설명 · 대답 표시) 검사. 서버(GraphValidator::choiceErrors)와 같은 문장 — 저장을 막는다.
  * 견줄 때는 띄어쓰기 · 문장부호 · 대소문자를 보지 않는다(실행 서비스가 말과 견주는 꼴과 같게)
  */
-export function choiceCfgErrors(c: { options?: unknown; skipIfSet?: unknown; skipText?: unknown }, T: string, entities: Bot['entities'] = []): string[] {
+export function choiceCfgErrors(c: { options?: unknown; skipIfSet?: unknown; skipText?: unknown; suggest?: unknown }, T: string, entities: Bot['entities'] = []): string[] {
   const out: string[] = [];
   if (c.skipIfSet !== undefined && typeof c.skipIfSet !== 'boolean') out.push(`${T}: 「이미 값이 있으면 묻지 않기」 설정은 켜기 · 끄기만 됩니다`);
   if (c.skipText !== undefined && (typeof c.skipText !== 'string' || c.skipText.length > CHOICE_LIMITS.skipText)) out.push(`${T}: 건너뛸 때 문구는 ${CHOICE_LIMITS.skipText}자까지입니다`);
+  if (c.suggest !== undefined && typeof c.suggest !== 'boolean') out.push(`${T}: 「제안만」 설정은 켜기 · 끄기만 됩니다`);
   const opts = (Array.isArray(c.options) ? c.options : []).filter((o): o is Record<string, unknown> => !!o && typeof o === 'object');
   const flat = (t: unknown) => String(t ?? '').replace(/[\s.,!~…·"'「」()?？]+/g, '').toLowerCase();
   const owner = new Map<string, number>(), clash = new Map<string, Set<number>>();
@@ -342,7 +343,9 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
       case 'choice':
         if (!(c.options || []).length) out.push({ level: 'err', node: n.id, text: `${T}에 보기가 없습니다` });
         choiceCfgErrors(c, T, bot.entities).forEach((text) => out.push({ level: 'err', node: n.id, text }));
-        if (c.elseFirst === true && !edgeFrom(g, n.id, '그 외')) out.push({ level: 'warn', node: n.id, port: '그 외', text: `${T}: 「그 외」 출구가 비어 있어 「못 고른 말은 그 외로」 설정이 쓰이지 않습니다` });
+        // 제안만(4-9) — 못 고른 말은 새 문의로 넘기므로 「그 외 먼저」 · 「그 외」 출구가 쓰이지 않는다
+        if (c.suggest === true && (c.elseFirst === true || edgeFrom(g, n.id, '그 외'))) out.push({ level: 'warn', node: n.id, ...(edgeFrom(g, n.id, '그 외') ? { port: '그 외' } : {}), text: `${T}: 제안만인 노드에서는 「그 외 먼저」가 쓰이지 않습니다` });
+        else if (c.elseFirst === true && !edgeFrom(g, n.id, '그 외')) out.push({ level: 'warn', node: n.id, port: '그 외', text: `${T}: 「그 외」 출구가 비어 있어 「못 고른 말은 그 외로」 설정이 쓰이지 않습니다` });
         // 값이 있으면 건너뛰기 — 이 변수를 미리 채우는 곳(시작 인텐트 슬롯 · 다른 노드 · 모듈 바깥)이 없으면 늘 묻는다
         if (c.skipIfSet === true) {
           const key = String(c.saveTo ?? ''), v = key ? vars[key] : undefined;
