@@ -993,11 +993,19 @@ function openerRow(spec: ListSpec, rows: Record<string, unknown>[], opener: stri
   return w.indexes.length === 1 ? { index: w.indexes[0], by: w.by.join(' · ') } : { many: w.indexes, name: '', words: w.by };
 }
 
-/** 흐름을 시작한 인텐트의 이름 · 예문에 든 낱말 — 시작 말로 목록을 미리 고를 때 이 낱말은 줄을 가르는 데 쓰지 않는다 */
+/**
+ * 흐름을 시작한 인텐트의 흔한 낱말 — 시작 말로 목록을 미리 고를 때 이 낱말은 줄을 가르는 데 쓰지 않는다.
+ * 인텐트 이름의 낱말과, 예문 절반 이상(두 개 이상)에 나오는 낱말만 뺀다. 한두 예문에만 든 낱말(「구글」 · 「앱」)은 줄을 가르는 말일 수 있어 남긴다.
+ */
 function triggerWords(flowId: string): Set<string> {
   const f = flowById(flowId), name = f ? startIntent(f) : '';
   const it = name ? curBot().intents.find((i) => i.name === name) : undefined;
-  return new Set(it ? [it.name, ...it.examples.map((e) => (typeof e === 'string' ? e : e.text))].flatMap(saidWords) : []);
+  if (!it) return new Set();
+  const examples = it.examples.map((e) => new Set(saidWords(typeof e === 'string' ? e : e.text)));
+  const need = Math.max(2, Math.ceil(examples.length / 2));
+  const count = new Map<string, number>();
+  for (const ws of examples) for (const w of ws) count.set(w, (count.get(w) ?? 0) + 1);
+  return new Set([...saidWords(it.name), ...[...count].filter(([, n]) => n >= need).map(([w]) => w)]);
 }
 
 /** 값이 처음 말에서 왔는가 — 처음 말 그대로(sys_utterance)이거나 처음 말 안의 낱말(슬롯 값 「치킨」). 두 글자 이상만 본다(동의어로 바뀐 슬롯 값은 부르는 쪽이 엔터티 대표값으로 본다) */

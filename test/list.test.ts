@@ -584,6 +584,21 @@ test('시작 말로 미리 고르기 — 시나리오를 시작한 인텐트의 
   assert.equal(listOf(named.view())!.chosen, 1, named.raw());
 });
 
+test('시작 말로 미리 고르기 — 예문 한두 개에만 든 낱말(「구글」)은 빼지 않고 줄을 고른다(시연 요청 24 회귀)', async () => {
+  const CAMP = { ...BRANCHES, rows: [{ name: '메타 리타게팅', state: '01' }, { name: '구글 UAC 앱 설치', state: '01' }, { name: '네이버 검색', state: '02' }] };
+  const camp = () => {
+    const snap = byIntent(CAMP) as unknown as { intents: unknown[] };
+    snap.intents = [{ name: '지점 보기', examples: ['구글 앱 설치 캠페인 현황 알려줘', '메타 캠페인 현황 알려줘', '캠페인 현황 보여줘', '캠페인 성과 알려줘'], slots: [], answer: '' }];
+    return snap as unknown as Snapshot;
+  };
+  const t = await talk((await serve(camp())).app);
+  await t.say('구글 앱 설치 캠페인 현황 알려줘');
+  assert.equal(listOf(t.view())!.chosen, 1, t.raw());
+  const general = await talk((await serve(camp())).app);
+  await general.say('캠페인 현황 알려줘');
+  assert.equal(listOf(general.view())!.chosen, null, general.raw());
+});
+
 /** 담당 브랜드 목록(재고 봇과 같은 꼴) — 브랜드 엔터티에는 목록에 없는 「클린하우스」도 있다. withElse 면 목록에 「그 외」 출구를 켜고 이어 둔다 */
 function brands(withElse: boolean): Snapshot {
   const BRANDS = { ...BRANCHES, rows: [{ name: '브릭월드', state: '01' }, { name: '바른식품', state: '01' }], ...(withElse ? { elseExit: true } : {}) };
