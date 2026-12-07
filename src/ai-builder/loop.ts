@@ -62,7 +62,7 @@ const STOP_TEXT: Record<AiStopReason, string> = {
   refusal: '모델이 이 요청을 거절해 멈췄습니다. 이번 차례의 도구는 실행하지 않았습니다.',
   max_tokens: '한 번의 답이 출력 상한에서 잘려 멈췄습니다. 이번 차례의 도구는 실행하지 않았습니다.',
   context_limit: '대화가 모델이 한 번에 읽을 수 있는 양을 넘어 멈췄습니다.',
-  api_error: 'Claude API 오류로 멈췄습니다(다시 시도한 뒤에도 실패).',
+  api_error: '모델 API 오류로 멈췄습니다(다시 시도한 뒤에도 실패).',
   cancelled: '멈췄습니다.',
   error: '알 수 없는 오류로 멈췄습니다.',
 };

@@ -18,6 +18,8 @@ export interface Config {
   sessionSweepMinutes: number;
   /** AI 봇 만들기 실행 기록(에이전트와의 대화)을 남겨 두는 날 수. 지나면 지운다(세션 정리와 같은 간격으로 찾는다) */
   aiBuilderHistoryDays: number;
+  /** AI 봇 만들기 Ollama 모드의 문맥 길이(토큰) — Ollama 기본(4096)으로는 도구 설명 · 봇 읽기 결과가 들어가지 않는다 */
+  aiBuilderOllamaCtx: number;
   /** 봇마다 남길 릴리스 수. 새 릴리스를 받을 때 그보다 오래된 것을 지운다(하던 대화가 묶인 것은 남긴다). 0 이면 지우지 않는다 */
   releaseKeep: number;
   /**
@@ -161,6 +163,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const sessionSweepMinutes = wholeNumber(env, 'SESSION_SWEEP_MINUTES', 10);
   if (sessionSweepMinutes < 1) throw new Error('SESSION_SWEEP_MINUTES 는 1 이상이어야 합니다.');
   const aiBuilderHistoryDays = wholeNumber(env, 'AI_BUILDER_HISTORY_DAYS', 30);
+  const aiBuilderOllamaCtx = wholeNumber(env, 'AI_BUILDER_OLLAMA_CTX', 16_384);
+  if (aiBuilderOllamaCtx < 4096) throw new Error('AI_BUILDER_OLLAMA_CTX 는 4096 이상이어야 합니다.');
   if (aiBuilderHistoryDays < 1) throw new Error('AI_BUILDER_HISTORY_DAYS 는 1 이상이어야 합니다.');
   if (env.LLM_PROVIDER === 'anthropic' && !env.ANTHROPIC_API_KEY) throw new Error('LLM_PROVIDER=anthropic 이면 ANTHROPIC_API_KEY 를 넣어 주세요.');
   if (env.EMBEDDING_PROVIDER === 'voyage' && !env.VOYAGE_API_KEY) throw new Error('EMBEDDING_PROVIDER=voyage 이면 VOYAGE_API_KEY 를 넣어 주세요.');
@@ -184,6 +188,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sessionIdleHours: wholeNumber(env, 'SESSION_IDLE_HOURS', 0),
     sessionSweepMinutes,
     aiBuilderHistoryDays,
+    aiBuilderOllamaCtx,
     releaseKeep: wholeNumber(env, 'RELEASE_KEEP', 5),
     llm: {
       provider: llmProvider,

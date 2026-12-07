@@ -39,6 +39,7 @@ import type { AiRunRecord } from './store/store.ts';
 
 /** 고객에게 내놓는 채널 — 이 채널이 있는 봇만 고객 목록에 보인다 */
 const WEB_CHANNEL = '웹 채팅';
+const OLLAMA_OFF = '이 서비스가 닿는 Ollama 가 꺼져 있습니다. Ollama 를 켜거나 모드를 바꿔 주세요.';
 
 export interface AppOptions {
   store: Store;
@@ -319,6 +320,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const mode = body.mode as AiRunMode;
       const key = aiKeyOf(request);
       if (mode === 'claude' && !key) return fail(reply, 422, 'Claude 모드에는 키(X-AI-Key)가 필요합니다.');
+      if (mode === 'ollama' && !(await probeOllama()).on) return fail(reply, 422, OLLAMA_OFF);
       try {
         const { id } = await aiRuns.start({ botId: body.botId as string, prompt, mode, key: mode === 'claude' ? key : '', agent, materials });
         return reply.code(202).send({ id });
@@ -342,6 +344,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       if (!run) return fail(reply, 404, '없는 실행 기록입니다(30일이 지나 지워졌을 수 있습니다).');
       const key = aiKeyOf(request);
       if (run.state.mode === 'claude' && !key) return fail(reply, 422, 'Claude 모드에는 키(X-AI-Key)가 필요합니다.');
+      if (run.state.mode === 'ollama' && !(await probeOllama()).on) return fail(reply, 422, OLLAMA_OFF);
       try {
         await aiRuns.continue(run.id, { kind: body.kind as 'confirm' | 'message', text, materials, key: run.state.mode === 'claude' ? key : '', agent });
       } catch (e) {
