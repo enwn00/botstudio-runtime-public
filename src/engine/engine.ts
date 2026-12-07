@@ -72,6 +72,8 @@ export interface Msg {
   chosen?: number | null;
   done?: boolean;
   abandoned?: boolean;
+  /** 입력 폼: 닫힌 뒤 이 흐름이 처음부터 다시 돌았다 — 같은 폼을 새로 열 때 이 폼이 낸 값을 칸에 채우지 않는다(도구 오류 뒤 바로 돌아오는 것은 아님) */
+  rerun?: boolean;
   /** 목록: 그린 결과 — 나중에 그래프를 고쳐도 대화 기록이 그때 모습 그대로 보이게 그린 것을 저장한다 */
   list?: { title: string; layout: ListLayout; cols: number; fold: number; pick: ListPick; css: string; scope: string; cards: Rich[][]; names: string[]; links: string[]; compacted?: boolean };
   /** 웹 콘텐츠: 노드가 실행될 때 한 번 가져와 정리한 결과(캐시 없음). 이미지 주소는 원래 주소 — 볼 때 서명한다 */
@@ -364,7 +366,10 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
   const c = n.cfg || {};
   const via = `${flow.name} › ${n.title}`;
   switch (n.type) {
-    case 'start': return { port: '다음' };
+    case 'start':
+      // 흐름이 처음부터 다시 돈다 — 앞서 닫힌 이 흐름의 폼에 표시(같은 폼을 새로 열 때 낸 값을 비우는 기준)
+      for (const x of s.msgs) if (x.who === 'form' && x.flow === flow.id && x.done) x.rerun = true;
+      return { port: '다음' };
     case 'message': {
       // 링크 버튼: http(s) 주소만 남긴다(변수가 비어 주소가 깨지면 버튼을 빼고 말만 한다). 목록 항목 링크 · 웹 콘텐츠 원문 보기와 같은 검사(safeLink)
       const links = (Array.isArray(c.links) ? c.links : [])
@@ -379,7 +384,8 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       s.wait = { type: 'choice', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
     }
     case 'form': {
-      // 같은 폼을 다시 열면 앞에서 이 폼에 낸 값은 채우지 않는다(새로 받는다) — 그 뒤 대화에서 바뀐 값만 미리 채운다
+      // 흐름이 처음부터 다시 돌아 같은 폼을 새로 열면 앞에서 이 폼에 낸 값은 채우지 않는다(새로 받는다) — 그 뒤 대화에서 바뀐 값만 미리 채운다.
+      // 도구 오류 뒤 같은 폼으로 바로 돌아오는 것은 지금처럼 낸 값을 채운다
       const own = typedBefore(s, flow.id, n.id);
       const { values, filled } = prefilled(formSpec(c).fields.filter((f) => !own.has(f.key)), s.vars);
       if (own.size) tr(s, '채움', `같은 폼을 다시 엶 — 앞에서 낸 값(${[...own].join(', ')})은 비워 둠`);
@@ -1344,11 +1350,11 @@ function prefilled(fields: FormField[], vars: Record<string, unknown>): { values
   return { values, filled };
 }
 
-/** 이 대화에서 같은 폼 노드가 앞서 받은 값 가운데 지금 변수에 그대로 남은 항목 키 — 다시 열 때 그 값을 칸에 채우지 않으려는 것 */
+/** 흐름이 다시 돌기 전에 같은 폼 노드가 받은 값 가운데 지금 변수에 그대로 남은 항목 키 — 새로 열 때 그 값을 칸에 채우지 않으려는 것 */
 function typedBefore(s: Session, flowId: string, nodeId: string): Set<string> {
   const keys = new Set<string>();
   for (const x of s.msgs) {
-    if (x.who !== 'form' || x.flow !== flowId || x.node !== nodeId || !x.done || !x.values) continue;
+    if (x.who !== 'form' || x.flow !== flowId || x.node !== nodeId || !x.done || !x.rerun || !x.values) continue;
     for (const [k, v] of Object.entries(x.values)) if (String(v ?? '').trim() && String(s.vars[k] ?? '').trim() === String(v).trim()) keys.add(k);
   }
   return keys;
