@@ -324,7 +324,7 @@ export function defaultCfg(type: NodeType): Cfg {
     case 'message': return { text: '안내 문구를 적어 주세요.' };
     // 새 버튼은 「못 고른 말은 그 외로 먼저」를 켠 채 만든다(옛 노드는 설정이 없어 꺼진 채 — 지금 동작 그대로)
     case 'choice': return { text: '무엇을 도와드릴까요?', options: [{ label: '보기 1' }, { label: '보기 2' }], saveTo: newId('choice_'), elseFirst: true };
-    case 'form': return { title: '정보 입력', desc: '', fields: [{ key: newId('field_'), label: '항목', type: 'text', required: true, visible: null }] };
+    case 'form': return { title: '정보 입력', desc: '', fields: [{ key: newId('field_'), label: '항목', type: 'text', required: true, visible: null }], sayToSubmit: false };
     // 새 목록은 틀(html)을 가진다 — 설정 창에서 원본을 고르면 기본 틀을 채운다. 누른 항목의 값은 picked_{칸} 으로 넘긴다
     case 'list': return { from: 'var', source: '', title: '골라 주세요', layout: 'vertical', cols: 2, max: 0, html: '', css: '', emptyText: '', failText: '', failExit: true, pick: 'next', saveTo: '', as: 'picked', map: [], echo: true };
     case 'condition': return { branches: [{ name: '조건 1', match: 'all', rows: [{ target: '', op: 'eq', value: '' }] }] };

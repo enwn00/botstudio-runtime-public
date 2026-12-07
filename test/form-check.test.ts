@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { FORM_LIMITS, formCfgErrors, formPorts } from '../src/engine/form.ts';
 import { problems } from '../src/engine/rules.ts';
+import { defaultCfg } from '../src/engine/catalog.ts';
 import { sampleApi } from '../src/fetch/sample-api.ts';
 import { setToolHosts, toolHttp } from '../src/engine/context.ts';
 import { setPrivateHosts } from '../src/fetch/safe-fetch.ts';
@@ -210,4 +211,15 @@ test('저장 규칙 · 출구 · 문제 탭 — 경로 꼴 · 받을 변수 이�
   assert.ok(texts({ ...COUPON_CHECK, inputs: { '지점': 'branch' } }, []).includes(`${T}: 제출 시 검증의 필수 입력 「쿠폰 번호」가 연결되지 않았습니다`));
   assert.ok(!texts(COUPON_CHECK, []).some((x) => x.includes('제출 시 검증')), '예시 API 도구는 어느 봇이든 쓸 수 있다');
   assert.ok(texts(COUPON_CHECK, []).some((x) => x.includes('「검증 실패」 출구가 비어 있습니다')), '새 출구도 비면 알린다');
+});
+
+test('말로 보내기를 정하지 않은 폼 — 문제 탭에 경고만(기본 동작은 그대로 꺼짐), 켜거나 끄면 경고가 없다', () => {
+  const bot = toBot(fixture());
+  const flow = (cfg: Record<string, unknown>): Flow => ({ id: 'f1', name: '쿠폰', kind: '시나리오', active: true, graph: { nodes: [{ id: 's', type: 'start', title: '시작', cfg: { intent: '' }, x: 0, y: 0 }, { id: 'f', type: 'form', title: '쿠폰 등록', cfg, x: 0, y: 0 }], edges: [{ id: 'e', from: 's', port: '다음', to: 'f' }] } } as unknown as Flow);
+  const warn = (cfg: Record<string, unknown>) => problems(flow(cfg), bot).filter((p) => p.text.includes('말로 보내기'));
+  const unset = warn({ fields: [field({})] });
+  assert.deepEqual(unset.map((p) => [p.level, p.text]), [['warn', '「쿠폰 등록」: 「말로 보내기」를 정하지 않았습니다. 폼 설정에서 켜거나 꺼 주세요(정하지 않으면 꺼짐 — 고객이 [확인]을 눌러야 보냅니다)']]);
+  assert.deepEqual(warn({ fields: [field({})], sayToSubmit: false }), []);
+  assert.deepEqual(warn({ fields: [field({})], sayToSubmit: true }), []);
+  assert.equal(defaultCfg('form').sayToSubmit, false, '새 폼은 끈 채로 정해 둔다(경고 없음)');
 });
