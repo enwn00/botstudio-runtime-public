@@ -178,6 +178,28 @@ test('폼 칸 채우기 — 말풍선에서 가림 칸은 안내에 값 대신 �
   assert.ok(trace.some((x) => x.kind === '나누기' && x.text.includes('폼 칸 industry=●●●●, budget=●●●●')), JSON.stringify(trace.slice(-3)));
 });
 
+test('엔터티의 말풍선에서 가림 — 고객이 친 말풍선에서 그 값만 가리고, 슬롯 · 폼 칸에는 원래 값을 쓴다(시연 요청 25)', async () => {
+  const snap = formBot() as unknown as { entities: { id: string; echoHide?: boolean }[] };
+  snap.entities.find((e) => e.id === 'budget_e')!.echoHide = true;
+  const { app, store } = await serve(snap as unknown as Snapshot);
+  const t = await talk(app);
+  await t.say('광고 대행 상담');
+  await t.choose('국내');
+  await t.choose('매출(구매)');
+  await t.say('뷰티 광고 대행이고 월 천만 원이요');
+  const mine = t.view().messages.filter((m) => m.type === 'user').map((m) => (m as { text: string }).text);
+  assert.equal(mine.at(-1), '뷰티 광고 대행이고 ●●●●이요', t.raw());
+  const form = t.last();
+  assert.deepEqual(form.type === 'form' && form.values, { industry: 'beauty', budget: '월 1,000만 원' }, t.raw());
+  // 저장된 대화(관리자 대화 기록)에도 가린 말풍선만 남는다
+  const saved = JSON.stringify((await store.session(t.id))!.state.msgs);
+  assert.ok(!saved.includes('천만'), saved.slice(0, 400));
+  // 켜지 않은 엔터티는 그대로
+  const plain = await atForm();
+  await plain.t.say('뷰티 광고 대행이고 월 천만 원이요');
+  assert.ok(plain.t.view().messages.some((m) => m.type === 'user' && (m as { text: string }).text.includes('월 천만 원')));
+});
+
 test('폼 칸 채우기 — 이미 든 칸은 덮어쓰지 않고, 휴대폰 인증 칸은 채우지 않는다', async () => {
   const { t } = await atForm();
   await t.say('뷰티 광고 대행 맡기고 싶어요');

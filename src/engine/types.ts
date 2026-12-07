@@ -53,8 +53,8 @@ export interface Example { text: string; trained: boolean }
 export interface Slot { name: string; entity: string }
 /** answer 는 간편 답변: 연결된 시나리오가 없을 때 이 말로 바로 답한다 */
 export interface Intent { name: string; desc: string; examples: Example[]; slots: Slot[]; answer: string }
-/** 엔터티 — 목록(대표값 + 동의어)이거나 정규식 */
-export interface Entity { id: string; name: string; desc: string; type: 'list' | 'regex'; values: { value: string; synonyms: string[] }[]; pattern: string }
+/** 엔터티 — 목록(대표값 + 동의어)이거나 정규식. echoHide 면 고객이 친 말풍선에서 이 엔터티 값을 가린다(값은 그대로 쓴다) */
+export interface Entity { id: string; name: string; desc: string; type: 'list' | 'regex'; values: { value: string; synonyms: string[] }[]; pattern: string; echoHide?: boolean }
 /** 확신 기준(ok) · 되묻기 기준(ask) · 마지막 학습 시각 */
 export interface Nlu { ok: number; ask: number; trainedAt?: string }
 export interface ContextDef { name: string; desc: string; group: string }

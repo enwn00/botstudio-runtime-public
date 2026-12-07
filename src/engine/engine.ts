@@ -21,7 +21,7 @@ import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
 import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readPeriod, readTime } from './when.ts';
-import type { Bot, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
+import type { Bot, Entity, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
 
 /** 검증 상태 — 업무 실패 횟수(tries) · 부른 횟수(calls) · 지금 보일 실패 문구(error: 업무 실패 check · 시스템 오류 system) */
 export interface CheckState { tries: number; calls: number; error?: { kind: 'check' | 'system'; text: string } }
@@ -1183,7 +1183,7 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
 
 export async function userText(s: Session, raw: string) {
   const text = String(raw).trim(); if (!text) return;
-  say(s, 'me', text);
+  say(s, 'me', echoMasked(text, curBot().entities));
   s.vars.sys_utterance = text;
   delete s.vars.sys_doc_query; // 지난 입력에서 다시 쓴 검색어는 버린다
   const bot = curBot();
@@ -1510,6 +1510,13 @@ async function fieldsChecked(s: Session, m: Msg, fields: FormField[], vis: FormF
 
 /** 말풍선에서 가린 값 자리 — 값 길이를 드러내지 않게 늘 같은 네 글자 */
 export const ECHO_HIDDEN = '●●●●';
+
+/** 고객 말풍선 — 「말풍선에서 가림」을 켠 엔터티 값(매체 코드 · 휴대폰 뒤 4자리)은 가림 표시로. 나누기 · 슬롯에는 원문을 쓴다 */
+export function echoMasked(text: string, entities: Entity[]): string {
+  const hidden = entities.filter((e) => e.echoHide);
+  if (!hidden.length) return text;
+  return extractEntities(text, hidden).sort((a, b) => b.s - a.s).reduce((t, g) => t.slice(0, g.s) + ECHO_HIDDEN + t.slice(g.e), text);
+}
 
 /**
  * 저장할 값을 만든다 — stored 는 변수에 들어갈 값(가린 값), raw 는 가리기 전 값(원본을 받는 도구에만 넘긴다), read 는 화면 값으로 바꿔 둘 읽은 값, shown 은 말풍선
