@@ -178,6 +178,16 @@ export function exitAnswer(text: string): boolean {
   return /^(그냥|이제|저)?(안할(래요|게요|래|게)|안해요|그만(할래요|할게요|둘래요|둘게요|할래|할게|하기|요)?|취소(할래요|할게요|해주세요|해줘요|해줘|요)?|나갈(래요|게요)|나가기|나갈래|안하고싶어요)$/.test(f);
 }
 
+/**
+ * 버튼 · 목록 대기에서 그만두는 말 — 폼의 그만두는 말(exitAnswer)과 「아니요」 같은 짧은 거절, 「처음으로」.
+ * 말 전체가 이 꼴일 때만(「아니요 환불이요」처럼 다른 말이 붙으면 아니다)
+ */
+export function leaveAnswer(text: string): boolean {
+  const f = flat(String(text).replace(/[.,!?~…]/g, ''));
+  if (!f || f.length > 16) return false;
+  return exitAnswer(text) || shortAnswer(text) === 'no' || /^(그냥|이제)?처음(으로|부터)(돌아갈(래요|게요)|갈(래요|게요)|가기|가주세요|해주세요|요)?$/.test(f);
+}
+
 /** 물음꼴 — 물음표, 또는 「나요 · 까요 · 인가요 · 뭐예요 · 얼마」로 끝남. 「그 외 먼저」가 켜져 있어도 물음꼴은 지금처럼 답한다 */
 export const isQuestion = (text: string): boolean => {
   const t = String(text).trim();

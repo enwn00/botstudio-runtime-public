@@ -14,7 +14,7 @@ import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
 import { branchTrue, classify, clearOf, CLEAR_SCOPE_NAMES, setLines, varsProduced, withDerived, type Branch, type ClearSpec, type Classified } from './rules.ts';
-import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, rowsByWords, saidWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
+import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, leaveAnswer, rowsByWords, saidWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
@@ -873,6 +873,8 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       const o = options.find((x) => x.answer === short);
       if (o) { tr(s, '보기', `대답 말 「${text}」 → ${o.label}`); await choose(s, o.label, true); return true; }
     }
+    // 그만두는 말(「아니요 · 그만할게요 · 처음으로」) — 폼의 [나가기]와 같은 규칙. 보기와 맞는 말 · 대답 표시가 먼저고(「처음으로」는 순서 말 「처음」보다 먼저), 제안 버튼은 아래 끝맺음 그대로
+    if (n.cfg.suggest !== true && leaveAnswer(text)) return leaveStep(s, w, text);
     const k = ordinal(said.text, labels.some((l) => /^\d+$/.test(flat(l))));
     if (k != null) {
       const j = ordinalIndex(k, options.length);
@@ -921,6 +923,8 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       say(s, 'bot', same ? `「${name}」${iga(name)} 목록에 ${hit.indexes.length}건 있어요. 위 목록에서 맞는 줄을 눌러 골라 주세요.` : `말씀하신 것과 맞는 줄이 ${hit.indexes.length}건이에요. 위 목록에서 맞는 줄을 눌러 골라 주세요.`, { via: '목록 · 여러 줄과 맞음' });
       return true;
     }
+    // 그만두는 말 — 목록에는 나가는 출구가 없으니 하던 단계를 멈추고 [처음으로] 안내(「처음으로」는 순서 말 「처음」보다 먼저)
+    if (leaveAnswer(text)) return leaveStep(s, w, text);
     const k = hit ? null : ordinal(said.text, names.some((x) => /^\d+$/.test(flat(x.label))));
     if (k != null) {
       const j = ordinalIndex(k, rows.length);
@@ -977,6 +981,23 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
   // 입력 폼 — 짧은 대답만 문서로 보내지 않고 하던 단계로(폼 칸 채우기는 4-8-b)
   if (short) { tr(s, '폼', `짧은 대답 「${text}」 → 하던 단계로`); resumePending(s); return true; }
   return false;
+}
+
+const LEAVE_REPLY = '진행하던 단계를 멈췄어요. 다른 문의를 말씀해 주시거나, 처음부터 하시려면 [처음으로]를 눌러 주세요.';
+
+/** 버튼 · 목록 대기에서 그만두는 말 — 나가는 보기(「아니요 · 그만 · 처음으로」 꼴의 보기)가 있으면 그 보기, 없으면 기다림을 버리고 안내 */
+async function leaveStep(s: Session, w: StepWait, text: string): Promise<boolean> {
+  if (w.type === 'choice') {
+    const n = gOf(s, flowById(w.flow)!).nodes.find((x) => x.id === w.node);
+    const options: ChoiceOption[] = (n?.cfg.options || []).filter((o: ChoiceOption) => o && String(o.label ?? '').trim());
+    // 「아니오」처럼 대답 표시 없이 거절을 뜻하는 보기 — 짧은 거절이면 그 보기를 고른다
+    const out = options.find((o) => leaveAnswer(o.label) || (shortAnswer(text) === 'no' && /^아니|^아뇨/.test(flat(o.label))));
+    if (out) { tr(s, '보기', `그만두는 말 「${text}」 → 나가는 보기 ${out.label}`); await choose(s, out.label, true); return true; }
+  }
+  tr(s, w.type === 'list' ? '목록' : '보기', `그만두는 말 「${text}」 → 나가는 길이 없어 하던 단계를 멈춤`);
+  abandon(s);
+  say(s, 'bot', LEAVE_REPLY, { via: '그만두는 말 · 하던 단계 멈춤' });
+  return true;
 }
 
 /**
