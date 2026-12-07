@@ -135,5 +135,8 @@ test('휴대폰 · 사업자등록번호는 더 긴 숫자의 일부를 잡지 �
   const ids = (t: string) => extractEntities(t, []).filter((g) => g.entity === 'sys.bizno' || g.entity === 'sys.phone').map((g) => g.entity);
   assert.deepEqual(ids('주문번호 2026120300101'), []);
   assert.deepEqual(ids('01012345678901'), []);
+  // 영문이 붙은 주문번호(M2612070001 · 2612070001A · A01012345678)도 한 덩어리 ID 로 본다
+  assert.deepEqual(ids('주문 M2612070001 · 2612070001A · A01012345678'), []);
+  assert.deepEqual(ids('번호는1234567890 이에요'), ['sys.bizno'], '한글이 붙은 것은 그대로 잡는다');
   assert.deepEqual(ids('123-45-67890 · 010-1234-5678'), ['sys.bizno', 'sys.phone']);
 });

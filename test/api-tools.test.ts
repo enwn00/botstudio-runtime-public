@@ -229,6 +229,10 @@ test('도구 입력 — 긴 숫자 ID 는 사업자등록번호 · 휴대폰 번
   await t.send({ type: 'form', values: { product_query: '코트 2026120300101 01012345678901' } });
   assert.equal(lastQuery, '코트 2026120300101 01012345678901');
   lastQuery = '';
+  const alpha = await openSearch();
+  await alpha.send({ type: 'form', values: { product_query: '코트 M2612070001' } });
+  assert.equal(lastQuery, '코트 M2612070001', '영문 앞글자 + 숫자 주문번호도 가리지 않는다');
+  lastQuery = '';
   const again = await openSearch();
   await again.send({ type: 'form', values: { product_query: '코트 123-45-67890' } });
   assert.equal(lastQuery, '코트 [사업자등록번호]', '10자리 사업자등록번호는 그대로 가린다');
