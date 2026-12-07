@@ -1188,9 +1188,12 @@ function slotConflict(s: Session, bot: Bot, flowId: string, ents: Found[]): { fl
 /** 하던 시나리오를 새 조건으로 처음부터 다시 볼지 묻는다 — 네면 그 인텐트 슬롯을 비우고 이번 말로 다시 시작한다 */
 function askRestart(s: Session, w: StepWait, c: { flow: Flow; intent: string; shown: string[] }, text: string) {
   const last = c.shown[c.shown.length - 1];
-  say(s, 'bot', `${c.shown.map((x) => `「${x}」`).join(' · ')}${euro(last)} 「${c.flow.name}」${eulreul(c.flow.name)} 처음부터 다시 볼까요?`, { via: `되물음 · 같은 시나리오 새 조건 #${c.intent}`, replies: RESTART_REPLIES });
+  say(s, 'bot', `${c.shown.map((x) => `「${x}」`).join(' · ')}${euro(last)} 「${shownName(c.flow)}」${eulreul(shownName(c.flow))} 처음부터 다시 볼까요?`, { via: `되물음 · 같은 시나리오 새 조건 #${c.intent}`, replies: RESTART_REPLIES });
   s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1, from: w, go: c.flow.id, restart: true };
 }
+
+/** 고객에게 보이는 흐름 이름 — 고객용 이름이 있으면 그것, 없으면 시나리오 이름(옛 봇은 그대로) */
+export const shownName = (f: Flow): string => f.customerName?.trim() || f.name;
 
 /** 버튼 보기 유사도(4단계) — 바로 고를 보기 또는 되물을 보기. 없거나 꺼졌으면 null(실행 기록에 이유를 남긴다) */
 async function bySimilarity(s: Session, w: StepWait, text: string): Promise<{ pick: string | null; ask: string[] } | null> {
@@ -1414,12 +1417,12 @@ export async function userText(s: Session, raw: string) {
         askRestart(s, w, { flow: c.flow, intent: c.intent, shown: slotEnts.map((x) => hideEntity(x.entity, x.value)) }, text);
         return;
       }
-      say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return;
+      say(s, 'bot', `지금 「${shownName(c.flow)}」${eulreul(shownName(c.flow))} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return;
     }
     // 시나리오 도중 다른 시나리오의 말 — 하던 것(입력한 값 · 모듈 안의 자리)을 말없이 버리지 않고, 넘어갈지 먼저 묻는다
     if (w && midScenario) {
       const cur = outer ?? flowById(w.flow)!;
-      say(s, 'bot', `하시던 「${cur.name}」${eunneun(cur.name)} 그만두고 「${c.flow.name}」${euro(c.flow.name)} 넘어갈까요?`, { via: `되물음 · 다른 시나리오 #${c.intent}`, replies: SWITCH_REPLIES });
+      say(s, 'bot', `하시던 「${shownName(cur)}」${eunneun(shownName(cur))} 그만두고 「${shownName(c.flow)}」${euro(shownName(c.flow))} 넘어갈까요?`, { via: `되물음 · 다른 시나리오 #${c.intent}`, replies: SWITCH_REPLIES });
       s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1, from: w, go: c.flow.id };
       return;
     }

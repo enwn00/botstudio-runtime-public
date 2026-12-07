@@ -31,7 +31,7 @@ export interface Snapshot {
   intents: { name: string; examples: string[]; slots: Slot[]; answer: string }[];
   entities: Entity[];
   /** 켜져 있고 공개된 흐름(모듈 포함)의 운영 그래프. 미리보기 스냅샷에는 초안 그래프와 켜짐 여부(active)가 들어 있다 */
-  flows: { id: string; name: string; kind: FlowKind; ver: number; graph: Graph; active?: boolean }[];
+  flows: { id: string; name: string; /** 고객용 이름 — 흐름 전환 확인 질문에 보이는 이름(없거나 비면 name) */ customerName?: string | null; kind: FlowKind; ver: number; graph: Graph; active?: boolean }[];
   /** 지식 문서. 지식이 들어가기 전에 만든 릴리스에는 없다(그때는 문서가 없는 것으로 본다) */
   knowledge?: SnapshotKnowledge;
   /** 관리자가 등록한 API 도구. 도구가 들어가기 전에 만든 릴리스에는 없다 */
@@ -72,6 +72,7 @@ export function snapshotErrors(input: unknown, { preview = false }: { preview?: 
     const ids = new Set<string>();
     input.flows.forEach((f, i) => {
       if (!isObject(f) || !isText(f.id) || !isText(f.name) || !FLOW_KINDS.includes(f.kind as FlowKind) || !Number.isInteger(f.ver)) { errors.push(`flows[${i}] 의 모양이 맞지 않습니다(id · name · kind · ver).`); return; }
+      if (f.customerName !== undefined && f.customerName !== null && !isText(f.customerName)) errors.push(`흐름 「${f.name}」의 customerName(고객용 이름)은 글자여야 합니다.`);
       if (ids.has(f.id)) errors.push(`흐름 id 가 겹칩니다: ${f.id}`);
       ids.add(f.id);
       const g = f.graph;
@@ -162,7 +163,7 @@ export function toBot(s: Snapshot): Bot {
     entities: s.entities, nlu: s.nlu, contexts: [], history: [], evals: [], evalRun: null, tools: s.tools ?? [],
     flows: s.flows.map((f) => {
       const graph = normalizeGraph(structuredClone(f.graph));
-      return { id: f.id, name: f.name, kind: f.kind, active: f.active ?? true, graph, saved: graph, savedName: f.name, live: { ver: f.ver, graph, at: '' }, updated: '', dirty: false };
+      return { id: f.id, name: f.name, ...(f.customerName ? { customerName: f.customerName } : {}), kind: f.kind, active: f.active ?? true, graph, saved: graph, savedName: f.name, live: { ver: f.ver, graph, at: '' }, updated: '', dirty: false };
     }),
   };
 }

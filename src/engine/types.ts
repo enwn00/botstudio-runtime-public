@@ -33,6 +33,8 @@ export interface LiveVersion { ver: number; graph: Graph; at: string }
 export interface Flow {
   id: string;
   name: string;
+  /** 고객용 이름 — 흐름 전환 확인 질문에 고객에게 보이는 이름(없거나 비면 name) */
+  customerName?: string | null;
   kind: FlowKind;
   active: boolean;
   /** 보관함 — 목록 · 손볼 곳에서 빼고 늘 꺼 둔다. 지우지 않으므로 [복원]으로 되돌린다(없으면 보관 안 함) */

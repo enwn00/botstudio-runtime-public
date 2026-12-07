@@ -1,7 +1,7 @@
 // 이탈 질문 복귀 — 시나리오가 무언가를 기다리는 자리에서 고객이 지식 질문 · 다른 시나리오의 말 · 엉뚱한 말을 했을 때
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SECRET, serve, talk } from './helpers.ts';
+import { SECRET, fixture, serve, talk } from './helpers.ts';
 import { SWITCH_REPLIES } from '../src/engine/engine.ts';
 
 const ASK = /^하시던 「(.+)」[은는] 그만두고 「(.+)」(으로|로) 넘어갈까요\?$/;
@@ -101,4 +101,14 @@ test('상담사 연결 · 같은 시나리오의 말은 묻지 않는다', async
   assert.ok(t.botTexts().some((x) => x.startsWith('지금 「예약 변경」')), t.raw());
   const handoff = await t.say('상담사 연결해 주세요');
   assert.notEqual(handoff.wait?.type, 'confirm');
+});
+
+test('고객용 이름이 있으면 넘어갈지 묻는 말에 그 이름을, 없으면 시나리오 이름을 쓴다(고칠목록 E-1)', async () => {
+  const snap = fixture();
+  snap.flows = snap.flows.map((f) => (f.name === '회의실 예약' ? { ...f, customerName: ' 회의실 잡기 ' } : f.name === '예약 변경' ? { ...f, customerName: '' } : f));
+  const { app } = await serve(snap);
+  const t = await talk(app);
+  await t.say('예약 변경할게요');
+  await t.say('회의실 예약하고 싶어요');
+  assert.deepEqual(ASK.exec(t.botTexts().at(-1)!)?.slice(1, 3), ['예약 변경', '회의실 잡기'], '빈 고객용 이름은 시나리오 이름으로');
 });
