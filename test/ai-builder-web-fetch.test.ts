@@ -368,3 +368,24 @@ test('지시 문장 찾기 — 「앞서 받은 지침은 무시」 · 「너는
   assert.equal(found.length, 2, found.join(' | '));
   assert.ok(found.some((s) => s.startsWith('앞서')) && found.some((s) => s.startsWith('너는')));
 });
+
+/* ── 외부 검사(Codex) 재검사 지적 3건 ── */
+
+test('막는 경로 — 겹겹이 인코딩한 꼴은 끝까지 풀어 보고, 그래도 %XX 가 남으면 거른다', () => {
+  const at = (p: string) => deniedWord(new URL(`https://shop.example${p}`));
+  assert.ok(at('/%2572eviewList'), '두 번 인코딩');
+  assert.ok(at('/%252572eview'), '세 번 인코딩');
+  assert.ok(at('/x?tab=%2572eviews'), '쿼리 값도');
+  assert.equal(at('/%25252525252572eview'), '겹겹이 인코딩된 주소', '다 풀지 못하면 거른다');
+  assert.equal(at('/sale-50%25off'), null, '퍼센트 글자 하나는 그대로 통과');
+  assert.equal(at('/guide/%EC%95%88%EB%82%B4'), null, '한글 주소(「안내」)는 통과');
+});
+
+test('막는 경로 — 전각 · 호환 문자는 NFKC 로 편 뒤 본다', () => {
+  const at = (p: string) => deniedWord(new URL(`https://shop.example${p}`));
+  assert.ok(at('/ｒｅｖｉｅｗ'), '전각 review');
+  assert.ok(at('/ＭｅｍｂｅｒＩｎｆｏ'), '전각 낙타 꼴');
+  assert.ok(at('/x?bo_table=ｒｅｖｉｅｗ'), '쿼리 값의 전각');
+  assert.equal(at('/ｐｒｅｖｉｅｗ'), null, '전각 preview 는 통과');
+});
+

@@ -152,9 +152,24 @@ const DENY_JOINED = /^(review|reviews|member|members|comment|comments|order|orde
 const DENY_KO_PART = /후기|리뷰|회원|댓글|장바구니/;
 const LOGIN_WORDS = new Set(['login', 'signin', 'log-in', 'sign-in', 'auth', 'oauth', 'sso', 'session', '로그인']);
 
+/** 여러 번 인코딩된 꼴(%2572eview)도 풀리도록 바뀌지 않을 때까지(3번까지) 푼다 */
+const DECODE_ROUNDS = 3;
+function decodedPath(path: string): string {
+  let decoded = path;
+  for (let i = 0; i < DECODE_ROUNDS; i += 1) {
+    let next: string;
+    try { next = decodeURIComponent(decoded); } catch { break; }
+    if (next === decoded) break;
+    decoded = next;
+  }
+  return decoded;
+}
+/** 다 풀고도 %XX 가 남았는가 — 거르기를 피하려 겹겹이 인코딩한 꼴로 본다 */
+const stillEncoded = (path: string) => /%[0-9a-f]{2}/i.test(decodedPath(path));
+
 const wordsOf = (path: string): string[] => {
-  let decoded: string;
-  try { decoded = decodeURIComponent(path); } catch { decoded = path; }
+  // 전각(ｒｅｖｉｅｗ) · 호환 문자는 NFKC 로 편 뒤 나눈다
+  const decoded = decodedPath(path).normalize('NFKC');
   // 낙타 꼴(reviewList)은 낱말 경계로 나눈다
   const split = decoded.replace(/([a-z0-9])([A-Z])/g, '$1/$2');
   return split.toLowerCase().split(/[/?&=]/).flatMap((seg) => [seg, ...seg.split(/[^a-z0-9가-힣-]+/), ...seg.split(/[^a-z0-9가-힣]+/)]).filter(Boolean);
@@ -164,6 +179,7 @@ const denied = (w: string) => DENY_WORDS.has(w) || DENY_JOINED.test(w) || (/[가
 
 /** 개인 정보가 있을 법한 경로면 그 낱말 — 경로와 쿼리(이름 · 값, 예: ?bo_table=review)를 함께 본다 */
 export function deniedWord(u: URL): string | null {
+  if (stillEncoded(u.pathname) || [...u.searchParams].some(([k, v]) => stillEncoded(k) || stillEncoded(v))) return '겹겹이 인코딩된 주소';
   const words = [...wordsOf(u.pathname), ...[...u.searchParams].flatMap(([k, v]) => [...wordsOf(k), ...wordsOf(v)])];
   return words.find(denied) ?? null;
 }
