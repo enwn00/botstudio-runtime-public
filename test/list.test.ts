@@ -478,6 +478,21 @@ test('말로 고르기 — 항목 값의 일부 낱말 · 다른 글자 칸으�
   assert.equal(listOf(ask.view())!.chosen, null, '물음꼴은 고르지 않는다');
 });
 
+test('말로 고르기 — 이름의 일부(「통닭이요」) · 엔터티 동의어(「테헤란로점」)로도 맞는 항목이 하나면 고른다(시연 요청 17)', async () => {
+  const after = '{picked_name} · {selected_branch}';
+  const SHOPS = { ...BRANCHES, rows: [{ name: '바삭통닭', state: '01' }, { name: '양념치킨', state: '01' }, { name: '후라이드 세트', state: '01' }] };
+  const part = await talk((await serve(snapWith(SHOPS, after))).app);
+  await part.say('통닭이요');
+  assert.equal(part.botTexts().at(-1), '바삭통닭 · 1', part.raw());
+  const josa = await talk((await serve(snapWith(SHOPS, after))).app);
+  await josa.say('통닭으로 할게요');
+  assert.equal(josa.botTexts().at(-1), '바삭통닭 · 1', josa.raw());
+  // 지점 엔터티의 동의어 「테헤란로점」 → 대표값 「강남점」 줄
+  const syn = await talk((await serve(snapWith(BRANCHES, after))).app);
+  await syn.say('테헤란로점이요');
+  assert.equal(syn.botTexts().at(-1), '강남점 · 1', syn.raw());
+});
+
 test('말로 고르기 — 같은 이름이 여러 줄이면 까닭을 말하고 눌러 고르게 한다(QA T7)', async () => {
   const after = '{picked_name} · {selected_branch}';
   const TWINS = { ...BRANCHES, fields: [...BRANCHES.fields, { key: 'owner', label: '받는 분', type: 'text' }],

@@ -819,7 +819,11 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
     const rows = m.items as Record<string, unknown>[];
     // 항목 이름 — 말풍선에 쓸 칸(echoField) 값. 정확 일치 · 품기(맞는 항목이 하나일 때만)
     const names: ChoiceOption[] = rows.map((r) => ({ label: String(r?.[spec.echoField] ?? '') }));
-    const found = matchOption(names, said.text);
+    const texts = rows.map((r) => rowTexts(spec, r));
+    // 목록 엔터티의 동의어는 대표값으로 바꿔 견준다(「테헤란로점」 → 「강남점」) — 대표값이 항목 값에 있을 때만
+    const heard = bySynonyms(said.text, bot, texts);
+    if (heard !== said.text) tr(s, '목록', `동의어를 대표값으로 → 「${heard}」`);
+    const found = matchOption(names, heard);
     // 정확히 같은 이름이 여러 줄이면(「판교점」 둘) 첫 줄로 고르지 않고 여러 줄과 맞은 것으로 본다
     const twins = found && found.how !== 'many' ? names.flatMap((x, i) => (flat(x.label) === flat(names[found.index].label) ? [i] : [])) : [];
     const hit: typeof found = twins.length > 1 ? { how: 'many', indexes: twins } : found;
@@ -841,7 +845,7 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
     }
     if (short) { tr(s, '목록', `짧은 대답 「${text}」 → 하던 단계로`); resumePending(s); return true; }
     // 항목 값의 일부 — 글자 칸 여러 개의 낱말과 견줘 맞는 항목이 하나면 고른다(물음꼴은 새 문의로)
-    const byWords = hit || isQuestion(text) ? null : rowsByWords(said.text, rows.map((r) => rowTexts(spec, r)));
+    const byWords = hit || isQuestion(text) ? null : rowsByWords(heard, texts);
     if (byWords?.indexes.length === 1) { const i = byWords.indexes[0]; tr(s, '목록', `항목 낱말 「${byWords.by.join(' · ')}」 → ${i + 1}번째`); await pickItem(s, w.m, i, true); return true; }
     if (byWords?.every) {
       // 같은 낱말이 여러 줄에 똑같이 맞음(같은 이름 두 줄) — 말로는 못 고르니 까닭을 말하고 눌러 고르게 한다
@@ -915,6 +919,15 @@ function openerRow(spec: ListSpec, rows: Record<string, unknown>[], opener: stri
 function rowTexts(spec: ListSpec, row: Record<string, unknown>): string[] {
   const keys = spec.fields.filter((f) => f.type !== 'image' && f.type !== 'link').flatMap((f) => [f.key, `${f.key}_label`]);
   return [...new Set([spec.echoField, ...keys])].map((k) => row?.[k]).filter((v): v is string | number => typeof v === 'string' || typeof v === 'number').map(String);
+}
+
+/** 말 속 목록 엔터티 낱말(동의어)을 대표값으로 바꾼다 — 대표값이 어느 항목 값에든 들어 있을 때만, 아니면 말 그대로 */
+function bySynonyms(said: string, bot: Bot, texts: string[][]): string {
+  const all = texts.flat().map(flat);
+  const ents = extractEntities(said, bot.entities).filter((g) => bot.entities.find((x) => x.id === g.entity)?.type === 'list' && flat(g.text) !== flat(g.value) && all.some((t) => t.includes(flat(g.value))));
+  let out = said;
+  for (const g of [...ents].sort((a, b) => b.s - a.s)) out = out.slice(0, g.s) + g.value + out.slice(g.e);
+  return out;
 }
 
 /** 버튼 선택 노드의 보기(이름이 빈 것은 뺌) */
