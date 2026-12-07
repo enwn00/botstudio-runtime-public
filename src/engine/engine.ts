@@ -769,7 +769,13 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
     if (hit && hit.how !== 'many') {
       const o = options[hit.index];
       tr(s, '보기', hit.how === 'exact' ? `정확 일치 → ${o.label}` : hit.how === 'syn' ? `동의어 「${hit.by}」 → ${o.label}` : `엔터티 ${hit.by} → ${o.label}`);
-      if (hit.how !== 'exact') coFill(s, bot, w.flow, n.id, without(said.text, hit.how === 'entity' ? ents.filter((g) => `@${g.entity}=${g.value}` === hit.by).map((g) => g.text) : [hit.by]));
+      if (hit.how !== 'exact') {
+        const rest = without(said.text, hit.how === 'entity' ? ents.filter((g) => `@${g.entity}=${g.value}` === hit.by).map((g) => g.text) : [hit.by]);
+        // 보기와 맞는 말에 하던 조건과 다른 값이 섞였으면(「지난달 배송 완료된 주문」) 그 값을 버리지 않고 처음부터 다시 볼지 묻는다
+        const changed = slotConflict(s, bot, w.flow, extractEntities(rest, bot.entities));
+        if (changed) { tr(s, '보기', `보기와 맞지만 다른 조건이 섞임(${changed.shown.join(' · ')}) → 처음부터 다시 볼지 물음`); askRestart(s, w, changed, text); return true; }
+        coFill(s, bot, w.flow, n.id, rest);
+      }
       await choose(s, o.label, true); return true;
     }
     if (hit) {
@@ -959,6 +965,29 @@ function coFill(s: Session, bot: Bot, flowId: string, from: string, rest: string
   const outer = flowById(s.stack[0]?.flow ?? s.from ?? flowId);
   const it = outer && bot.intents.find((i) => i.name === startIntent(outer));
   if (it?.slots.length) fillSlots(s, it, ents, true);
+}
+
+/**
+ * 하던 시나리오(맨 바깥 · 인사 메뉴로 넘어오기 전 · 지금 흐름)의 시작 인텐트 슬롯 가운데 이미 값이 있는데 이번 말의 값과 다른 것.
+ * 없으면 null — 빈 슬롯을 채우는 것은 충돌이 아니다
+ */
+function slotConflict(s: Session, bot: Bot, flowId: string, ents: Found[]): { flow: Flow; intent: string; shown: string[] } | null {
+  const outer = flowById(s.stack[0]?.flow ?? s.from ?? flowId);
+  const it = outer && bot.intents.find((i) => i.name === startIntent(outer));
+  if (!outer || !it?.slots.length) return null;
+  const shown = ents.filter((g) => {
+    const slot = it.slots.find((sl) => sl.entity === g.entity);
+    const cur = slot ? String(s.vars[slot.name] ?? '').trim() : '';
+    return cur !== '' && cur !== hideEntity(g.entity, g.value);
+  }).map((g) => hideEntity(g.entity, g.value));
+  return shown.length ? { flow: outer, intent: it.name, shown } : null;
+}
+
+/** 하던 시나리오를 새 조건으로 처음부터 다시 볼지 묻는다 — 네면 그 인텐트 슬롯을 비우고 이번 말로 다시 시작한다 */
+function askRestart(s: Session, w: StepWait, c: { flow: Flow; intent: string; shown: string[] }, text: string) {
+  const last = c.shown[c.shown.length - 1];
+  say(s, 'bot', `${c.shown.map((x) => `「${x}」`).join(' · ')}${euro(last)} 「${c.flow.name}」${eulreul(c.flow.name)} 처음부터 다시 볼까요?`, { via: `되물음 · 같은 시나리오 새 조건 #${c.intent}`, replies: RESTART_REPLIES });
+  s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1, from: w, go: c.flow.id, restart: true };
 }
 
 /** 버튼 보기 유사도(4단계) — 바로 고를 보기 또는 되물을 보기. 없거나 꺼졌으면 null(실행 기록에 이유를 남긴다) */
@@ -1163,9 +1192,7 @@ export async function userText(s: Session, raw: string) {
       } else if (w.type !== 'form' && slotEnts.some((x) => { const slot = c.it.slots.find((sl) => sl.entity === x.entity)!; return String(s.vars[slot.name] ?? '') !== hideEntity(x.entity, x.value); })) {
         // 같은 시나리오를 지금과 다른 조건과 함께 다시 말함(버튼 · 목록 대기) — 새 조건으로 처음부터 다시 볼지 묻는다(하던 것을 말없이 버리지 않음).
         // 폼 대기는 명세 9-5 대로(채울 칸이 없으면 지금처럼) 둔다
-        const shown = slotEnts.map((x) => hideEntity(x.entity, x.value));
-        say(s, 'bot', `${shown.map((x) => `「${x}」`).join(' · ')}${euro(shown[shown.length - 1])} 「${c.flow.name}」${eulreul(c.flow.name)} 처음부터 다시 볼까요?`, { via: `되물음 · 같은 시나리오 새 조건 #${c.intent}`, replies: RESTART_REPLIES });
-        s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1, from: w, go: c.flow.id, restart: true };
+        askRestart(s, w, { flow: c.flow, intent: c.intent, shown: slotEnts.map((x) => hideEntity(x.entity, x.value)) }, text);
         return;
       }
       say(s, 'bot', `지금 「${c.flow.name}」${eulreul(c.flow.name)} 도와드리고 있어요.`, { via: '나누기' }); resumePending(s); return;
