@@ -77,7 +77,15 @@ interface RobotsRule { allow: boolean; path: string }
 export interface Robots { groups: { agents: string[]; rules: RobotsRule[] }[] }
 
 /** 퍼센트 인코딩을 푼다(규칙과 경로를 같은 꼴로 견준다) — 풀 수 없으면 그대로 */
-const decodePath = (p: string) => { try { return decodeURI(p); } catch { return p; } };
+/**
+ * 퍼센트 이스케이프를 한 모양으로 — 예약 문자가 아닌 것(한글 · 영숫자)은 풀고(decodeURI 는 %2F 같은 예약 문자를 풀지 않는다),
+ * 남은 %XX 는 16진수를 대문자로 맞춘다. 규칙과 경로를 모두 이 모양으로 바꿔 견준다(「/private%2F」 규칙이 「/private%2fdata」 도 막게)
+ */
+const decodePath = (p: string) => {
+  let out: string;
+  try { out = decodeURI(p); } catch { out = p; }
+  return out.replace(/%[0-9a-f]{2}/gi, (m) => m.toUpperCase());
+};
 
 /** robots.txt 를 묶음(user-agent 들 + 규칙)으로 읽는다 */
 export function parseRobots(text: string): Robots {
@@ -129,7 +137,7 @@ const agentHits = (agent: string) => agent === '*' || ROBOTS_NAMES.some((n) => n
 export function robotsAllows(robots: Robots, pathAndQuery: string): boolean {
   const path = decodePath(pathAndQuery);
   const groups = robots.groups.filter((g) => g.agents.some(agentHits));
-  return groups.every((g) => allowedBy(g.rules, pathAndQuery) && allowedBy(g.rules, path));
+  return groups.every((g) => allowedBy(g.rules, path));
 }
 
 /* ── 막는 경로(개인 정보 영역) · 로그인 · 캡차 ── */
@@ -299,6 +307,11 @@ export class WebFetcher {
       if (res.status === 401 || res.status === 403 || res.status === 429) {
         this.robotsCache.set(key, { robots: null, decision: 'unreachable' });
         this.stopSite(site, url, 'robots', res.status, res.status === 401 ? 'robots.txt 가 로그인을 요구했습니다(401)' : `robots.txt 가 ${res.status} 로 답했습니다(차단 신호)`);
+      }
+      // 200 으로 캡차 페이지를 돌려주는 사이트(「Just a moment」) — 규칙이 없다고 보지 않고 멈춘다
+      if (res.status >= 200 && res.status < 300 && looksCaptcha(res.bytes.toString('utf8'))) {
+        this.robotsCache.set(key, { robots: null, decision: 'unreachable' });
+        this.stopSite(site, url, 'robots', res.status, 'robots.txt 대신 캡차(사람 확인) 페이지가 왔습니다');
       }
       if (res.status >= 200 && res.status < 300) {
         got = { robots: parseRobots(res.bytes.toString('utf8')), decision: 'robots' };

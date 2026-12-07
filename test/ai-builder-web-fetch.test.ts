@@ -313,3 +313,21 @@ test('robots.txt 가 다른 호스트로 넘기면 그 호스트에도 간격을
   assert.equal(times.length, 3, 'localhost: robots · /p · 넘겨 받은 robots');
   for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 3000, `localhost 요청 사이 ${times[i] - times[i - 1]}ms`);
 });
+
+/* ── 외부 검사(Codex) 재검사 지적 2건의 회귀 시험 ── */
+
+test('robots.txt 가 200 으로 캡차 페이지를 주면 허용으로 보지 않고 그 사이트를 멈춘다', async () => {
+  const s = await site({ '/robots.txt': page('Just a moment...', '<div class="cf-turnstile"></div>'), '/ok': page('ok', '<p>괜찮음</p>') });
+  const f = fetcherFor();
+  await assert.rejects(() => f.fetch(`${s.base}/ok`), refusedWith(/캡차/));
+  await assert.rejects(() => f.fetch(`${s.base}/ok`), refusedWith(/앞에서 멈췄습니다/));
+  assert.deepEqual(s.paths(), ['/robots.txt']);
+});
+
+test('robots 규칙 읽기 — 퍼센트 이스케이프는 대소문자를 맞추고 예약 문자(%2F)는 풀지 않은 채 견준다', () => {
+  const r = parseRobots('User-agent: *\nDisallow: /private%2F\nDisallow: /a%2fb\n');
+  assert.equal(robotsAllows(r, '/private%2fdata'), false, '소문자 %2f 도 막힌다');
+  assert.equal(robotsAllows(r, '/private%2Fdata'), false);
+  assert.equal(robotsAllows(r, '/a%2Fb/c'), false, '규칙 쪽 소문자도 맞춘다');
+  assert.equal(robotsAllows(r, '/private/data'), true, '%2F 는 / 로 풀지 않는다(다른 경로)');
+});
