@@ -539,6 +539,33 @@ test('시작 말로 미리 고르기 — 시작 말에 든 항목 이름이 하�
   assert.equal(one.view().wait?.type, 'list', '항목이 하나뿐이면 미리 고르지 않는다');
 });
 
+/** 주문 두 건이 같은 낱말(「치킨」)을 품는 목록 — 시연 봇 배달 주문 후보와 같은 꼴(고를 이름 · 가게 · 메뉴 낱말) */
+const ORDERS = { ...BRANCHES, fields: [...BRANCHES.fields, { key: 'hint', label: '가게 · 메뉴 낱말', type: 'text' }],
+  rows: [
+    { name: '동네치킨 대명점 · 치킨', hint: '치킨 후라이드 양념 반반 동네치킨', state: '01' },
+    { name: '바삭통닭 · 치킨', hint: '치킨 통닭 바삭', state: '02' },
+    { name: '한그릇국밥 · 국밥', hint: '국밥 돼지국밥 한그릇 공깃밥', state: '02' },
+    { name: '골목분식 · 분식', hint: '분식 떡볶이 순대 튀김 골목', state: '01' },
+  ] };
+
+test('시작 말로 미리 고르기 — 맞는 항목이 여럿이면 고르지 않고 후보로 묻는다, 하나면 고른다(시연 버그)', async () => {
+  const two = await talk((await serve(byIntent(ORDERS))).app);
+  await two.say('치킨 지점 보여줘');
+  assert.equal(listOf(two.view())!.chosen, null, two.raw());
+  assert.equal(two.view().wait?.type, 'list');
+  assert.equal(two.botTexts().at(-1), '말씀하신 「치킨」과 맞는 줄이 2건이에요. 위 목록에서 맞는 줄을 눌러 골라 주세요.', two.raw());
+  // 항목 이름이 똑같은 두 줄 — 첫 줄로 고르지 않는다
+  const SAME = { ...BRANCHES, rows: [{ name: '판교점', state: '01' }, { name: '판교점', state: '02' }, { name: '성수점', state: '01' }] };
+  const twins = await talk((await serve(byIntent(SAME))).app);
+  await twins.say('판교점 지점 보여줘');
+  assert.equal(listOf(twins.view())!.chosen, null, twins.raw());
+  assert.equal(twins.botTexts().at(-1), '「판교점」이 목록에 2건 있어요. 위 목록에서 맞는 줄을 눌러 골라 주세요.', twins.raw());
+  const one = await talk((await serve(byIntent(ORDERS))).app);
+  await one.say('통닭 지점 보여줘');
+  assert.equal(listOf(one.view())!.chosen, 1, one.raw());
+  assert.deepEqual(one.botTexts().slice(-2), ['말씀하신 「바삭통닭 · 치킨」을 골랐어요.', '바삭통닭 · 치킨 · 2'], one.raw());
+});
+
 test('말로 고르기 — 누르지 않는 목록은 순서 말을 쓰지 않는다', async () => {
   const t = await talk((await serve(snapWith({ ...BRANCHES, pick: 'link' }, '다음'))).app);
   await t.say('첫 번째');
