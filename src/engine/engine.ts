@@ -1026,6 +1026,13 @@ async function leaveStep(s: Session, w: StepWait, text: string): Promise<boolean
     const out = options.find((o) => leaveAnswer(o.label) || closingLabel(o.label) || (shortAnswer(text) === 'no' && /^아니|^아뇨/.test(flat(o.label))));
     if (out) { tr(s, '보기', `그만두는 말 「${text}」 → 나가는 보기 ${out.label}`); await choose(s, out.label, true); return true; }
   }
+  if (w.type === 'list' && edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그만둠')) {
+    // 봇이 둔 「그만둠」 출구 — 하던 흐름 안에서 이어 간다(봇이 그 출구에서 자기 변수를 비운다). 모듈 자리(stack)는 그대로 둔다
+    tr(s, '목록', `그만두는 말 「${text}」 → 그만둠`);
+    const m = s.msgs[w.m];
+    if (m && m.who === 'list') { m.done = true; m.abandoned = true; }
+    s.wait = null; await follow(s, w.flow, w.node, '그만둠'); return true;
+  }
   tr(s, w.type === 'list' ? '목록' : '보기', `그만두는 말 「${text}」 → 나가는 길이 없어 하던 단계를 멈춤`);
   abandon(s);
   say(s, 'bot', LEAVE_REPLY, { via: '그만두는 말 · 하던 단계 멈춤' });
@@ -2363,7 +2370,7 @@ const cellOf = (v: unknown): string => (typeof v === 'string' || typeof v === 'n
 function formListSpec(k: FormList): ListSpec {
   return {
     legacy: false, from: 'var', source: '', fields: k.fields.map((f) => ({ key: f.key, label: f.label, type: f.type })), rows: [], maps: k.maps,
-    layout: k.layout, cols: k.cols, max: k.max, html: k.html, css: k.css, title: '', emptyText: '', failText: '', failExit: false, elseExit: false,
+    layout: k.layout, cols: k.cols, max: k.max, html: k.html, css: k.css, title: '', emptyText: '', failText: '', failExit: false, elseExit: false, leaveExit: false,
     pick: 'next', saveTo: '', as: '', map: [], linkField: '', echo: false, echoField: k.label || k.value,
   };
 }

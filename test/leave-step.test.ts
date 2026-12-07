@@ -143,3 +143,29 @@ test('목록 대기에서 멈추면 엔진의 대기 · 되묻기 · 모듈 자�
   await t.say('판교점');
   assert.ok(!t.botTexts().includes('골랐어요'), JSON.stringify(t.botTexts()));
 });
+
+test('목록 대기 — 「그만둘 때」 출구를 두면 그만두는 말로 그 출구에 가고, 모듈 안에서 이어 간다(E-5b ②)', async () => {
+  const { app, store } = await serve(moduleList(true, true));
+  const t = await talk(app);
+  await t.say('그만할게요');
+  const texts = t.botTexts();
+  assert.ok(texts.includes('그만두셨어요. 묻던 것을 비울게요'), JSON.stringify(texts));
+  assert.ok(texts.includes('모듈에서 돌아왔어요'), '모듈 자리는 그대로라 부른 흐름으로 돌아간다');
+  assert.ok(!texts.includes(STOPPED));
+  const s = (await store.session(t.id))!.state;
+  const m = s.msgs.find((x) => x.who === 'list');
+  assert.ok(m?.done, '목록 말풍선은 닫힌다');
+  // 항목과 같은 낱말이 든 그만두는 말 · 물음꼴은 지금처럼
+  const q = await talk(app);
+  await q.say('그만두면 어떻게 돼요?');
+  assert.ok(!q.botTexts().includes('그만두셨어요. 묻던 것을 비울게요'), '물음은 출구로 가지 않는다');
+});
+
+test('목록 대기 — 출구를 켰어도 잇지 않았거나, 켜지 않았으면 지금처럼 멈춤 안내(E-5b ② 하위 호환)', async () => {
+  for (const [on, edge] of [[true, false], [false, false]] as const) {
+    const { app } = await serve(moduleList(on, edge));
+    const t = await talk(app);
+    await t.say('그만할게요');
+    assert.equal(t.botTexts().at(-1), STOPPED, `leaveExit=${on}`);
+  }
+});
