@@ -80,6 +80,8 @@ const app = buildApp({
   fetchPrivateHosts: config.fetchPrivateHosts,
   webAllowedHosts: config.webAllowedHosts,
   mediaRateLimit: config.mediaRateLimitPerMinute > 0 ? { max: config.mediaRateLimitPerMinute, windowMs: 60_000 } : undefined,
+  // AI 봇 만들기의 Ollama 모드 — 답 만들기와 같은 Ollama. 모델은 답 만들기가 Ollama 면 그 모델, 아니면 qwen3:8b
+  aiBuilder: { ollamaUrl: config.embedding.ollamaUrl, ollamaModel: config.llm.provider === 'ollama' ? config.llm.model : 'qwen3:8b' },
 });
 
 const stopSweeper = config.sessionIdleHours > 0

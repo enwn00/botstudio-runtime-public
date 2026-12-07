@@ -30,6 +30,7 @@ import { readTurn, statusOf, turnRoute, TurnMetrics, type TurnLog } from './turn
 import { StageTimer, withTimer } from './timing.ts';
 import { IMPORT_LIMITS, ImportError, importPdf, importUrl } from './knowledge/import.ts';
 import { logoInfo, logoOf, publicSkin } from './logo.ts';
+import { AI_KEY_REDACT, aiKeyOf, last4, ollamaProbe, type AiBuilderOptions } from './ai-builder/keys.ts';
 
 /** 고객에게 내놓는 채널 — 이 채널이 있는 봇만 고객 목록에 보인다 */
 const WEB_CHANNEL = '웹 채팅';
@@ -40,6 +41,8 @@ export interface AppOptions {
   internalSecret: string;
   /** true 면 pino 로 JSON 로그(서버). 시험은 { stream } 을 넘겨 줄을 받아 본다 */
   logger?: boolean | { level?: string; stream: { write(line: string): void } };
+  /** AI 봇 만들기 — Ollama 모드를 쓸 수 있는지 볼 곳. 없으면 Ollama 는 꺼진 것으로 본다 */
+  aiBuilder?: AiBuilderOptions;
   /** 대화 턴 지표(GET /internal/metrics). 없으면 새로 만든다 */
   metrics?: TurnMetrics;
   /** 대화 API(/v1/*) 호출 제한. 없으면 제한하지 않는다 */
@@ -210,7 +213,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics(), idvProvider = 'mock', handoffProvider = 'mock', resumeHours = 24 }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics(), idvProvider = 'mock', handoffProvider = 'mock', resumeHours = 24, aiBuilder }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -218,7 +221,9 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
   const knowledgeOf = (snapshot: Snapshot, state?: Session) => knowledge.knowledgeFor(snapshot, state ? { session: (state.usage ??= { llm: 0 }) } : {});
   // 프록시를 몇 단계 믿을지: 가까운 쪽부터 trustProxyHops 개의 주소는 프록시로 보고, 그 바로 앞 주소를 고객 주소로 쓴다
   const trustProxy = (_address: string, hop: number) => hop < trustProxyHops;
-  const app = Fastify({ logger, bodyLimit: 2 * 1024 * 1024, trustProxy });
+  // AI 봇 만들기의 키 머리(X-AI-Key)는 어떤 로그에도 남기지 않는다
+  const app = Fastify({ logger: logger === false ? false : { ...(logger === true ? {} : logger), redact: { paths: AI_KEY_REDACT, censor: '[가림]' } }, bodyLimit: 2 * 1024 * 1024, trustProxy });
+  const probeOllama = aiBuilder ? ollamaProbe(aiBuilder) : async () => ({ on: false, model: '' });
   // 휴대폰 번호의 대조 값을 만드는 열쇠 — 내부 비밀에서 갈라 쓴다(같은 값을 다른 용도로 그대로 쓰지 않는다)
   setHashKey('phone-key:' + internalSecret);
   setToolHosts(toolAllowedHosts);
@@ -281,6 +286,12 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
   app.register(async (internal) => {
     internal.addHook('onRequest', async (request, reply) => {
       if (!sameSecret(request.headers['x-internal-secret'], internalSecret)) return fail(reply, 401, '내부 호출에는 올바른 X-Internal-Secret 이 필요합니다.');
+    });
+
+    // AI 봇 만들기 — 지금 쓸 수 있는 모드의 재료(Ollama 켜짐)와, 키가 실려 왔는지(끝 4자리만). 키는 담아 두지 않는다
+    internal.get('/ai-builder/status', async (request) => {
+      const key = aiKeyOf(request);
+      return { ollama: await probeOllama(), key: { received: key !== '', last4: last4(key) } };
     });
 
     // 릴리스에는 지식 문서의 조각까지 실리므로 대화 API 보다 크게 받는다
