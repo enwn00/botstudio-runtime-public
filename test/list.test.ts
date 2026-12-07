@@ -478,6 +478,29 @@ test('말로 고르기 — 항목 값의 일부 낱말 · 다른 글자 칸으�
   assert.equal(listOf(ask.view())!.chosen, null, '물음꼴은 고르지 않는다');
 });
 
+test('말로 고르기 — 같은 이름이 여러 줄이면 까닭을 말하고 눌러 고르게 한다(QA T7)', async () => {
+  const after = '{picked_name} · {selected_branch}';
+  const TWINS = { ...BRANCHES, fields: [...BRANCHES.fields, { key: 'owner', label: '받는 분', type: 'text' }],
+    rows: [
+      { name: '주문 1', owner: '오순례 어르신', state: '01' },
+      { name: '주문 2', owner: '박철수 어르신', state: '01' },
+      { name: '주문 3', owner: '오순례 어르신', state: '02' },
+    ] };
+  const twins = await talk((await serve(snapWith(TWINS, after))).app);
+  await twins.say('오순례 어르신 거요');
+  assert.equal(twins.botTexts().at(-1), '말씀하신 「오순례」와 맞는 줄이 2건이에요. 위 목록에서 맞는 줄을 눌러 골라 주세요.', twins.raw());
+  assert.equal(twins.view().wait?.type, 'list', '고르지 않고 기다린다');
+  // 항목 이름 칸이 같은 두 줄
+  const SAME = { ...BRANCHES, rows: [{ name: '판교점', state: '01' }, { name: '판교점', state: '02' }, { name: '성수점', state: '01' }] };
+  const same = await talk((await serve(snapWith(SAME, after))).app);
+  await same.say('판교점');
+  assert.equal(same.botTexts().at(-1), '「판교점」이 목록에 2건 있어요. 위 목록에서 맞는 줄을 눌러 골라 주세요.', same.raw());
+  // 목록과 상관없는 낱말이 섞인 말은 그대로 새 문의로 본다
+  const other = await talk((await serve(snapWith(TWINS, after))).app);
+  await other.say('오순례 환불 규정');
+  assert.ok(!other.botTexts().some((x) => x.includes('맞는 줄이')), other.raw());
+});
+
 /** 인사 뒤 기다리고, 「지점 보기」 인텐트로 목록 흐름을 시작하는 봇 */
 function byIntent(listCfg: Record<string, unknown>): Snapshot {
   const snap = snapWith(listCfg, '{picked_name} · {selected_branch}') as unknown as { flows: { id: string; graph: { nodes: { id: string; cfg: Record<string, unknown> }[]; edges: unknown[] } }[]; intents: unknown[]; intro: { use: boolean } };

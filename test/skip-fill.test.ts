@@ -85,9 +85,13 @@ test('함께 채우기 — 시작 말에 두 값이 다 있으면 두 노드 모
 });
 
 test('함께 채우기 — 먼저 고른 값은 뒤 말이 덮어쓰지 않고, 스위치를 끈 노드는 채우지 않는다', async () => {
-  const kept = await run(coatBot({ sizeFirst: true }), ['코트 주문할래요', 'M', '빨강이고 L로요']);
+  const kept = await run(coatBot({ sizeFirst: true }), ['코트 주문할래요', 'M', '빨강이고 M으로요']);
   assert.equal(kept.vars.size, 'M');
   assert.equal(kept.vars.color, '빨강');
+  // 고른 값과 다른 값(M 을 고른 뒤 L)은 덮어쓰지도 버리지도 않고 처음부터 다시 볼지 묻는다(QA B3)
+  const asked = await run(coatBot({ sizeFirst: true }), ['코트 주문할래요', 'M', '빨강이고 L로요']);
+  assert.equal(asked.vars.size, 'M');
+  assert.equal(asked.t.botTexts().at(-1), '「L」로 「코트 주문」을 처음부터 다시 볼까요?', asked.t.raw());
   const off = await run(coatBot({ skip: { color: true, size: false } }), ['코트 주문할래요', '빨강 L로 주세요']);
   assert.equal(off.t.botTexts().at(-1), ASK_SIZE);
 });
@@ -165,4 +169,29 @@ test('함께 채우기 — 버튼을 고른 뒤 남은 말로 하던 시나리�
   assert.equal(vars.color, '빨강');
   assert.equal(vars.size, 'L');
   assert.ok(t.botTexts().includes('사이즈 L'), t.raw());
+});
+
+test('보기와 맞는 말에 하던 조건과 다른 값이 섞이면 버리지 않고 처음부터 다시 볼지 묻는다(QA B3)', async () => {
+  // 사이즈 M 으로 시작해 색을 기다리는 중 「빨강 라지로 주세요」 — 빨강은 보기와 맞지만 라지(L)는 하던 M 과 다르다
+  const asked = await run(coatBot(), ['코트 미디엄 사이즈 주문할래요', '빨강 라지로 주세요']);
+  assert.equal(asked.vars.size, 'M', asked.t.raw());
+  assert.equal(asked.t.botTexts().at(-1), '「L」로 「코트 주문」을 처음부터 다시 볼까요?', asked.t.raw());
+  const again = await run(coatBot(), ['코트 미디엄 사이즈 주문할래요', '빨강 라지로 주세요', '네, 다시 볼게요']);
+  assert.deepEqual([again.vars.color, again.vars.size], ['빨강', 'L'], again.t.raw());
+  assert.equal(again.t.botTexts().at(-1), DONE);
+  // 빈 슬롯을 함께 채우는 것은 그대로(묻지 않음)
+  const fill = await run(coatBot(), ['코트 주문할래요', '빨강 라지로 주세요']);
+  assert.deepEqual([fill.vars.color, fill.vars.size], ['빨강', 'L']);
+  assert.equal(fill.t.botTexts().at(-1), DONE, fill.t.raw());
+});
+
+test('보기 대기 중 슬롯 값만 말하면 넣은 조건을 말하고 하던 보기로 돌아온다, 하던 값과 다르면 다시 볼지 묻는다(QA T8)', async () => {
+  const filled = await run(coatBot(), ['코트 주문할래요', '라지']);
+  assert.equal(filled.vars.size, 'L');
+  const texts = filled.t.botTexts();
+  assert.match(texts.at(-2)!, /^말씀하신 「L」[을를] 조건에 넣었어요\.$/, filled.t.raw());
+  assert.equal(texts.at(-1), '이어서 골라 주세요.');
+  const changed = await run(coatBot(), ['코트 미디엄 사이즈 주문할래요', '라지']);
+  assert.equal(changed.vars.size, 'M');
+  assert.equal(changed.t.botTexts().at(-1), '「L」로 「코트 주문」을 처음부터 다시 볼까요?', changed.t.raw());
 });

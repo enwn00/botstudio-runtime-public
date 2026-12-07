@@ -131,7 +131,7 @@ function guardedLookup(allowPrivate: boolean): NonNullable<RequestOptions['looku
       if (error || !addresses.length) return callback(new FetchError('dns', `이름을 풀 수 없습니다(${hostname}).`), '');
       if (!allowPrivate) {
         const bad = addresses.find((a) => !isPublicAddress(a.address));
-        if (bad) return callback(new FetchError('private_address', `사설 · 내부 주소로 풀리는 이름은 가져오지 않습니다(${hostname} → ${bad.address}).`), '');
+        if (bad) return callback(new FetchError('private_address', `사설 · 내부 주소로 풀리는 이름은 가져오지 않습니다(${hostname}).`), '');
       }
       if (options.all) callback(null, addresses);
       else callback(null, addresses[0].address, addresses[0].family);
