@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, serve, talk } from './helpers.ts';
 import type { Snapshot } from '../src/snapshot.ts';
+import { tokensOf } from '../src/engine/rules.ts';
 
 const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
 const ent = (id: string, name: string, values: Record<string, string[]>) => ({ id, name, desc: '', type: 'list', pattern: '', values: Object.entries(values).map(([value, synonyms]) => ({ value, synonyms })) });
@@ -55,6 +56,17 @@ test('건너뛰기 — 확인 문구를 적어 두면 그 문구(변수 넣기 �
   const n = (snap.flows.find((f) => f.id === 'f_coat')!.graph.nodes as { id: string; cfg: Record<string, unknown> }[]).find((x) => x.id === 'nc')!;
   n.cfg.skipText = '{color} 색으로 준비할게요.';
   assert.ok((await run(snap, ['레드 코트 주문할래요'])).t.botTexts().includes('빨강 색으로 준비할게요.'));
+});
+
+test('건너뛰기 — 문구의 {변수|조사}는 값의 받침에 맞는 조사를 붙인다', async () => {
+  const snap = coatBot();
+  const n = (snap.flows.find((f) => f.id === 'f_coat')!.graph.nodes as { id: string; cfg: Record<string, unknown> }[]).find((x) => x.id === 'nc')!;
+  n.cfg.skipText = '{color|으로} 준비하고, {color|을} 기억할게요.';
+  assert.ok((await run(snap, ['레드 코트 주문할래요'])).t.botTexts().includes('빨강으로 준비하고, 빨강을 기억할게요.'));
+  const snap2 = coatBot();
+  (snap2.flows.find((f) => f.id === 'f_coat')!.graph.nodes as { id: string; cfg: Record<string, unknown> }[]).find((x) => x.id === 'nc')!.cfg.skipText = '{color|로} 준비할게요.';
+  assert.ok((await run(snap2, ['블루 코트 주문할래요'])).t.botTexts().includes('파랑으로 준비할게요.'));
+  assert.deepEqual(tokensOf('{color|으로} · {size} · {x|뭐}'), ['color', 'size'], '조사 꼴도 변수로 읽고, 모르는 조사는 변수로 보지 않는다');
 });
 
 test('함께 채우기 — 색 노드에서 「빨강 L로 주세요」 → 색은 빨강, 사이즈 노드는 「「L」로 진행할게요.」로 지나간다', async () => {

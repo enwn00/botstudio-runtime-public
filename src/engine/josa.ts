@@ -18,3 +18,9 @@ export const euro = (w: string | number) => {
   const f = finalOf(w);
   return !f || f === 'ㄹ' ? '로' : '으로';
 };
+
+/** 문구의 {변수} · {변수|조사} — 조사는 값의 받침에 맞춰 고른다(「{상태|으로}」 · 「{상태|로}」 어느 쪽을 적어도 같다) */
+export const VAR_REF = /\{([a-z_][a-z0-9_]*)(?:\|(으로|로|을|를|이|가|은|는|과|와))?\}/g;
+const JOSA_PICK: Record<string, (w: string | number) => string> = { 으로: euro, 로: euro, 을: eulreul, 를: eulreul, 이: iga, 가: iga, 은: eunneun, 는: eunneun, 과: wagwa, 와: wagwa };
+/** 값 뒤에 붙일 조사(조사가 없거나 값이 비면 빈 글자) */
+export const josaAfter = (word: string, josa: string | undefined): string => (josa && word ? (JOSA_PICK[josa]?.(word) ?? josa) : '');

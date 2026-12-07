@@ -7,7 +7,7 @@ import { chartCfgErrors, chartPublishErrors } from './chart.ts';
 import { NO, PICK_TYPES, YES, checkVars, derivedVars, keepVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
 import { evalRow, type CondRow } from './cond.ts';
 import { ancestors, edgeFrom, reachable, START_CODE_RE, startCodeOf, startIntent, startOf } from './graph.ts';
-import { eulreul, euro, finalOf, iga } from './josa.ts';
+import { eulreul, euro, finalOf, iga, VAR_REF } from './josa.ts';
 import { bandOf, entityName, extractEntities, intentShape, scoreIntents, type Found } from './nlu.ts';
 import { curBot, curKnowledge, type DocReply } from './context.ts';
 import { COMMON_SYNONYMS, nounIn, questionNouns } from '../knowledge/ground.ts';
@@ -62,7 +62,7 @@ export function varsProduced(n: GNode, bot?: Bot): Produced[] {
   }
 }
 
-export const tokensOf = (t: unknown) => [...String(t || '').matchAll(/\{([a-z_][a-z0-9_]*)\}/g)].map((m) => m[1]);
+export const tokensOf = (t: unknown) => [...String(t || '').matchAll(new RegExp(VAR_REF.source, 'g'))].map((m) => m[1]);
 
 export function varsUsed(n: GNode, bot?: Bot): { key: string; where: string }[] {
   const c = n.cfg || {};

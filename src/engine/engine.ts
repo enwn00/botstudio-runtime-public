@@ -11,7 +11,7 @@ import { RenderError, runRenderPage } from '../render/web-run.ts';
 import { fetchPage } from '../fetch/page.ts';
 import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
-import { eulreul, eunneun, euro, iga, wagwa } from './josa.ts';
+import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
 import { flat, isQuestion, matchOption, optionTexts, ordinal, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
@@ -207,9 +207,10 @@ export function takeWalked(s: Session): Walk[] {
   return got ?? [];
 }
 /** 글의 {변수}를 채운다. 빈 값은 화면에 「(값 없음)」으로 보이고, 변수에 넣을 때(값 넣기 노드)는 빈 글자로 둔다 — 도구 주소에 「(값 없음)」이 실려 가지 않게 */
-const fill = (s: Session, t: unknown, empty = '(값 없음)') => String(t || '').replace(/\{([a-z_][a-z0-9_]*)\}/g, (_m, k: string) => {
+const fill = (s: Session, t: unknown, empty = '(값 없음)') => String(t || '').replace(new RegExp(VAR_REF.source, 'g'), (_m, k: string, josa?: string) => {
   const v = s.vars[k];
-  return v == null || v === '' ? empty : Array.isArray(v) ? v.length + '건' : String(v);
+  const text = v == null || v === '' ? empty : Array.isArray(v) ? v.length + '건' : String(v);
+  return text + josaAfter(text, josa);
 });
 
 /** 대화를 비운다(변수 · 기다리던 것 · 모듈 자리까지). 인사 흐름 없이 빈 대화로 시작할 때도 쓴다. */
