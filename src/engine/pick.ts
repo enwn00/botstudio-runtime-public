@@ -122,7 +122,13 @@ const KOR_NUM: Record<string, number> = {
  * numericLabels 가 참이면(보기 이름에 숫자뿐인 것이 있으면) 숫자만 친 말은 순서로 보지 않는다(정확 일치가 먼저)
  */
 export function ordinal(said: string, numericLabels = false): number | 'last' | null {
-  let f = flat(said).replace(/(?:에)?(?:있는|있던|나온|보이는)?(?:거|것|꺼|걸로|걸|건|게|으로|로)?$/, '');
+  const full = flat(said);
+  let f = full.replace(/(?:에)?(?:있는|있던|나온|보이는)?(?:거|것|꺼|걸로|걸|건|게|으로|로)?$/, '');
+  // 「위에 거요」 · 「밑에 있는 거」 — 꾸밈 없는 위 · 아래는 「거 · 것」 꼬리가 붙었을 때만 순서 말로 본다(「위로」 · 「앞으로」는 아님)
+  if (/(?:거|것|꺼|걸로|걸|건)$/.test(full)) {
+    if (/^(위|앞)$/.test(f)) return 1;
+    if (/^(아래|밑|뒤)$/.test(f)) return 'last';
+  }
   const fromEnd = /^(아래|밑|끝|뒤)에서(부터)?./.test(f);
   f = f.replace(/^(위|앞|아래|밑|끝|뒤)에서(부터)?(?=.)/, '');
   if (!f) return null;
