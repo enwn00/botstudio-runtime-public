@@ -42,6 +42,8 @@ export interface Msg {
   flow?: string;
   node?: string;
   values?: Record<string, string>;
+  /** 입력 폼 — 대화에서 받은 값으로 미리 채운 칸과 그 값. 고객이 바꾸지 않은 동안은 말로 다시 채울 수 있다(고객이 친 값은 덮어쓰지 않음) */
+  pre?: Record<string, string>;
   errors?: Record<string, string>;
   /** 휴대폰 인증 상태. to 는 인증번호를 보낸 번호의 대조 값(phoneKey)이고, code 는 화면이 치는 중인 값을 잠깐 두는 자리다 — 엔진은 code 를 읽지 않고 확인할 때 지운다 */
   /**
@@ -379,7 +381,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
     case 'form': {
       const { values, filled } = prefilled(formSpec(c).fields, s.vars);
       if (filled.length) tr(s, '채움', `${filled.join(', ')} — 대화에서 이미 받은 값을 미리 채움`);
-      s.msgs.push({ who: 'form', flow: flow.id, node: n.id, values, errors: {}, verify: {}, done: false });
+      s.msgs.push({ who: 'form', flow: flow.id, node: n.id, values, ...(filled.length ? { pre: { ...values } } : {}), errors: {}, verify: {}, done: false });
       openLists(s, s.msgs.length - 1, formSpec(c).fields);
       s.wait = { type: 'form', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
     }
@@ -974,7 +976,8 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
   }
   const values = (m.values ??= {}) as Record<string, string>;
   const open = spec.fields.filter((f) => SAY_FILL_TYPES.includes(f.type) && !f.source && said[f.key] !== undefined
-    && !String(values[f.key] ?? '').trim() && (at.get(f.key) ?? 0) >= step && fieldVisible(f, values, s));
+    && (!String(values[f.key] ?? '').trim() || (m.pre?.[f.key] !== undefined && values[f.key] === m.pre[f.key] && said[f.key] !== m.pre[f.key]))
+    && (at.get(f.key) ?? 0) >= step && fieldVisible(f, values, s));
   const { values: got } = prefilled(open, said);
   const keys = Object.keys(got);
   if (!keys.length) return false;

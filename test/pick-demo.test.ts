@@ -171,3 +171,17 @@ test('폼 칸 채우기 — 이미 든 칸은 덮어쓰지 않고, 휴대폰 인
   assert.deepEqual(form.type === 'form' && form.values, { industry: 'beauty' }, '업종은 그대로 · 휴대폰은 비어 있음');
   assert.ok(!t.botTexts().at(-1)?.startsWith('말씀하신 「식품」'), t.raw());
 });
+
+test('폼 칸 채우기 — 대화로 미리 채운 칸은 말로 다시 바꿀 수 있다', async () => {
+  const { app } = await serve(formBot());
+  const t = await talk(app);
+  await t.say('뷰티 광고 대행 맡기고 싶어요');
+  await t.choose('국내');
+  await t.choose('매출(구매)');
+  const before = t.last();
+  assert.deepEqual(before.type === 'form' && before.values, { industry: 'beauty' }, t.raw());
+  await t.say('식품 광고 대행이요');
+  const form = t.last();
+  assert.deepEqual(form.type === 'form' && form.values, { industry: 'food' }, t.raw());
+  assert.ok(t.botTexts().includes('말씀하신 「식품」을 채웠어요. 확인하고 보내 주세요.'), t.raw());
+});
