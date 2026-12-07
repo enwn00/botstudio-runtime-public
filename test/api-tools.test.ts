@@ -233,3 +233,18 @@ test('도구 입력 — 긴 숫자 ID 는 사업자등록번호 · 휴대폰 번
   await again.send({ type: 'form', values: { product_query: '코트 123-45-67890' } });
   assert.equal(lastQuery, '코트 [사업자등록번호]', '10자리 사업자등록번호는 그대로 가린다');
 });
+
+test('도구 입력 — 값 넣기 노드로 옮긴 빈 변수는 「(값 없음)」이 아니라 빈 글자로 간다', async () => {
+  const snap = productSnapshot();
+  const g = (snap.flows as unknown as { id: string; graph: { nodes: unknown[]; edges: { id: string; from: string; port: string; to: string }[] } }[]).find((f) => f.id === 'f_product')!.graph;
+  g.nodes.push({ id: 'px', type: 'set', title: '조건 남기기', cfg: { key: 'q_copy', value: '{no_such_var}' } });
+  (g.nodes as { id: string; cfg: { inputs?: Record<string, string> } }[]).find((n) => n.id === 'p3')!.cfg.inputs = { 검색어: 'q_copy' };
+  g.edges = g.edges.map((x) => (x.id === 'pe2' ? { ...x, to: 'px' } : x)).concat({ id: 'pex', from: 'px', port: '다음', to: 'p3' });
+  const { app } = await serve(snap);
+  allowLocal();
+  const t = await talk(app);
+  await t.choose('상품 찾기');
+  lastQuery = 'x';
+  await t.send({ type: 'form', values: { product_query: '코트' } });
+  assert.equal(lastQuery, '');
+});
