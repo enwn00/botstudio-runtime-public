@@ -137,10 +137,11 @@ const TROUBLE = '죄송해요, 여기서는 더 도와드리기 어려워요. �
 
 /** 대화를 시작한다. 인트로를 쓰는 봇은 인사 흐름을 돌리지 않고 빈 대화로 시작한다(인사는 인트로가 대신한다). */
 /** startCode 는 챗봇을 연 주소의 시작 코드(?start=) — 맞는 시나리오가 있으면 인트로를 쓰는 봇도 그 시나리오로 시작한다 */
-export function start(bot: Bot, useIntro: boolean, knowledge: Knowledge, startCode = ''): Promise<Session> {
+/** customerId 는 서명 토큰을 검증한 고객 식별값(customer-token.ts) — 있으면 sys_customer_id 로 */
+export function start(bot: Bot, useIntro: boolean, knowledge: Knowledge, startCode = '', customerId = ''): Promise<Session> {
   return withBot(bot, async () => {
     const s = newSession('phone', 'live', {});
-    const seed: Record<string, string> = startCode ? { sys_start_code: startCode } : {};
+    const seed: Record<string, string> = { ...(startCode ? { sys_start_code: startCode } : {}), ...(customerId ? { sys_customer_id: customerId } : {}) };
     if (useIntro && !(startCode && startCodeFlow(s, startCode))) { resetSession(s); Object.assign(s.vars, seed); } else await sessStart(s, null, seed);
     return s;
   }, knowledge);

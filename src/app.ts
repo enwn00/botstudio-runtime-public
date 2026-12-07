@@ -2,6 +2,7 @@
 // 계약은 botstudio-docker/docs/설계_MSA_전환.md 의 계약 1(공개 스냅샷) · 계약 2(대화 API)다.
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
+import { verifyCustomerToken } from './customer-token.ts';
 import { apply, classifyTexts, handedOff, idvTxOf, NotApplicable, previewNode, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
 import { maskForModel } from './knowledge/text.ts';
 import { sampleHttp, withBot, toolHttp } from './engine/context.ts';
@@ -81,6 +82,8 @@ export interface AppOptions {
   handoffProvider?: string;
   /** 새로 고쳐도 대화 이어짐 — 마지막 입력 뒤 몇 시간까지 지난 말을 돌려줄지(세션 정리 SESSION_IDLE_HOURS 와 같게, 꺼져 있으면 24) */
   resumeHours?: number;
+  /** 공개 채널의 고객 식별 토큰 키 — 비우면 토큰을 읽지 않는다(customer-token.ts) */
+  customerTokenSecret?: string;
 }
 
 /** 안 쓰는 벡터는 만든 지 이만큼 지난 것만 지운다 — 막 임베딩했지만 릴리스가 아직 저장되지 않은 조각을 지우지 않게 */
@@ -218,7 +221,7 @@ function toolResultsOf(value: unknown): Record<string, string> | null {
   return isTextMap ? { ...(value as Record<string, string>) } : null;
 }
 
-export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics(), idvProvider = 'mock', handoffProvider = 'mock', resumeHours = 24, aiBuilder, aiRuns = new AiRuns(store) }: AppOptions): FastifyInstance {
+export function buildApp({ store, internalSecret, logger = false, rateLimit, trustProxyHops = 0, preview, knowledge, demoNotice = '', keepReleases = 0, toolAllowedHosts = [], fetchPrivateHosts = [], mediaRateLimit, webAllowedHosts = [], notifier = noNotifier, metrics = new TurnMetrics(), idvProvider = 'mock', handoffProvider = 'mock', resumeHours = 24, customerTokenSecret = '', aiBuilder, aiRuns = new AiRuns(store) }: AppOptions): FastifyInstance {
   /**
    * 입력 하나를 처리하는 동안 쓸 지식(같은 질문은 한 번만 찾고 답한다).
    * 대화 상태를 주면 그 대화에서 언어 모델을 부른 횟수를 거기에 센다(대화당 비용 상한 — 상태와 함께 저장된다).
@@ -777,9 +780,16 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       if (!snapshot) return fail(reply, 404, '이 주소의 챗봇을 찾을 수 없어요.');
       const bot = botOf(snapshot);
       // 시작 코드 — 챗봇 페이지가 주소의 ?start= 를 넘긴다. 모양이 틀리면 없는 것으로 보고 기본 시작 인사로 연다(고객 주소라 막지 않는다)
-      const code = (request.body as { startCode?: unknown } | undefined)?.startCode;
+      const body = request.body as { startCode?: unknown; customerToken?: unknown } | undefined;
+      const code = body?.startCode;
       const startCode = typeof code === 'string' && START_CODE_RE.test(code.trim()) ? code.trim() : '';
-      const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: await timedTurn(request, () => start(bot, snapshot.intro.use, knowledgeOf(snapshot), startCode)) };
+      // 고객 식별 토큰 — 고객사 서버가 서명한 것만 sys_customer_id 로. 틀린 토큰은 막지 않고 없는 것으로 연다(까닭만 서버 기록에, 토큰은 남기지 않음)
+      let customerId = '';
+      if (customerTokenSecret && body?.customerToken !== undefined) {
+        const checked = verifyCustomerToken(body.customerToken, customerTokenSecret, snapshot.botId);
+        if (checked.ok) customerId = checked.id; else request.log.warn({ bot: snapshot.botId, why: checked.why }, '고객 식별 토큰을 받지 않음');
+      }
+      const record = { id: randomUUID().replaceAll('-', ''), botId: snapshot.botId, release: snapshot.release, rev: 0, state: await timedTurn(request, () => start(bot, snapshot.intro.use, knowledgeOf(snapshot), startCode, customerId)) };
       // 이어 보기 토큰 — 원문은 이 응답에만 싣고, 대화 상태에는 HMAC 만 둔다
       const resumeToken = newResumeToken();
       record.state.resume = resumeKey(resumeToken);

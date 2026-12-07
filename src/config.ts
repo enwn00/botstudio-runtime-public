@@ -40,6 +40,8 @@ export interface Config {
   usage: { llmDaily: number; llmPerSession: number; embeddingDaily: number; timeZone: string };
   /** 챗봇 화면 위에 띄우는 안내(공개 데모용). 비어 있으면 띄우지 않는다 */
   demoNotice: string;
+  /** 공개 채널의 고객 식별 토큰을 검증할 키(CUSTOMER_TOKEN_SECRET). 비우면 토큰을 읽지 않는다(customer-token.ts) */
+  customerTokenSecret: string;
   /** 휴대폰 본인인증 제공자(IDV_PROVIDER). 지금은 시험용 흉내(mock)만 — 다른 값이면 본인인증 항목은 「사용할 수 없음」 */
   idvProvider: string;
   /** 상담사 연결 제공자(HANDOFF_PROVIDER). 지금은 흉내(mock)만 — 연결을 알리기만 하고 실제 상담사에게 넘기지 않는다. 챗봇 화면이 「시연이라 연결되지 않아요」를 띄운다 */
@@ -146,6 +148,13 @@ const hostList = (raw: string | undefined): string[] => (raw ?? '').split(',').m
  */
 export const CHOICE_EMBED = { ok: 0.7, ask: 0.62, gap: 0.05 } as const;
 
+/** 고객 식별 토큰 키 — 비우면 끔, 넣으면 32자 이상(짧은 키는 서명을 맞혀 볼 수 있다) */
+function customerTokenSecret(env: NodeJS.ProcessEnv): string {
+  const v = (env.CUSTOMER_TOKEN_SECRET ?? '').trim();
+  if (v && v.length < 32) throw new Error('CUSTOMER_TOKEN_SECRET 은 32자 이상으로 넣어 주세요(비우면 고객 식별 토큰을 쓰지 않음).');
+  return v;
+}
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const internalSecret = env.INTERNAL_SECRET ?? '';
   if (internalSecret.length < 16) throw new Error('INTERNAL_SECRET 을 16자 이상으로 넣어 주세요(설계 서비스와 같은 값).');
@@ -213,6 +222,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       timeZone: timeZone(env),
     },
     demoNotice: demoNotice(env),
+    customerTokenSecret: customerTokenSecret(env),
     idvProvider: (env.IDV_PROVIDER ?? '').trim() || 'mock',
     handoffProvider: (env.HANDOFF_PROVIDER ?? '').trim() || 'mock',
     toolAllowedHosts: hostList(env.TOOL_ALLOWED_HOSTS),

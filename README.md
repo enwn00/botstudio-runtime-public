@@ -231,6 +231,7 @@ MySQL 저장소 테스트는 같은 DB 안의 **`test_` 로 시작하는 테이�
 | `NOTIFY_BOTS` · `NOTIFY_EVENTS` | (없음) · `start,handoff` | 알릴 봇 id(쉼표로 여럿, 비우면 전부) · 알릴 일(`start` 새 대화, `handoff` 상담사 연결 — 연결로 넘어간 순간에 한 번) |
 | `NOTIFY_QUIET_MINUTES` · `NOTIFY_PER_HOUR` | `30` · `30` | 같은 고객 주소가 이 시간(분) 안에 같은 봇에서 다시 시작한 대화는 알리지 않는다(주소는 해시로 메모리에만) · 한 시간에 보낼 최대 수(넘은 수는 다음 시간의 첫 알림에 붙인다). `0` 이면 매번 · 제한 없음 |
 | `DEMO_NOTICE` | 빈 값 | 챗봇 화면 위에 띄우는 안내(공개 데모용 — 공개는 보류(사용자 지시로 비공개 유지), 300자까지). 비우면 띄우지 않는다. `GET /v1/bots/{botId}` 의 `notice` 로 내려간다 |
+| `CUSTOMER_TOKEN_SECRET` | 빈 값(끔) | 공개 채널의 고객 식별 토큰 키(32자 이상). 고객사 서버가 `base64url(JSON {bot, sub, exp})` 에 `HMAC-SHA256(키, "customer-token:" + 앞부분)` 을 `.` 으로 이어 만든 토큰을 `POST /v1/bots/{botId}/sessions` 의 `customerToken` 으로 보내면(챗봇 화면은 주소의 `#ct=`), 봇 · 만료(최대 하루) · 값 모양(영문 · 숫자 · `._@:+-` 100자)을 본 뒤 `sys_customer_id` 에 넣는다. 틀린 토큰은 막지 않고 없는 것으로 연다(`src/customer-token.ts`) |
 
 숫자가 아닌 값을 넣으면 어느 값이 틀렸는지 말하고 뜨지 않습니다.
 
