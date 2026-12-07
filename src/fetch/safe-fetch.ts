@@ -12,7 +12,7 @@ import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import { request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
-import { pipeline, Transform, type Readable } from 'node:stream';
+import { pipeline, Readable, Transform } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 
 export type FetchFailure = 'bad_url' | 'host_not_allowed' | 'private_address' | 'dns' | 'timeout' | 'too_large' | 'bad_type' | 'too_many_redirects' | 'network';
@@ -37,6 +37,10 @@ export interface FetchPolicy {
   body?: string;
   headers?: Record<string, string>;
   maxRedirects?: number;
+  /** 사설 주소로 가도 되는 곳을 이 정책만 따로 정한다(없으면 FETCH_PRIVATE_HOSTS). AI 봇 만들기의 웹 받기는 빈 목록 — 내부 서비스에 닿지 않게 */
+  privateHosts?: string[];
+  /** false 면 리다이렉트를 따라가지 않고 그 응답(status · location)을 돌려준다 — 한 걸음마다 판단하는 쪽(AI 봇 만들기의 웹 받기)이 쓴다 */
+  followRedirects?: boolean;
 }
 
 export interface FetchedStream {
@@ -48,6 +52,8 @@ export interface FetchedStream {
   charset: string;
   /** 크기를 세며 흘려보내는 본문. 상한을 넘으면 FetchError('too_large') 로 끊긴다 */
   body: Readable;
+  /** followRedirects: false 일 때 리다이렉트 응답의 다음 주소(절대 주소) */
+  location?: string;
 }
 
 export interface Fetched extends Omit<FetchedStream, 'body'> { bytes: Buffer }
@@ -61,10 +67,10 @@ let privateHosts: string[] = [];
 export const setPrivateHosts = (hosts: string[]) => { privateHosts = hosts.map((h) => h.trim().toLowerCase()).filter(Boolean); };
 const defaultPort = (u: URL) => u.port || (u.protocol === 'https:' ? '443' : '80');
 /** 이 주소가 사설 주소로 가도 되는 곳인가 — 호스트만 적은 항목은 모든 포트, 호스트:포트 항목은 그 포트만 */
-const privateAllowed = (u: URL): boolean => {
+const privateAllowed = (u: URL, policy: FetchPolicy): boolean => {
   const host = hostOf(u), port = defaultPort(u);
   const shown = host.includes(':') ? `[${host}]` : host;
-  return privateHosts.some((entry) => entry === host || entry === shown || entry === `${shown}:${port}`);
+  return (policy.privateHosts?.map((h) => h.trim().toLowerCase()) ?? privateHosts).some((entry) => entry === host || entry === shown || entry === `${shown}:${port}`);
 };
 
 /* ── 공인 주소인지 ── */
@@ -120,7 +126,7 @@ function checkUrl(raw: string, policy: FetchPolicy): URL {
   if (u.username || u.password) throw new FetchError('bad_url', '주소에 사용자 정보를 넣을 수 없습니다.');
   const host = hostOf(u);
   if (policy.hosts !== 'any' && !policy.hosts.map((h) => h.toLowerCase()).includes(host)) throw new FetchError('host_not_allowed', `허용하지 않은 호스트입니다(${host}).`);
-  if (isIP(host) && !privateAllowed(u) && !isPublicAddress(host)) throw new FetchError('private_address', `사설 · 내부 주소는 가져오지 않습니다(${host}:${defaultPort(u)}).`);
+  if (isIP(host) && !privateAllowed(u, policy) && !isPublicAddress(host)) throw new FetchError('private_address', `사설 · 내부 주소는 가져오지 않습니다(${host}:${defaultPort(u)}).`);
   return u;
 }
 
@@ -162,7 +168,7 @@ function once(u: URL, policy: FetchPolicy, method: 'GET' | 'POST', body: string 
     const options: RequestOptions = {
       method,
       agent: false,
-      lookup: guardedLookup(privateAllowed(u)),
+      lookup: guardedLookup(privateAllowed(u, policy)),
       headers: {
         'user-agent': 'botstudio-fetch/1',
         'accept-encoding': 'identity',
@@ -210,6 +216,13 @@ export async function openSafe(raw: string, policy: FetchPolicy): Promise<Fetche
       const status = res.statusCode ?? 0;
       const location = res.headers.location;
       // 받지 않을 응답은 본문을 읽어 버리지 않고 연결째 닫는다(큰 본문을 끝까지 받지 않게)
+      if (REDIRECTS.has(status) && location && policy.followRedirects === false) {
+        res.destroy();
+        clearTimeout(timer);
+        let next: string;
+        try { next = new URL(location, u).toString(); } catch { throw new FetchError('bad_url', '리다이렉트 주소를 읽을 수 없습니다.'); }
+        return { status, url: u.toString(), type: '', charset: '', body: Readable.from([]), location: next };
+      }
       if (REDIRECTS.has(status) && location) {
         res.destroy();
         if (hop >= (policy.maxRedirects ?? 3)) throw new FetchError('too_many_redirects', `리다이렉트가 ${policy.maxRedirects ?? 3}번을 넘었습니다.`);
