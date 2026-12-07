@@ -156,3 +156,13 @@ test('같은 시나리오 · 다른 조건으로 다시 말함 — 처음부터 
   const same = await run(coatBot(), ['코트 주문할래요', '빨강', '빨강 코트 주문할래요']);
   assert.equal(same.t.botTexts().at(-2), '지금 「코트 주문」을 도와드리고 있어요.', '값이 같으면 묻지 않는다');
 });
+
+test('함께 채우기 — 버튼을 고른 뒤 남은 말로 하던 시나리오의 슬롯도 채운다(건너뛰기 버튼이 아니어도)', async () => {
+  const snap = coatBot({ skip: { color: false, size: false } }) as unknown as { flows: { id: string; graph: { nodes: { id: string; type: string; title: string; cfg: Record<string, unknown> }[] } }[] };
+  const g = snap.flows.find((f) => f.id === 'f_coat')!.graph;
+  g.nodes = g.nodes.map((n) => (n.id === 'ns' ? { id: 'ns', type: 'message', title: '받은 사이즈', cfg: { text: '사이즈 {size}' } } : n));
+  const { t, vars } = await run(snap as unknown as Snapshot, ['코트 주문할래요', '빨강 L로 주세요']);
+  assert.equal(vars.color, '빨강');
+  assert.equal(vars.size, 'L');
+  assert.ok(t.botTexts().includes('사이즈 L'), t.raw());
+});

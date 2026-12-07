@@ -954,6 +954,11 @@ function coFill(s: Session, bot: Bot, flowId: string, from: string, rest: string
     s.vars[saveTo] = options[hit.index].label;
     tr(s, '함께 채움', `${saveTo}=${options[hit.index].label}(${n.title}) · 같은 말에서`);
   }
+  // 하던 시나리오(모듈을 부른 바깥 흐름 · 인사 메뉴로 넘어오기 전 시나리오 · 지금 흐름)의 시작 인텐트 슬롯도 남은 말로 채운다(이미 값이 있는 변수는 그대로).
+  // 「국내 매출 뷰티 월 2천만 원」에서 「국내」를 고른 뒤 목표 · 업종 · 예산을 버리지 않게
+  const outer = flowById(s.stack[0]?.flow ?? s.from ?? flowId);
+  const it = outer && bot.intents.find((i) => i.name === startIntent(outer));
+  if (it?.slots.length) fillSlots(s, it, ents, true);
 }
 
 /** 버튼 보기 유사도(4단계) — 바로 고를 보기 또는 되물을 보기. 없거나 꺼졌으면 null(실행 기록에 이유를 남긴다) */
