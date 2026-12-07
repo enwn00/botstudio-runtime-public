@@ -206,9 +206,10 @@ export function takeWalked(s: Session): Walk[] {
   walked.delete(s);
   return got ?? [];
 }
-const fill = (s: Session, t: unknown) => String(t || '').replace(/\{([a-z_][a-z0-9_]*)\}/g, (_m, k: string) => {
+/** 글의 {변수}를 채운다. 빈 값은 화면에 「(값 없음)」으로 보이고, 변수에 넣을 때(값 넣기 노드)는 빈 글자로 둔다 — 도구 주소에 「(값 없음)」이 실려 가지 않게 */
+const fill = (s: Session, t: unknown, empty = '(값 없음)') => String(t || '').replace(/\{([a-z_][a-z0-9_]*)\}/g, (_m, k: string) => {
   const v = s.vars[k];
-  return v == null || v === '' ? '(값 없음)' : Array.isArray(v) ? v.length + '건' : String(v);
+  return v == null || v === '' ? empty : Array.isArray(v) ? v.length + '건' : String(v);
 });
 
 /** 대화를 비운다(변수 · 기다리던 것 · 모듈 자리까지). 인사 흐름 없이 빈 대화로 시작할 때도 쓴다. */
@@ -525,7 +526,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       }
       return { port: res };
     }
-    case 'set': s.vars[c.key] = fill(s, c.value); tr(s, '값', `${c.key} = ${s.vars[c.key]}`); return { port: '다음' };
+    case 'set': s.vars[c.key] = fill(s, c.value, ''); tr(s, '값', `${c.key} = ${s.vars[c.key]}`); return { port: '다음' };
     case 'jump': return { jump: c.flow };
     case 'module': return { call: c.module };
     case 'end':

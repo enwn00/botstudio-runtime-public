@@ -222,3 +222,29 @@ test('도구 시험 호출(/internal/preview/tool) — 저장된 도구를 시�
   assert.equal((await call({ tool: 'shop_search', inputs: {} })).statusCode, 422);
   assert.equal((await call({ tool: 'member_find', inputs: {} })).statusCode, 422, '예시 도구(정해 둔 값)는 시험 호출하지 않는다');
 });
+
+test('도구 입력 — 긴 숫자 ID 는 사업자등록번호 · 휴대폰 번호로 가리지 않는다', async () => {
+  const t = await openSearch();
+  lastQuery = '';
+  await t.send({ type: 'form', values: { product_query: '코트 2026120300101 01012345678901' } });
+  assert.equal(lastQuery, '코트 2026120300101 01012345678901');
+  lastQuery = '';
+  const again = await openSearch();
+  await again.send({ type: 'form', values: { product_query: '코트 123-45-67890' } });
+  assert.equal(lastQuery, '코트 [사업자등록번호]', '10자리 사업자등록번호는 그대로 가린다');
+});
+
+test('도구 입력 — 값 넣기 노드로 옮긴 빈 변수는 「(값 없음)」이 아니라 빈 글자로 간다', async () => {
+  const snap = productSnapshot();
+  const g = (snap.flows as unknown as { id: string; graph: { nodes: unknown[]; edges: { id: string; from: string; port: string; to: string }[] } }[]).find((f) => f.id === 'f_product')!.graph;
+  g.nodes.push({ id: 'px', type: 'set', title: '조건 남기기', cfg: { key: 'q_copy', value: '{no_such_var}' } });
+  (g.nodes as { id: string; cfg: { inputs?: Record<string, string> } }[]).find((n) => n.id === 'p3')!.cfg.inputs = { 검색어: 'q_copy' };
+  g.edges = g.edges.map((x) => (x.id === 'pe2' ? { ...x, to: 'px' } : x)).concat({ id: 'pex', from: 'px', port: '다음', to: 'p3' });
+  const { app } = await serve(snap);
+  allowLocal();
+  const t = await talk(app);
+  await t.choose('상품 찾기');
+  lastQuery = 'x';
+  await t.send({ type: 'form', values: { product_query: '코트' } });
+  assert.equal(lastQuery, '');
+});

@@ -35,7 +35,12 @@ export function tidy(text: string): { text: string; dropped: string } {
   let dropped = '';
   const neg = /^(.+?)\s*(말고|아니고|빼고)\s*(.*)$/.exec(t);
   if (neg) { dropped = neg[1].trim(); t = neg[3].trim(); }
-  t = t.replace(/[?？]+$/, '').trim();
+  return { text: dropEnding(t), dropped };
+}
+
+/** 말끝 하나를 뗀다(「됐어요」 → 「됐어」). 뗀 뒤 남은 말이 비면 떼지 않는다 */
+function dropEnding(text: string): string {
+  let t = text.replace(/[?？]+$/, '').trim();
   const f = flat(t);
   for (const e of ENDINGS) {
     if (f.endsWith(e) && f.length > e.length) {
@@ -46,7 +51,22 @@ export function tidy(text: string): { text: string; dropped: string } {
       break;
     }
   }
-  return { text: t, dropped };
+  return t;
+}
+
+/** 낱말 뒤에 붙는 조사 — 동의어 「기억 안」이 「기억이 안 나」와 맞게 낱말 사이에 끼워 본다 */
+const JOSA = '(?:으로|에서|에게|까지|부터|이나|이랑|랑|을|를|이|가|은|는|에|의|도|만|로|과|와)?';
+const escapeRe = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** 다듬은 이름 · 동의어 — 사용자 말처럼 말끝을 뗀 꼴 */
+const tidyName = (name: string) => flat(dropEnding(String(name).trim().replace(/[.,!~…·"'「」()]+/g, ' ').replace(/\s+/g, ' ')));
+/** 이름 · 동의어가 다듬은 말 안에 있는가 — 글자 그대로, 말끝을 뗀 꼴, 낱말 사이 조사를 허용한 꼴 순으로 본다 */
+function nameIn(name: string, said: string): boolean {
+  const f = flat(said), n = flat(name), m = tidyName(name);
+  if (!n) return false;
+  if (f.includes(n) || (m && f.includes(m))) return true;
+  const words = dropEnding(String(name).trim()).split(/\s+/).map(flat).filter(Boolean);
+  if (words.length < 2) return false;
+  return new RegExp(words.map(escapeRe).join(`${JOSA}\\s*`), 'i').test(String(said).replace(/[.,!~…·"'「」()?？]+/g, ' '));
 }
 
 /** 유사도로 견줄 보기 글 — 이름 · 동의어 각각 · 설명(4-8-c). 보기 점수는 그중 가장 높은 값 */
@@ -69,14 +89,14 @@ export function matchOption(options: ChoiceOption[], said: string, ents: Found[]
   if (!f) return null;
   // 1. 다듬은 말이 이름 또는 동의어 하나와 글자 그대로 같다
   for (const [i, o] of options.entries()) {
-    const hit = namesOf(o).find((n) => flat(n) === f);
+    const hit = namesOf(o).find((n) => flat(n) === f) ?? namesOf(o).find((n) => tidyName(n) === f);
     if (hit) return { how: hit === o.label.trim() ? 'exact' : 'syn', index: i, by: hit };
   }
   // 2. 말 안에 이름 · 동의어가 들어 있거나, 뽑은 엔터티 값이 보기에 이은 값과 같다
   const hits = new Map<number, { how: 'syn' | 'entity'; by: string }>();
   for (const [i, o] of options.entries()) {
     // 긴 이름부터 — 「신용카드」와 「카드」가 둘 다 있으면 긴 쪽이 이긴다(아래에서 품는 쪽을 지움)
-    const n = namesOf(o).find((x) => flat(x).length > 0 && f.includes(flat(x)));
+    const n = namesOf(o).find((x) => nameIn(x, said));
     if (n) { hits.set(i, { how: 'syn', by: n }); continue; }
     const e = o.entity && ents.find((g) => g.entity === o.entity!.id && g.value === o.entity!.value);
     if (e) hits.set(i, { how: 'entity', by: `@${e.entity}=${e.value}` });
