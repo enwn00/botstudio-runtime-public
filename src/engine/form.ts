@@ -184,7 +184,7 @@ export const CHECK_PATH_RE = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 /** 단계형 시트의 한 단계 — keys 는 이 단계 항목의 저장 이름, check 는 [다음] 때 부르는 단계 검증(제출 시 검증과 같은 모양) */
 export interface FormStep { title: string; desc: string; keys: string[]; check: FormCheck | null }
 /** steps 는 시트일 때만 읽는다(카드면 빈 배열 — 단계 없는 폼) */
-export interface FormSpec { title: string; desc: string; submitLabel: string; echo: boolean; display: 'card' | 'sheet'; open: 'button' | 'auto'; fields: FormField[]; check: FormCheck | null; steps: FormStep[] }
+export interface FormSpec { title: string; desc: string; submitLabel: string; echo: boolean; /** 칸이 다 찼을 때 「네 보내 주세요」 같은 짧은 대답으로도 낸다(기본 꺼짐 — 4-8 명세 9-5 는 고객이 [확인]을 누름) */ sayToSubmit: boolean; display: 'card' | 'sheet'; open: 'button' | 'auto'; fields: FormField[]; check: FormCheck | null; steps: FormStep[] }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 const int = (v: unknown, min: number, max: number, fallback: number): number => (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : fallback);
@@ -295,7 +295,7 @@ function readSteps(v: unknown): FormStep[] {
 /** 폼 설정을 한 모양으로 — 모양이 틀린 칸은 빈 값 · 기본값으로 읽는다(검사는 formCfgErrors 가 따로 알린다) */
 export function formSpec(c: Cfg): FormSpec {
   const fields = (Array.isArray(c.fields) ? c.fields : []).filter((f: unknown) => f && typeof f === 'object').map(readField);
-  return { title: str(c.title), desc: str(c.desc), submitLabel: str(c.submitLabel), echo: c.echo !== false, display: c.display === 'sheet' ? 'sheet' : 'card', open: c.open === 'auto' ? 'auto' : 'button', fields, check: readCheck(c.check), steps: c.display === 'sheet' ? readSteps(c.steps) : [] };
+  return { title: str(c.title), desc: str(c.desc), submitLabel: str(c.submitLabel), echo: c.echo !== false, sayToSubmit: c.sayToSubmit === true, display: c.display === 'sheet' ? 'sheet' : 'card', open: c.open === 'auto' ? 'auto' : 'button', fields, check: readCheck(c.check), steps: c.display === 'sheet' ? readSteps(c.steps) : [] };
 }
 
 /** 폼이 낼 수 있는 출구 — 휴대폰 인증이 있으면 「인증 3회 실패」, 제출 시 검증이 있으면 「검증 실패」 */

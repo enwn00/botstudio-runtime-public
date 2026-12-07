@@ -14,7 +14,7 @@ import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
-import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, rowByWords, shortAnswer, tidy, type ChoiceOption } from './pick.ts';
+import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, rowByWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
@@ -828,6 +828,19 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
     const byWords = hit || isQuestion(text) ? null : rowByWords(said.text, rows.map((r) => rowTexts(spec, r)));
     if (byWords) { tr(s, '목록', `항목 낱말 「${byWords.by.join(' · ')}」 → ${byWords.index + 1}번째`); await pickItem(s, w.m, byWords.index, true); return true; }
     return false;
+  }
+  // 입력 폼 — 「말로 보내기」가 켜져 있으면 「네 보내 주세요」로 낸다(검사는 [확인]을 누른 것과 같음 — 빈 칸 · 오류가 있으면 폼을 다시 붙인다)
+  if (w.type === 'form' && submitAnswer(text)) {
+    const m = s.msgs[w.m], n = m && !m.done ? formNodeOf(s, m) : undefined;
+    if (n && formSpec(n.cfg).sayToSubmit) {
+      tr(s, '폼', `보내기 말 「${text}」 → 제출`);
+      await submitForm(s, w.m);
+      if (s.wait?.type === 'form' && s.wait.m === w.m && !s.msgs[w.m].done) {
+        say(s, 'bot', '아직 채우지 않았거나 확인이 필요한 칸이 있어요. 확인하고 보내 주세요.', { via: '말로 보내기 · 다시 확인' });
+        resumePending(s);
+      }
+      return true;
+    }
   }
   // 입력 폼 — 짧은 대답만 문서로 보내지 않고 하던 단계로(폼 칸 채우기는 4-8-b)
   if (short) { tr(s, '폼', `짧은 대답 「${text}」 → 하던 단계로`); resumePending(s); return true; }

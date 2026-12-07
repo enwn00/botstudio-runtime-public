@@ -155,6 +155,13 @@ export function shortAnswer(text: string): 'yes' | 'no' | null {
   return null;
 }
 
+/** 폼을 내라는 짧은 말 — 긍정 짧은 대답, 또는 「(네) (이대로) 보내 · 제출해 · 접수해 · 신청해 (주세요)」 */
+export function submitAnswer(text: string): boolean {
+  const f = flat(String(text).replace(/[.,!?~…]/g, ''));
+  if (!f || f.length > 16) return false;
+  return shortAnswer(text) === 'yes' || /^(네|넵|예|응|좋아요)*(이대로|그대로)?(보내|제출해|접수해|신청해|등록해)(주세요|줘요|줘|요|주시면돼요)?$/.test(f);
+}
+
 /** 물음꼴 — 물음표, 또는 「나요 · 까요 · 인가요 · 뭐예요 · 얼마」로 끝남. 「그 외 먼저」가 켜져 있어도 물음꼴은 지금처럼 답한다 */
 export const isQuestion = (text: string): boolean => {
   const t = String(text).trim();

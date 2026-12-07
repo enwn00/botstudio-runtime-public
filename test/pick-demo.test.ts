@@ -185,3 +185,33 @@ test('폼 칸 채우기 — 대화로 미리 채운 칸은 말로 다시 바꿀 
   assert.deepEqual(form.type === 'form' && form.values, { industry: 'food' }, t.raw());
   assert.ok(t.botTexts().includes('말씀하신 「식품」을 채웠어요. 확인하고 보내 주세요.'), t.raw());
 });
+
+test('말로 보내기 — 켜 두면 칸이 다 찼을 때 「네 보내 주세요」로 내고, 빈 칸이 있으면 폼을 다시 붙인다. 꺼져 있으면 지금처럼', async () => {
+  const on = (): Snapshot => {
+    const snap = formBot() as unknown as { flows: { id: string; graph: { nodes: { id: string; cfg: Record<string, unknown> }[] } }[] };
+    const form = snap.flows.find((f) => f.id === 'f_consult')!.graph.nodes.find((n) => n.id === 'mc')!;
+    form.cfg.fields = (form.cfg.fields as { key: string }[]).filter((f) => f.key !== 'phone');
+    form.cfg.sayToSubmit = true;
+    return snap as unknown as Snapshot;
+  };
+  const go = async (snap: Snapshot) => {
+    const { app } = await serve(snap);
+    const t = await talk(app);
+    await t.say('광고 대행 상담'); await t.choose('국내'); await t.choose('매출(구매)');
+    return t;
+  };
+  const sent = await go(on());
+  await sent.say('뷰티 광고 대행이고 월 천만 원이요');
+  await sent.say('네 보내 주세요');
+  assert.ok(sent.view().messages.some((m) => m.type === 'form' && m.done), sent.raw());
+  const half = await go(on());
+  await half.say('뷰티 광고 대행 맡기고 싶어요');
+  await half.say('네 보내 주세요');
+  const form = half.last();
+  assert.ok(form.type === 'form' && !form.done, half.raw());
+  assert.ok(half.botTexts().includes('아직 채우지 않았거나 확인이 필요한 칸이 있어요. 확인하고 보내 주세요.'));
+  const off = await go(formBot());
+  await off.say('뷰티 광고 대행이고 월 천만 원이요');
+  await off.say('네 보내 주세요');
+  assert.ok(!off.view().messages.some((m) => m.type === 'form' && m.done), '꺼져 있으면 보내지 않는다');
+});

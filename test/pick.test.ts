@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, serve, talk } from './helpers.ts';
-import { isQuestion, matchOption, ordinal, ordinalIndex, shortAnswer, tidy, type ChoiceOption } from '../src/engine/pick.ts';
+import { isQuestion, matchOption, ordinal, ordinalIndex, shortAnswer, submitAnswer, tidy, type ChoiceOption } from '../src/engine/pick.ts';
 import type { Snapshot } from '../src/snapshot.ts';
 
 const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
@@ -277,4 +277,9 @@ test('순서 말 — 「있는 거」 꼬리 · 맨/제일/가장 · 위에서/�
   assert.equal(o('아래에서 2'), null);
   assert.equal(o('위에서 두 번째 상품 환불돼요?'), null);
   assert.deepEqual([ordinalIndex(1, 4), ordinalIndex('last', 4), ordinalIndex(-2, 4), ordinalIndex(5, 4), ordinalIndex(-5, 4)], [0, 3, 2, -1, -1]);
+});
+
+test('보내기 말 — 긍정 짧은 대답과 「보내 · 제출해 주세요」', () => {
+  for (const x of ['네 보내 주세요', '보내 주세요', '이대로 제출해 주세요', '네', '네 진행해 주세요', '접수해 줘']) assert.equal(submitAnswer(x), true, x);
+  for (const x of ['아니요', '보내는 방법 알려 주세요', '문자로 보내 주실 수 있나요']) assert.equal(submitAnswer(x), false, x);
 });
