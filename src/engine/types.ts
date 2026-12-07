@@ -118,8 +118,8 @@ export interface VarInfo {
   options?: string[];
   sys?: boolean;
   from: string[];
-  /** 모듈에서만: 부르는 흐름이 호출 노드보다 앞에서 만든 변수(runtime 은 대화 하나에 변수 한 벌이라 그대로 읽는다). missing 은 이 변수를 만들지 않고 부르는 흐름 */
-  outer?: { flows: string[]; missing: string[] };
+  /** 바깥 변수: 들어오는 흐름이 모듈 호출 · 「다른 흐름으로」 노드보다 앞에서 만든 변수(runtime 은 대화 하나에 변수 한 벌이라 그대로 읽는다). missing 은 이 변수를 만들지 않고 들어오는 흐름, jump 는 넘어오는 자리로 들어온 것 */
+  outer?: { flows: string[]; missing: string[]; jump?: boolean };
 }
 
 export interface Problem { level: 'err' | 'warn' | 'info'; node?: string; port?: string; text: string; ctx?: string }

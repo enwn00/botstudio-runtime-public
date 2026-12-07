@@ -104,17 +104,21 @@ export function allVars(flow: Flow, bot: Bot | undefined = currentBot()): Record
     if (!map[v.key]) map[v.key] = { ...v, from: [] };
     map[v.key].from.push(n.id);
   }));
-  if (flow.kind === '모듈' && bot) Object.entries(outerVars(flow, bot)).forEach(([k, v]) => { if (!map[k]) map[k] = v; });
+  // 대화 변수는 흐름끼리 함께 쓴다 — 모듈은 부르는 자리, 다른 흐름은 넘어오는 자리(「다른 흐름으로」 노드)보다 앞에서 만든 변수를 바깥 변수로 본다
+  if (bot) Object.entries(outerVars(flow, bot)).forEach(([k, v]) => { if (!map[k]) map[k] = v; });
   return map;
 }
 
 /**
- * 모듈 바깥 변수 — 이 모듈을 부르는 자리(모듈 호출 노드)마다 그 노드보다 앞에서 만든 변수. 부르는 흐름도 모듈이면 그 바깥 변수까지(겹쳐 부르기 상한까지).
- * 어떤 부르는 흐름이 만들지 않으면 missing 에 그 흐름 이름이 들어간다(문제 탭이 경고로 알린다)
+ * 바깥 변수 — 이 흐름에 들어오는 자리마다 그 노드보다 앞에서 만든 변수. 모듈이면 부르는 자리(모듈 호출 노드), 다른 흐름이면 넘어오는 자리(「다른 흐름으로」 노드)다.
+ * 들어오는 흐름도 모듈이면 그 바깥 변수까지(겹쳐 부르기 상한까지). 엔진은 부르거나 넘어갈 때 대화 변수를 그대로 이어서 쓴다.
+ * 어떤 들어오는 흐름이 만들지 않으면 missing 에 그 흐름 이름이 들어간다(문제 탭이 경고로 알린다). 인텐트 · 이벤트로 바로 시작할 때는 따지지 않는다
  */
 function outerVars(flow: Flow, bot: Bot, seen: Set<string> = new Set([flow.id])): Record<string, VarInfo> {
   const sites: { name: string; vars: Map<string, Produced> }[] = [];
-  bot.flows.forEach((f) => f.graph.nodes.filter((n) => n.type === 'module' && n.cfg?.module === flow.id).forEach((call) => {
+  const jump = flow.kind !== '모듈';
+  const comesIn = (n: GNode) => (jump ? n.type === 'jump' && n.cfg?.flow === flow.id : n.type === 'module' && n.cfg?.module === flow.id);
+  bot.flows.filter((f) => f.id !== flow.id).forEach((f) => f.graph.nodes.filter(comesIn).forEach((call) => {
     const vars = new Map<string, Produced>();
     const anc = ancestors(f.graph, call.id);
     f.graph.nodes.filter((n) => anc.has(n.id)).forEach((n) => varsProduced(n, bot).forEach((v) => { if (!vars.has(v.key)) vars.set(v.key, v); }));
@@ -127,14 +131,14 @@ function outerVars(flow: Flow, bot: Bot, seen: Set<string> = new Set([flow.id]))
   sites.forEach(({ vars }) => vars.forEach((v, k) => {
     if (out[k] || SYS_VARS.some((s) => s.key === k)) return;
     const have = sites.filter((x) => x.vars.has(k)).map((x) => x.name), missing = sites.filter((x) => !x.vars.has(k)).map((x) => x.name);
-    out[k] = { ...v, from: [], outer: { flows: [...new Set(have)], missing: [...new Set(missing)] } };
+    out[k] = { ...v, from: [], outer: { flows: [...new Set(have)], missing: [...new Set(missing)], ...(jump ? { jump: true } : {}) } };
   }));
   return out;
 }
 /** 모듈 바깥 변수를 거슬러 찾는 깊이 — 엔진이 겹쳐 부르는 상한(5)과 같다 */
 const MAX_OUTER_DEPTH = 5;
-/** 일부 부르는 흐름만 만드는 바깥 변수의 경고 문장 */
-const outerGap = (v: VarInfo | undefined, where: string) => (v?.outer?.missing.length ? `${where}: 「${v.key}」는 「${v.outer.missing.join('」 · 「')}」에서 부르면 없습니다` : '');
+/** 일부 들어오는 흐름만 만드는 바깥 변수의 경고 문장 */
+const outerGap = (v: VarInfo | undefined, where: string) => (v?.outer?.missing.length ? `${where}: 「${v.key}」는 「${v.outer.missing.join('」 · 「')}」에서 ${v.outer.jump ? '넘어오면' : '부르면'} 없습니다` : '');
 
 export function botVarUsage(bot: Bot): Record<string, { label: string; made: string[]; used: string[] }> {
   const out: Record<string, { label: string; made: string[]; used: string[] }> = {};
