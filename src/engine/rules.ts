@@ -7,7 +7,7 @@ import { chartCfgErrors, chartPublishErrors } from './chart.ts';
 import { NO, PICK_TYPES, YES, checkVars, derivedVars, keepVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
 import { evalRow, type CondRow } from './cond.ts';
 import { ancestors, edgeFrom, reachable, START_CODE_RE, startCodeOf, startIntent, startOf } from './graph.ts';
-import { eulreul, euro, finalOf, iga, VAR_REF } from './josa.ts';
+import { eulreul, eunneun, euro, finalOf, iga, VAR_REF } from './josa.ts';
 import { bandOf, entityName, extractEntities, intentShape, scoreIntents, type Found } from './nlu.ts';
 import { curBot, curKnowledge, type DocReply } from './context.ts';
 import { COMMON_SYNONYMS, nounIn, questionNouns } from '../knowledge/ground.ts';
@@ -155,15 +155,25 @@ export function clearCfgErrors(x: unknown, W: string): string[] {
   if (list.length > SET_LIMITS.keys) out.push(`${W}: ${what}은 ${SET_LIMITS.keys}개까지입니다`);
   list.forEach((k) => {
     if (typeof k !== 'string' || !KEY_RE.test(k)) out.push(`${W}: ${what} 「${typeof k === 'string' || typeof k === 'number' ? String(k) : ''}」 — 저장 이름 규칙(영문 소문자로 시작)에 맞지 않습니다`);
-    else if (named && k.startsWith('sys_')) out.push(`${W}: 「${k}」는 시스템 값이라 비울 수 없습니다`);
+    else if (named && k.startsWith('sys_')) out.push(`${W}: 「${k}」${eunneun(k)} 시스템 값이라 비울 수 없습니다`);
   });
   return out;
 }
 /** 노드 하나의 값 설정 줄 · 들어갈 때 비우기 오류 — 설계 서비스 SetRules::errors 와 같은 차례 · 문장(사례 파일 test/fixtures/set-rules.json 을 세 곳이 읽는다) */
 export function ctxNodeErrors(n: Pick<GNode, 'type' | 'cfg' | 'clear'>, T: string): string[] {
   const out = n.type === 'set' ? setCfgErrors(n.cfg || {}, T) : [];
-  if (n.clear !== undefined) out.push(...(n.type === 'start' ? [`${T}: 시작 노드에는 「들어갈 때 비우기」를 둘 수 없습니다 — 시작 다음 노드에 두세요`] : clearCfgErrors(n.clear, `${T} 들어갈 때 비우기`)));
+  if (n.clear !== undefined) out.push(...(n.type === 'start' ? [`${T}: 시작 노드에는 「들어갈 때 비우기」를 둘 수 없습니다 — 시작 다음 노드에 두세요(시작 슬롯은 남길 이름에 넣으세요)`] : clearCfgErrors(n.clear, `${T} 들어갈 때 비우기`)));
   return out;
+}
+/**
+ * 시작 노드의 선이 바로 닿는 노드의 들어갈 때 비우기(이 흐름 값 · 시스템 값 빼고 전부)가 방금 채운 시작 인텐트 슬롯까지 지우면 경고 문장, 아니면 null.
+ * 엔진은 그대로 비운다(「처음부터 다시」 고리로 돌아올 때는 슬롯도 비워야 한다). 설계 서비스 SetRules::startSlotWarning 과 같은 문장
+ */
+export function startSlotWarning(n: Pick<GNode, 'type' | 'clear'>, T: string, slots: string[]): string | null {
+  const spec = n.type !== 'start' ? clearOf(n.clear) : null;
+  if (!spec || !('scope' in spec)) return null;
+  const lost = slots.filter((k) => !spec.keep.includes(k));
+  return lost.length ? `${T}에 들어갈 때 비우기가 시작 슬롯(${lost.join(', ')})도 지웁니다 — 남기려면 남길 이름에 넣으세요` : null;
 }
 /** 값 설정 노드의 저장 막는 오류 — 새 모양(lines)만 본다. 옛 모양은 지금까지의 검사 그대로(설계 서비스 SetRules::errors 와 같은 문장) */
 export function setCfgErrors(c: Record<string, unknown>, T: string): string[] {
@@ -379,6 +389,11 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
     ctxNodeErrors(n, T).forEach((text) => out.push({ level: 'err', node: n.id, text }));
     const entry = n.type !== 'start' ? clearOf(n.clear) : null;
     if (entry) clearWarnings(entry, `${T} 들어갈 때 비우기`, flow, bot).forEach((text) => out.push({ level: 'warn', node: n.id, text }));
+    if (entry && starts.some((st) => g.edges.some((x) => x.from === st.id && x.to === n.id))) {
+      const slots = bot.intents.find((x) => x.name === startIntent(flow))?.slots.map((sl) => sl.name) ?? [];
+      const warn = startSlotWarning(n, T, slots);
+      if (warn) out.push({ level: 'warn', node: n.id, text: warn });
+    }
     switch (n.type) {
       case 'tool': {
         const part = partById(c.part, bot.tools ?? []);
@@ -537,7 +552,7 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
 function clearWarnings(spec: ClearSpec, W: string, flow: Flow, bot: Bot): string[] {
   if ('scope' in spec) return spec.scope === 'all' && flow.kind === '모듈' ? [`${W}: 모듈 안에서 「시스템 값 빼고 전부」를 비우면 부른 시나리오의 값까지 지웁니다`] : [];
   const made = new Set(bot.flows.flatMap((f) => f.graph.nodes.flatMap((x) => varsProduced(x, bot).map((v) => v.key))));
-  return spec.keys.filter((k) => KEY_RE.test(k) && !k.startsWith('sys_') && !made.has(k)).map((k) => `${W}: 「${k}」는 이 봇 어디에서도 만들지 않습니다 — 이름이 틀렸을 수 있습니다`);
+  return spec.keys.filter((k) => KEY_RE.test(k) && !k.startsWith('sys_') && !made.has(k)).map((k) => `${W}: 「${k}」${eunneun(k)} 이 봇 어디에서도 만들지 않습니다 — 이름이 틀렸을 수 있습니다`);
 }
 
 export const errCount = (f: Flow, bot: Bot) => problems(f, bot).filter((p) => p.level === 'err').length;

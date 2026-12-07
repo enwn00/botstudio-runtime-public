@@ -5,7 +5,7 @@ import { fixture, serve, talk } from './helpers.ts';
 import type { Snapshot } from '../src/snapshot.ts';
 import { SWITCH_REPLIES } from '../src/engine/engine.ts';
 import { readFileSync } from 'node:fs';
-import { botVarUsage, ctxNodeErrors, evalRow, problems, setLines, varsProduced, varsUsed } from '../src/engine/rules.ts';
+import { botVarUsage, ctxNodeErrors, evalRow, problems, startSlotWarning, setLines, varsProduced, varsUsed } from '../src/engine/rules.ts';
 import type { Bot, Flow, GNode } from '../src/engine/types.ts';
 
 const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
@@ -166,6 +166,8 @@ const texts = (nodes: Record<string, unknown>[], level: 'err' | 'warn', kind?: s
 test('검사 — 저장 막는 오류의 사례 파일(설계 서비스 · 관리자 앱이 같은 파일을 읽는다)(시험 8)', () => {
   const { cases } = JSON.parse(readFileSync(new URL('./fixtures/set-rules.json', import.meta.url), 'utf8')) as { cases: { name: string; node: Pick<GNode, 'type' | 'cfg' | 'clear'>; errors: string[] }[] };
   for (const c of cases) assert.deepEqual(ctxNodeErrors(c.node, '「T」'), c.errors, c.name);
+  const { startSlots } = JSON.parse(readFileSync(new URL('./fixtures/set-rules.json', import.meta.url), 'utf8')) as { startSlots: { name: string; node: Pick<GNode, 'type' | 'clear'>; slots: string[]; warning: string | null }[] };
+  for (const c of startSlots) assert.equal(startSlotWarning(c.node, '「T」', c.slots), c.warning, c.name);
 });
 
 test('검사 — 새 모양의 저장 막는 오류 문장(시험 8)', () => {
@@ -188,17 +190,29 @@ test('검사 — 새 모양의 저장 막는 오류 문장(시험 8)', () => {
   const { flow, bot } = ruleBot([{ id: 'm', type: 'message', title: 'm', cfg: { text: '안녕' }, clear: { scope: 'flow', keep: ['Bad'] } }]);
   (flow.graph.nodes[0] as GNode).clear = { keys: ['a'] };
   assert.deepEqual(problems(flow, bot).filter((p) => p.level === 'err').map((p) => p.text), [
-    '「시작」: 시작 노드에는 「들어갈 때 비우기」를 둘 수 없습니다 — 시작 다음 노드에 두세요',
+    '「시작」: 시작 노드에는 「들어갈 때 비우기」를 둘 수 없습니다 — 시작 다음 노드에 두세요(시작 슬롯은 남길 이름에 넣으세요)',
     '「m」 들어갈 때 비우기: 남길 이름 「Bad」 — 저장 이름 규칙(영문 소문자로 시작)에 맞지 않습니다',
   ]);
 });
 
 test('검사 — 경고: 어디에서도 만들지 않는 이름, 모듈 안의 「시스템 값 빼고 전부」, 같은 이름에 두 번 넣기(시험 8)', () => {
-  assert.deepEqual(texts([setNode('s', [{ op: 'set', key: 'a', value: '1' }, { op: 'set', key: 'a', value: '2' }, { op: 'clear', keys: ['a', 'typo'] }])], 'warn'), [
+  assert.deepEqual(texts([setNode('s', [{ op: 'set', key: 'a', value: '1' }, { op: 'set', key: 'a', value: '2' }, { op: 'clear', keys: ['a', 'typo1'] }])], 'warn'), [
     '「s」: 「a」에 값을 두 번 넣습니다 — 뒤 줄 값이 남습니다',
-    '「s」 3번째 줄: 「typo」는 이 봇 어디에서도 만들지 않습니다 — 이름이 틀렸을 수 있습니다',
+    '「s」 3번째 줄: 「typo1」은 이 봇 어디에서도 만들지 않습니다 — 이름이 틀렸을 수 있습니다',
   ]);
   assert.deepEqual(texts([setNode('s', [{ op: 'clear', scope: 'all' }]), { id: 'e', type: 'end', title: 'e', cfg: {} }], 'warn', '모듈').filter((x) => x.includes('비우')), ['「s」 1번째 줄: 모듈 안에서 「시스템 값 빼고 전부」를 비우면 부른 시나리오의 값까지 지웁니다']);
+});
+
+test('검사 — 시작 노드 바로 다음 노드의 들어갈 때 비우기가 시작 슬롯을 지우면 경고(남길 이름에 넣으면 없음)', () => {
+  const run = (keep: string[], from = 'n0') => {
+    const { flow, bot } = ruleBot([{ id: 'm', type: 'message', title: '안내', cfg: { text: '' }, clear: { scope: 'flow', keep } }, { id: 'k', type: 'message', title: '앞', cfg: { text: '' } }]);
+    bot.intents[0].slots = [{ name: 'color', entity: 'color_e' }, { name: 'phone', entity: 'sys.phone' }];
+    flow.graph.edges = [{ id: 'x', from, port: '다음', to: 'm' }];
+    return problems(flow, bot).filter((p) => p.text.includes('시작 슬롯')).map((p) => p.text);
+  };
+  assert.deepEqual(run([]), ['「안내」에 들어갈 때 비우기가 시작 슬롯(color, phone)도 지웁니다 — 남기려면 남길 이름에 넣으세요']);
+  assert.deepEqual(run(['color', 'phone']), []);
+  assert.deepEqual(run([], 'k'), [], '시작 노드에서 바로 오지 않으면 따지지 않는다');
 });
 
 test('쓰는 곳 — 값 넣기 줄은 만드는 곳, 비우기 줄 · 들어갈 때 비우기의 이름은 쓰는 곳(쓰지 않는 변수 지우기가 지우지 않는다)(시험 9)', () => {
