@@ -10,7 +10,7 @@ import { richTextOf, youtubeIdOf, type RenderedPage } from '../render/web.ts';
 import { RenderError, runRenderPage } from '../render/web-run.ts';
 import { fetchPage } from '../fetch/page.ts';
 import { FetchError } from '../fetch/safe-fetch.ts';
-import { edgeFrom, startIntent, startOf } from './graph.ts';
+import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, type Found } from './nlu.ts';
 import { branchTrue, classify, type Branch, type Classified } from './rules.ts';
@@ -218,11 +218,18 @@ export function resetSession(s: Session) {
 }
 
 /** seed 는 처음 변수 — 봇 테스트의 시작 변수 · 테스트 입력값(sys_caller 등). 인사 흐름이 돌기 전에 넣는다 */
+/** 시작 코드가 맞는 켜 둔 시나리오 — 없으면 undefined */
+export const startCodeFlow = (s: Session, code: string): Flow | undefined => curBot().flows.find((x) => x.kind === '일반' && x.active && startCodeOf(gOf(s, x)) === code);
+
 export async function sessStart(s: Session, flowId: string | null, seed: Record<string, string> = {}) {
   resetSession(s);
   Object.assign(s.vars, seed);
   const bot = curBot();
-  const f = flowId ? flowById(flowId) : bot.flows.find((x) => x.kind === '시작' && x.active);
+  // 시작 코드(챗봇을 연 주소 · 봇 테스트의 입력값)가 켜 둔 시나리오의 시작 코드와 맞으면 그 시나리오로, 없으면 기본 시작 인사로 시작한다
+  const code = flowId ? '' : String(s.vars.sys_start_code ?? '').trim();
+  const byCode = code ? startCodeFlow(s, code) : undefined;
+  if (code) tr(s, '시작 코드', byCode ? `「${code}」 → 「${byCode.name}」` : `「${code}」${wagwa(code)} 맞는 시나리오가 없어 기본 시작 인사로 시작`);
+  const f = flowId ? flowById(flowId) : byCode ?? bot.flows.find((x) => x.kind === '시작' && x.active);
   if (!f) { say(s, 'sys', '시작 인사 흐름이 없어요.', { tone: 'warn' }); return; }
   if (s.version === 'live' && !f.live) say(s, 'sys', `「${f.name}」${eunneun(f.name)} 아직 공개 전이라 초안으로 실행해요.`, { tone: 'warn' });
   tr(s, '시작', `「${f.name}」`);

@@ -81,6 +81,9 @@ export function autoLayout(g: Graph) {
 
 export const startOf = (g: Graph) => g.nodes.find((n) => n.type === 'start');
 export const startIntent = (f: Flow): string => startOf(f.graph)?.cfg.intent || '';
+/** 시작 코드 — 챗봇을 연 주소(?start=…)가 넘긴 코드가 이 값과 같으면 대화를 이 시나리오로 시작한다. 영문 · 숫자 · 밑줄 · 붙임표 40자까지 */
+export const START_CODE_RE = /^[A-Za-z0-9_-]{1,40}$/;
+export const startCodeOf = (g: Graph): string => String(startOf(g)?.cfg.startCode ?? '').trim();
 export const gkey = (g: Graph) => JSON.stringify(g);
 
 export function versionLabel(f: Flow): { text: string; tone: 'ok' | 'warn' | 'brand' } {

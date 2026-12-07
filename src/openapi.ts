@@ -44,8 +44,9 @@ export const openapi = {
     '/v1/bots/{botId}/sessions': {
       post: {
         summary: '대화 시작',
-        description: '인트로를 쓰는 봇은 빈 대화로 시작하고, 아니면 「시작 인사」 흐름이 먼저 돈다.',
+        description: '인트로를 쓰는 봇은 빈 대화로 시작하고, 아니면 「시작 인사」 흐름이 먼저 돈다. 시작 코드(startCode, 챗봇 주소의 ?start=)가 켜 둔 시나리오의 시작 코드와 맞으면 그 시나리오로 시작한다(모양이 틀리거나 맞는 것이 없으면 무시).',
         parameters: [{ name: 'botId', in: 'path', required: true, schema: text }],
+        requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', properties: { startCode: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,40}$' } } } } } },
         responses: { 201: json(ref('Started'), '새 대화'), 404: error('이 주소의 챗봇이 없다'), 429: tooMany },
       },
     },
