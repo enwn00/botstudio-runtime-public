@@ -29,11 +29,11 @@ function setup(claudeClient?: (key: string) => Anthropic) {
   const app = buildApp({ store, aiRuns, internalSecret: SECRET, knowledge: testKnowledge(store), logger: { level: 'trace', stream: { write: (l: string) => { lines.push(l); } } } });
   const call = (method: 'GET' | 'POST', url: string, payload?: object, key?: string) =>
     app.inject({ method, url, payload, headers: { 'x-internal-secret': SECRET, ...(key ? { 'x-ai-key': key } : {}) } });
-  /** 끝날 때까지 기록을 읽는다 */
+  /** 차례가 끝날 때까지(기다림 · 끝남) 기록을 읽는다 */
   const ended = async (id: string) => {
     for (let i = 0; i < 200; i++) {
       const got = await call('GET', `/internal/ai-builder/runs/${id}`);
-      if (got.json().status === 'ended') return got;
+      if (got.json().status !== 'running') return got;
       await new Promise((r) => setTimeout(r, 5));
     }
     throw new Error('실행이 끝나지 않았습니다');
@@ -41,24 +41,67 @@ function setup(claudeClient?: (key: string) => Anthropic) {
   return { app, store, aiRuns, call, ended, lines, seen };
 }
 
-test('흉내 모드 실행 — 계획이 기록에 남고 대화 · 사용량 · 멈춘 까닭을 읽는다', async () => {
+test('흉내 모드 실행 — 계획을 보이면 멈추고 확인을 기다리며, 확인하면 만들기를 이어 가 끝 보고를 남긴다', async () => {
   const { call, ended } = setup();
   const started = await call('POST', '/internal/ai-builder/runs', { botId: 'bot_1', prompt: '환불 문의 받는 봇 만들어 줘', mode: 'mock' });
   assert.equal(started.statusCode, 202);
-  const run = (await ended(started.json().id)).json();
-  assert.equal(run.botId, 'bot_1');
-  assert.equal(run.mode, 'mock');
-  assert.equal(run.stop.reason, 'done');
-  assert.equal(run.plan.summary, '환불 문의 봇');
-  // 만들기 도구 없이(설계 서비스 연결 없음) 돌리면 도구 호출은 오류 결과로 돌아가고 대본은 끝까지 간다
+  const id = started.json().id;
+  const planned = (await ended(id)).json();
+  assert.deepEqual([planned.status, planned.phase, planned.waitingFor, planned.stop], ['waiting', 'planning', 'confirm', null]);
+  assert.equal(planned.plan.summary, '환불 문의 봇');
+  assert.deepEqual(planned.plan.counts, { intent: 2, entity: 1, scenario: 1, doc: 1, eval: 1 });
+  assert.equal(planned.calls, 1);
+  assert.deepEqual(planned.events.map((e: { type: string }) => e.type), ['user', 'assistant', 'plan', 'waiting']);
+  assert.equal(planned.messages, undefined); // 대화 원문은 화면 모양에 싣지 않는다
+  assert.deepEqual(planned.limits, { maxTokensPerCall: 16000, maxToolRounds: 40, maxTotalTokens: 300000 });
+
+  // 이어 받기 — after 뒤의 줄만
+  const tail = (await call('GET', `/internal/ai-builder/runs/${id}?after=${planned.lastSeq - 1}`)).json();
+  assert.deepEqual(tail.events.map((e: { type: string }) => e.type), ['waiting']);
+
+  const confirmed = await call('POST', `/internal/ai-builder/runs/${id}/continue`, { kind: 'confirm' });
+  assert.equal(confirmed.statusCode, 202);
+  assert.equal(confirmed.json().phase, 'building');
+  const built = (await ended(id)).json();
+  assert.deepEqual([built.status, built.phase, built.waitingFor], ['waiting', 'building', 'reply']);
   const steps = MOCK_SCRIPTS.refund.steps.length;
-  assert.equal(run.calls, steps);
-  assert.deepEqual({ input: run.usage.input, output: run.usage.output }, { input: 1000 * steps, output: 200 * steps });
-  assert.deepEqual(run.limits, { maxTokensPerCall: 16000, maxToolRounds: 40, maxTotalTokens: 300000 });
-  assert.equal(run.messages.length, steps * 2);
+  assert.equal(built.calls, steps);
+  assert.deepEqual({ input: built.usage.input, output: built.usage.output }, { input: 1000 * steps, output: 200 * steps });
+  assert.ok(built.report, '끝 보고가 있어야 합니다');
+  assert.match(built.report.summary, /초안을 만들었습니다/);
+  assert.deepEqual(built.events.at(-2).type, 'report');
+
+  // 다시 확인할 계획은 없다 — 이어 말하기만 된다
+  assert.equal((await call('POST', `/internal/ai-builder/runs/${id}/continue`, { kind: 'confirm' })).statusCode, 409);
+  assert.equal((await call('POST', `/internal/ai-builder/runs/${id}/continue`, { kind: 'message', text: '' })).statusCode, 422);
 
   const list = await call('GET', '/internal/ai-builder/bots/bot_1/runs');
-  assert.deepEqual(list.json().runs.map((r: { id: string }) => r.id), [run.id]);
+  assert.deepEqual(list.json().runs.map((r: { id: string; waitingFor: string; prompt: string }) => [r.id, r.waitingFor, r.prompt]), [[id, 'reply', '환불 문의 받는 봇 만들어 줘']]);
+
+  // 기다리는 실행을 멈추면 바로 닫힌다
+  assert.deepEqual((await call('POST', `/internal/ai-builder/runs/${id}/stop`)).json(), { stopping: true });
+  const closed = (await call('GET', `/internal/ai-builder/runs/${id}`)).json();
+  assert.deepEqual([closed.status, closed.stop.reason], ['ended', 'cancelled']);
+  assert.equal((await call('POST', `/internal/ai-builder/runs/${id}/continue`, { kind: 'message', text: '더 해 줘' })).statusCode, 409);
+});
+
+test('고쳐 줘 — 확인 전 말은 계획을 다시 세우게 하고, 새로 시작하면 기다리던 실행은 닫힌다', async () => {
+  const { call, ended } = setup();
+  const id = (await call('POST', '/internal/ai-builder/runs', { botId: 'bot_1', prompt: '환불 봇', mode: 'mock' })).json().id;
+  await ended(id);
+  const revised = await call('POST', `/internal/ai-builder/runs/${id}/continue`, { kind: 'message', text: '배송 문의도 넣어 줘', materials: [{ docKey: 'k1', title: '배송 안내' }] });
+  assert.equal(revised.statusCode, 202);
+  const again = (await ended(id)).json();
+  assert.deepEqual([again.status, again.phase, again.waitingFor], ['waiting', 'planning', 'confirm']);
+  const users = again.events.filter((e: { type: string }) => e.type === 'user');
+  assert.deepEqual(users.map((e: { kind: string }) => e.kind), ['prompt', 'revise']);
+  assert.deepEqual(users[1].materials, [{ docKey: 'k1', title: '배송 안내' }]);
+  assert.equal(again.events.filter((e: { type: string }) => e.type === 'plan').length, 2);
+
+  const next = (await call('POST', '/internal/ai-builder/runs', { botId: 'bot_1', prompt: '예약 봇', mode: 'mock' })).json().id;
+  await ended(next);
+  const old = (await call('GET', `/internal/ai-builder/runs/${id}`)).json();
+  assert.deepEqual([old.status, old.stop.reason], ['ended', 'cancelled']);
 });
 
 test('Claude 모드 — 키가 없으면 422, 키는 클라이언트에만 가고 기록 · 응답 · 로그에 없다', async () => {
@@ -69,7 +112,8 @@ test('Claude 모드 — 키가 없으면 422, 키는 클라이언트에만 가�
   const started = await call('POST', '/internal/ai-builder/runs', { botId: 'bot_1', prompt: '환불 봇', mode: 'claude' }, KEY);
   assert.equal(started.statusCode, 202);
   const got = await ended(started.json().id);
-  assert.equal(got.json().stop.reason, 'done');
+  // 계획 없이 말만 하고 끝나면 관리자 말을 기다린다
+  assert.deepEqual([got.json().status, got.json().waitingFor], ['waiting', 'reply']);
   assert.deepEqual(seen, [KEY]);
   assert.ok(!got.body.includes(KEY));
   assert.ok(!JSON.stringify(await store.aiRun(started.json().id)).includes(KEY));
@@ -129,7 +173,7 @@ test('실행 기록은 30일이 지나면 지운다', async () => {
   const old = await aiRuns.start({ botId: 'bot_1', prompt: '환불 봇', mode: 'mock' });
   await old.done;
   now += 31 * DAY;
-  const fresh = await aiRuns.start({ botId: 'bot_1', prompt: '예약 봇', mode: 'mock' });
+  const fresh = await aiRuns.start({ botId: 'bot_2', prompt: '예약 봇', mode: 'mock' });
   await fresh.done;
   const logs: string[] = [];
   const removed = await sweepOldAiRuns(store, 30 * DAY, { info: (m) => logs.push(m), error: (m) => logs.push(m) });

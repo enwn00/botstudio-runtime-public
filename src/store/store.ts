@@ -23,8 +23,8 @@ export interface SessionRecord {
 export interface AiRunRecord {
   id: string;
   botId: string;
-  /** running: 도는 중 · ended: 끝남(까닭은 state 에) */
-  status: 'running' | 'ended';
+  /** running: 도는 중 · waiting: 관리자 확인 · 말을 기다림 · ended: 끝남(까닭은 state 에) */
+  status: 'running' | 'waiting' | 'ended';
   state: Record<string, unknown>;
   /** 저장소가 읽어 줄 때만 있다(ms) */
   createdAt?: number;
@@ -84,6 +84,7 @@ export interface Store {
   saveAiRun(record: AiRunRecord): Promise<void>;
   aiRun(id: string): Promise<AiRunRecord | null>;
   /** 이 봇의 실행 기록을 최근 순으로 limit 개까지(state 는 빼고) */
+  /** 최근 실행 — state 에는 prompt · waitingFor 만 담는다 */
   recentAiRuns(botId: string, limit: number): Promise<AiRunRecord[]>;
   /** 마지막으로 바뀐 지 maxAgeMs 가 지난 실행 기록을 지운다. 지운 수를 돌려준다 */
   removeOldAiRuns(maxAgeMs: number): Promise<number>;

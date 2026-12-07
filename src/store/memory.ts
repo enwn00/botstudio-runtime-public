@@ -150,7 +150,7 @@ export class MemoryStore implements Store {
       .filter((r) => r.botId === botId)
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || (a.id < b.id ? -1 : 1))
       .slice(0, Math.max(1, Math.floor(limit)))
-      .map((r) => ({ id: r.id, botId: r.botId, status: r.status, state: {}, createdAt: r.createdAt, updatedAt: r.updatedAt }));
+      .map((r) => ({ id: r.id, botId: r.botId, status: r.status, state: { prompt: r.state.prompt ?? '', waitingFor: r.state.waitingFor ?? null }, createdAt: r.createdAt, updatedAt: r.updatedAt }));
   }
 
   async removeOldAiRuns(maxAgeMs: number): Promise<number> {
