@@ -185,7 +185,10 @@ const gOf = (s: Session, f: Flow): Graph => (s.version === 'live' && f.live ? f.
 /** 이 대화가 쓰는 시나리오들의 여러 개 고르기 항목 저장 이름 — 조건 분기 · 보이는 조건의 「포함」을 값 단위로 본다 */
 export const multiKeys = (s: Session): string[] => multiKeysOf(curBot().flows.flatMap((f) => gOf(s, f).nodes.filter((n) => n.type === 'form').map((n) => n.cfg)));
 const say = (s: Session, who: Msg['who'], text: string, extra?: Partial<Msg>) => { s.msgs.push({ who, text, ...extra }); };
-const tr = (s: Session, kind: string, text: string) => { s.trace.push({ kind, text }); };
+/** 실행 기록 한 줄 — 「말풍선에서 가림」 엔터티 값은 ●●●● 로(관리자 디버그 · 미리보기 응답 · 저장된 대화에 원문이 남지 않게). 슬롯 · 변수 값은 그대로다 */
+const tr = (s: Session, kind: string, text: string) => { s.trace.push({ kind, text: echoMasked(text, botEntities()) }); };
+/** 엔진 밖(봇 없이)에서 남기는 줄은 가릴 엔터티가 없다 */
+const botEntities = (): Entity[] => { try { return curBot().entities; } catch { return []; } };
 
 // 이번 턴에 돌린 노드 종류 — 턴 지표(turn-log.ts)가 「어느 노드에서 시간을 썼나」를 나누는 데 쓴다.
 // 대화 상태(저장되는 JSON)에는 넣지 않으려고 세션 객체를 열쇠로 따로 든다. 턴이 끝나면 takeRanNodes 로 꺼내며 비운다
@@ -1523,7 +1526,9 @@ export const ECHO_HIDDEN = '●●●●';
 export function echoMasked(text: string, entities: Entity[]): string {
   const hidden = entities.filter((e) => e.echoHide);
   if (!hidden.length) return text;
-  return extractEntities(text, hidden).sort((a, b) => b.s - a.s).reduce((t, g) => t.slice(0, g.s) + ECHO_HIDDEN + t.slice(g.e), text);
+  // 기본 엔터티(날짜 · 전화 …)도 함께 잡히므로 가림을 켠 엔터티의 자리만 가린다
+  const ids = new Set(hidden.map((e) => e.id));
+  return extractEntities(text, hidden).filter((g) => ids.has(g.entity)).sort((a, b) => b.s - a.s).reduce((t, g) => t.slice(0, g.s) + ECHO_HIDDEN + t.slice(g.e), text);
 }
 
 /**
