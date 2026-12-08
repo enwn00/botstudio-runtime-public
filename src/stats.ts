@@ -162,3 +162,31 @@ export function buildStats(botId: string, range: StatsRange, rows: StatsRows, ev
     flowsSince: eventsSince !== null && eventsSince > range.fromMs ? dateOfIndex(kstDayIndex(eventsSince)) : null,
   };
 }
+
+/**
+ * GET /internal/bots/:botId/stats 응답의 계약(JSON Schema) — 관리자 화면(설계 서비스를 거쳐)이 보는 모양.
+ * 고객용 대화 API 문서(openapi.ts)에는 넣지 않는다(내부 경로라서). test/stats.test.ts 가 실제 응답을 이 스키마로 검사한다 —
+ * 칸을 더하거나 바꾸면 여기도 고쳐야 통과한다. 모르는 칸(고객 말 · 대화 id 등)은 받지 않는다(additionalProperties: false)
+ */
+const count = { type: 'integer', minimum: 0 } as const;
+const ratio = { type: ['number', 'null'], minimum: 0, maximum: 1 } as const;
+const date = { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } as const;
+const closed = (properties: Record<string, unknown>) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
+export const botStatsSchema = closed({
+  botId: { type: 'string' },
+  from: date,
+  to: date,
+  idleMin: count,
+  generatedAt: { type: 'string' },
+  totals: closed(Object.fromEntries(['sessions', 'inProgress', 'done', 'doc', 'answered', 'handoff', 'waiting', 'missed', 'limited', 'stops'].map((k) => [k, count]))),
+  rates: closed({ solved: ratio, handoff: ratio, dropped: ratio, missed: ratio }),
+  daily: { type: 'array', items: closed({ date, sessions: count, solved: count, handoff: count, dropped: count, missed: count, other: count }) },
+  flows: {
+    type: 'array',
+    items: closed({
+      flowId: { type: 'string' }, entered: count, done: count, handoff: count, dropped: count, stops: count,
+      nodes: { type: 'array', maxItems: 10, items: closed({ nodeId: { type: 'string' }, moduleId: { type: ['string', 'null'] }, dropped: count, stops: count }) },
+    }),
+  },
+  flowsSince: { anyOf: [date, { type: 'null' }] },
+});
