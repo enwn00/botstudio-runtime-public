@@ -77,7 +77,9 @@ export class MemoryStore implements Store {
       if (f.botId !== botId || f.turns < 1 || f.started < fromMs || f.started >= toMs) continue;
       const stalled = f.outcome === 'waiting' && f.last < stalledBeforeMs, day = kstDayIndex(f.started);
       add(outcomes, `${day} ${f.outcome} ${stalled}`, { day, outcome: f.outcome, stalled });
-      if (stalled && f.waitFlow && f.waitNode) add(drops, `${f.waitFlow} ${f.waitNode} ${f.waitModule}`, { flow: f.waitFlow, node: f.waitNode, module: f.waitModule });
+      // 멈춤은 그 대화에 기다리는 시나리오로 들어온 사건이 있는 것만(사건을 남기기 전의 대화는 시나리오별 표에 넣지 않는다)
+      const entered = (this.flowEvents.get(id) ?? []).some((e) => e.kind === 'in' && e.flow === f.waitFlow);
+      if (stalled && entered && f.waitFlow && f.waitNode) add(drops, `${f.waitFlow} ${f.waitNode} ${f.waitModule}`, { flow: f.waitFlow, node: f.waitNode, module: f.waitModule });
       const seen = new Set<string>();
       for (const e of this.flowEvents.get(id) ?? []) {
         if (e.kind === 'stop') { add(events, `${e.flow} stop ${e.node} ${e.module}`, { flow: e.flow, kind: 'stop', node: e.node ?? null, module: e.module ?? null }); continue; }

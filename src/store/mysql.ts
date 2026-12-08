@@ -288,10 +288,12 @@ export class MysqlStore implements Store {
        FROM ${this.t.facts} WHERE bot_id = ? AND started_s >= ? AND started_s < ? AND turns > 0 GROUP BY day, outcome, stalled`,
       [stalled, botId, from, to],
     );
+    // 멈춤은 그 대화에 기다리는 시나리오로 들어온 사건(in)이 있는 것만 — 사건을 남기기 전의 대화는 시나리오별 표에 넣지 않는다(결과 합계에는 넣는다)
     const [drops] = await this.pool.query<RowDataPacket[]>(
-      `SELECT wait_flow, wait_node, wait_module, COUNT(*) AS n FROM ${this.t.facts}
-       WHERE bot_id = ? AND started_s >= ? AND started_s < ? AND turns > 0 AND outcome = 'waiting' AND last_s < ? AND wait_flow IS NOT NULL AND wait_node IS NOT NULL
-       GROUP BY wait_flow, wait_node, wait_module`,
+      `SELECT f.wait_flow, f.wait_node, f.wait_module, COUNT(*) AS n FROM ${this.t.facts} f
+       WHERE f.bot_id = ? AND f.started_s >= ? AND f.started_s < ? AND f.turns > 0 AND f.outcome = 'waiting' AND f.last_s < ? AND f.wait_flow IS NOT NULL AND f.wait_node IS NOT NULL
+         AND EXISTS (SELECT 1 FROM ${this.t.flowEvents} e WHERE e.session_id = f.session_id AND e.flow_id = f.wait_flow AND e.kind = 'in')
+       GROUP BY f.wait_flow, f.wait_node, f.wait_module`,
       [botId, from, to, stalled],
     );
     // 시작 · 끝 · 상담사는 대화 수, 그만둠은 일어난 수. 고객 입력이 없는 대화(채팅창만 연 것)의 사건은 뺀다
