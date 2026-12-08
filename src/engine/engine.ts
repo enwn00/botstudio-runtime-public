@@ -2168,6 +2168,9 @@ export async function submitForm(s: Session, mi: number) {
   }
   Object.assign(m.values, read);
   Object.assign(s.vars, stored);
+  // 가려서 넣은 휴대폰 · 사업자등록번호 · 이메일은 원문을 암호문으로 보관한다(F-4h) — 「원본 보내기」 도구가 이 변수를 받을 때만 풀어 쓴다.
+  // 이 턴에 바로 이어지는 도구 노드도 변수의 가린 값을 읽으므로, 턴 끝이 아니라 여기서 넣는다
+  keepPrivate(s, vis.filter(keptPrivate).map((f): [string, string] => [raw[f.key] ?? '', String(s.vars[f.key] ?? '')]).filter(([r, hidden]) => r && hidden.includes('*')));
   tr(s, '저장', vis.map((f) => f.key).join(', ') + ' (개인정보는 가려서 저장)');
   closeForm(m, 'done');
   // 낸 값을 「나」의 말풍선으로 남긴다(가린 값 · 표시명) — 폼 설정에서 끄면 완료 카드만 남는다
@@ -2175,6 +2178,10 @@ export async function submitForm(s: Session, mi: number) {
   s.wait = null;
   await follow(s, m.flow!, m.node!, '완료');
 }
+
+/** 원문을 보관하는 폼 항목 — 휴대폰 인증 · 사업자등록번호 칸과, 마스킹 유형이 전화번호 · 사업자등록번호 · 이메일인 칸(말로 받은 값과 같은 세 유형만) */
+const KEPT_MASKS = new Set(['phone', 'bizno', 'email']);
+const keptPrivate = (f: FormField): boolean => f.type === 'phone_verify' || f.type === 'bizno' || (KEPT_MASKS.has(f.mask) && !f.keepRaw);
 
 /** 시스템 오류일 때 고객에게 보일 문구 — 까닭(시간 초과 · 허용 호스트 밖 …)은 실행 기록에만 남긴다 */
 export const CHECK_SYSTEM_TEXT = '지금은 확인할 수 없어요. 잠시 뒤 다시 눌러 주세요.';
