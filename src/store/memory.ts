@@ -81,7 +81,10 @@ export class MemoryStore implements Store {
       const entered = (this.flowEvents.get(id) ?? []).some((e) => e.kind === 'in' && e.flow === f.waitFlow);
       if (stalled && entered && f.waitFlow && f.waitNode) add(drops, `${f.waitFlow} ${f.waitNode} ${f.waitModule}`, { flow: f.waitFlow, node: f.waitNode, module: f.waitModule });
       const seen = new Set<string>();
-      for (const e of this.flowEvents.get(id) ?? []) {
+      const all = this.flowEvents.get(id) ?? [];
+      for (const e of all) {
+        // 상담사로 넘긴 대화의 끝(done)은 세지 않는다 — 그 흐름은 상담사로만 센다
+        if (e.kind === 'done' && all.some((h) => h.kind === 'handoff' && h.flow === e.flow)) continue;
         if (e.kind === 'stop') { add(events, `${e.flow} stop ${e.node} ${e.module}`, { flow: e.flow, kind: 'stop', node: e.node ?? null, module: e.module ?? null }); continue; }
         // 시작 · 끝 · 상담사는 대화 수로 센다(한 대화에서 같은 흐름을 두 번 해도 1)
         if (seen.has(`${e.flow} ${e.kind}`)) continue;

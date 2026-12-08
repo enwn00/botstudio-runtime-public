@@ -49,7 +49,7 @@ export interface StatsRows {
   outcomes: { day: number; outcome: SessionOutcome; stalled: boolean; n: number }[];
   /** 멈춘 대화가 기다리던 자리마다 수 — 그 대화에 그 시나리오로 들어온 흐름 사건이 있는 것만 */
   drops: { flow: string; node: string; module: string | null; n: number }[];
-  /** 흐름 사건 — in · done · handoff 는 흐름마다 대화 수(node 없음), stop 은 흐름 · 노드마다 일어난 수 */
+  /** 흐름 사건 — in · done · handoff 는 흐름마다 대화 수(node 없음), stop 은 흐름 · 노드마다 일어난 수. 같은 흐름에서 상담사로 넘긴 대화의 done 은 뺀다 */
   events: { flow: string; kind: FlowEvent['kind']; node: string | null; module: string | null; n: number }[];
 }
 
@@ -82,7 +82,8 @@ export interface BotStats {
   to: string;
   idleMin: number;
   generatedAt: string;
-  totals: { sessions: number; inProgress: number; done: number; doc: number; answered: number; handoff: number; waiting: number; missed: number; limited: number; stops: number };
+  /** stopped 는 그만두는 말로 단계를 멈춘 채 끝난 대화 수, stops 는 그만둠이 일어난 수(한 대화에 여러 번일 수 있다) */
+  totals: { sessions: number; inProgress: number; done: number; doc: number; answered: number; handoff: number; waiting: number; stopped: number; missed: number; limited: number; stops: number };
   rates: { solved: number | null; handoff: number | null; dropped: number | null; missed: number | null };
   daily: { date: string; sessions: number; solved: number; handoff: number; dropped: number; missed: number; other: number }[];
   flows: { flowId: string; entered: number; done: number; handoff: number; dropped: number; stops: number; nodes: { nodeId: string; moduleId: string | null; dropped: number; stops: number }[] }[];
@@ -91,7 +92,7 @@ export interface BotStats {
 
 /** 모은 줄을 응답 모양으로. eventsSince 는 흐름 사건을 남기기 시작한 때(ms) — 기간 시작보다 뒤면 그날을 알린다 */
 export function buildStats(botId: string, range: StatsRange, rows: StatsRows, eventsSince: number | null, now = Date.now()): BotStats {
-  const totals = { sessions: 0, inProgress: 0, done: 0, doc: 0, answered: 0, handoff: 0, waiting: 0, missed: 0, limited: 0, stops: 0 };
+  const totals = { sessions: 0, inProgress: 0, done: 0, doc: 0, answered: 0, handoff: 0, waiting: 0, stopped: 0, missed: 0, limited: 0, stops: 0 };
   const first = kstDayIndex(range.fromMs), last = kstDayIndex(range.toMs - 1);
   const daily = Array.from({ length: last - first + 1 }, (_, i) => ({ date: dateOfIndex(first + i), sessions: 0, solved: 0, handoff: 0, dropped: 0, missed: 0, other: 0 }));
   for (const r of rows.outcomes) {
@@ -178,7 +179,7 @@ export const botStatsSchema = closed({
   to: date,
   idleMin: count,
   generatedAt: { type: 'string' },
-  totals: closed(Object.fromEntries(['sessions', 'inProgress', 'done', 'doc', 'answered', 'handoff', 'waiting', 'missed', 'limited', 'stops'].map((k) => [k, count]))),
+  totals: closed(Object.fromEntries(['sessions', 'inProgress', 'done', 'doc', 'answered', 'handoff', 'waiting', 'stopped', 'missed', 'limited', 'stops'].map((k) => [k, count]))),
   rates: closed({ solved: ratio, handoff: ratio, dropped: ratio, missed: ratio }),
   daily: { type: 'array', items: closed({ date, sessions: count, solved: count, handoff: count, dropped: count, missed: count, other: count }) },
   flows: {

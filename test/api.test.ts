@@ -259,7 +259,7 @@ test('대화 통계: 최근 대화를 결과별로 세고, 못 알아들은 말�
   assert.equal(response.statusCode, 200);
   const stats = response.json();
   assert.deepEqual({ days: stats.days, total: stats.total, truncated: stats.truncated }, { days: 7, total: 5, truncated: false });
-  assert.deepEqual(stats.byOutcome, { done: 0, doc: 1, answered: 1, waiting: 0, missed: 3, limited: 0, handoff: 0 });
+  assert.deepEqual(stats.byOutcome, { done: 0, doc: 1, answered: 1, waiting: 0, stopped: 0, missed: 3, limited: 0, handoff: 0 });
   assert.deepEqual(stats.missed.map((m: { text: string; count: number }) => [m.text, m.count]).slice(0, 1), [['오늘 점심 뭐 먹지?', 2]], '같은 말은 한 줄로 세고 많이 나온 것이 앞에 온다');
   const texts = stats.missed.map((m: { text: string }) => m.text);
   assert.ok(texts.includes('근처 맛집 추천해 주세요'), '나중에 다른 답을 받은 대화의 못 알아들은 말도 모은다');
