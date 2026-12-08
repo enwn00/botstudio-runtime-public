@@ -172,20 +172,33 @@ export function submitAnswer(text: string): boolean {
 }
 
 /** 폼을 그만두는 말 — 「(그냥) 안 할래요 · 그만할게요 · 취소할게요 · 나갈게요」. 폼을 기다리는 중에만 쓴다(말 전체가 이 꼴일 때만) */
+const EXIT_WORDS = /^(그냥|이제|저)?(안할(래요|게요|래|게)|안해요|그만(할래요|할게요|둘래요|둘게요|할래|할게|하기|요)?|취소(할래요|할게요|해주세요|해줘요|해줘|요)?|나갈(래요|게요)|나가기|나갈래|안하고싶어요)$/;
+/** 그만두는 말 앞에 붙는 짧은 말머리(「아니요 · 음 · 그냥 · 네」) — 떼고 남은 말이 그만두는 말이면 그만두는 말로 본다(E-5c) */
+const LEAVE_HEAD = /^(아니(요|에요|예요)?|아뇨|음+|으음|어+|흠+|그냥|저기요?|저|이제|네|예|아)+/;
+
 export function exitAnswer(text: string): boolean {
   const f = flat(String(text).replace(/[.,!?~…]/g, ''));
-  if (!f || f.length > 16) return false;
-  return /^(그냥|이제|저)?(안할(래요|게요|래|게)|안해요|그만(할래요|할게요|둘래요|둘게요|할래|할게|하기|요)?|취소(할래요|할게요|해주세요|해줘요|해줘|요)?|나갈(래요|게요)|나가기|나갈래|안하고싶어요)$/.test(f);
+  if (!f || f.length > 20) return false;
+  if (f.length <= 16 && EXIT_WORDS.test(f)) return true;
+  if (isQuestion(text)) return false;
+  const rest = f.replace(LEAVE_HEAD, '');
+  return rest !== f && !!rest && rest.length <= 16 && EXIT_WORDS.test(rest);
 }
 
 /**
  * 버튼 · 목록 대기에서 그만두는 말 — 폼의 그만두는 말(exitAnswer)과 「아니요」 같은 짧은 거절, 「처음으로」.
- * 말 전체가 이 꼴일 때만(「아니요 환불이요」처럼 다른 말이 붙으면 아니다)
+ * 말 전체가 이 꼴이거나, 짧은 말머리(「아니요 · 음 · 그냥」) 뒤가 이 꼴일 때만(「아니요 환불이요」처럼 다른 말이 붙으면 아니다). 물음꼴은 아니다
  */
 export function leaveAnswer(text: string): boolean {
   const f = flat(String(text).replace(/[.,!?~…]/g, ''));
-  if (!f || f.length > 16) return false;
-  return exitAnswer(text) || shortAnswer(text) === 'no' || /^(그냥|이제)?처음(으로|부터)(돌아갈(래요|게요)|갈(래요|게요)|가기|가주세요|해주세요|요)?$/.test(f);
+  if (!f || f.length > 20) return false;
+  if (exitAnswer(text)) return true;
+  const home = (x: string) => /^(그냥|이제)?처음(으로|부터)(돌아갈(래요|게요)|갈(래요|게요)|가기|가주세요|해주세요|요)?$/.test(x);
+  if (f.length <= 16 && (shortAnswer(text) === 'no' || home(f))) return true;
+  if (isQuestion(text)) return false;
+  // 「아니요 처음으로요」 — 말머리를 떼고 남은 말이 처음으로 가는 말(E-5c)
+  const rest = f.replace(LEAVE_HEAD, '');
+  return rest !== f && !!rest && rest.length <= 16 && home(rest);
 }
 
 /** 물음꼴 — 물음표, 또는 「나요 · 까요 · 인가요 · 뭐예요 · 얼마」로 끝남. 「그 외 먼저」가 켜져 있어도 물음꼴은 지금처럼 답한다 */

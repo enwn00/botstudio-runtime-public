@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, serve, talk } from './helpers.ts';
-import { leaveAnswer } from '../src/engine/pick.ts';
+import { exitAnswer, leaveAnswer } from '../src/engine/pick.ts';
 import type { Snapshot } from '../src/snapshot.ts';
 
 const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
@@ -168,4 +168,16 @@ test('목록 대기 — 출구를 켰어도 잇지 않았거나, 켜지 않았�
     await t.say('그만할게요');
     assert.equal(t.botTexts().at(-1), STOPPED, `leaveExit=${on}`);
   }
+});
+
+test('그만두는 말 — 짧은 말머리(아니요 · 음 · 그냥) 뒤의 그만두는 말도 받고, 물음꼴 · 다른 말은 받지 않는다(E-5c)', async () => {
+  for (const t of ['아니요 그만할게요', '아뇨 취소할게요', '음 그만할래요', '네 그만할게요', '아니요 처음으로요']) assert.ok(leaveAnswer(t), t);
+  for (const t of ['아니요 그만할게요?', '아니요 그만두면 어떻게 되나요', '아니요 환불이요', '음 판교점이요']) assert.ok(!leaveAnswer(t), t);
+  assert.ok(exitAnswer('아니요 그만할게요'), '폼의 나가기도 같은 말을 받는다');
+  assert.ok(!exitAnswer('아니요'), '폼에서 「아니요」만으로는 나가지 않는다(지금처럼)');
+  const { app } = await serve(list());
+  const t = await talk(app);
+  await t.say('아니요 그만할게요');
+  assert.equal(t.view().wait, null);
+  assert.equal(t.botTexts().at(-1), STOPPED);
 });
