@@ -8,6 +8,7 @@ import type { Bot } from './types.ts';
 import { fetchSafe } from '../fetch/safe-fetch.ts';
 import { openToolSecret } from './tool-secret.ts';
 import { sampleApi } from '../fetch/sample-api.ts';
+import { timed } from '../timing.ts';
 
 /**
  * 문서에서 찾은 답 하나.
@@ -91,7 +92,9 @@ const TOOL_MAX_BYTES = 1024 * 1024;
  * 3초 · 1MB, JSON 만. 실패는 예외(엔진이 「시스템 오류」로 본다). 2xx 가 아닌 응답도 본문이 JSON 이면 같이 돌려준다(입력 폼의 제출 시 검증이 실패 문구를 꺼낸다).
  * 예시 API 도구는 이 길을 타지 않는다(sampleHttp) — 등록 도구가 예시 API 주소를 적으면 여기서 허용 호스트 검사에 막힌다
  */
-export const toolHttp: ToolHttp = async ({ method, url, body, headers: sealed }) => {
+export const toolHttp: ToolHttp = (req) => timed('tool', () => callTool(req));
+
+const callTool: ToolHttp = async ({ method, url, body, headers: sealed }) => {
   // 요청 헤더 — 잠근 값을 이번 호출에서만 푼다(풀지 못하면 부르지 않고 「시스템 오류」). 이름은 소문자로(기본 머리말과 겹쳐 두 번 가지 않게)
   const headers = Object.fromEntries((sealed ?? []).map((h) => [h.name.toLowerCase(), openToolSecret(h.secret ?? '')]));
   const res = await fetchSafe(url, {
@@ -109,7 +112,7 @@ export const toolHttp: ToolHttp = async ({ method, url, body, headers: sealed })
 };
 
 /** 예시 API 도구(catalog.ts SAMPLE_TOOLS)의 호출 — 네트워크로 나가지 않고 흉내 응답으로 답한다. 예시 API 도구만 이것을 쓴다 */
-export const sampleHttp: ToolHttp = (req) => sampleApi(req);
+export const sampleHttp: ToolHttp = (req) => timed('tool', () => sampleApi(req));
 
 let hashKey = '';
 /** 원문 대신 남길 대조 값을 만들 때 쓰는 열쇠. 서버가 뜰 때 한 번 정한다 */

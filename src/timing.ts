@@ -8,11 +8,16 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 /**
- * embed(질문 임베딩) · search(문서 찾기 — 임베딩 · 답 만들기를 뺀 나머지: 낱말 찾기 · 순위 · 조각 옮기기) · intent_assist(인텐트 보조 모델) ·
- * rewrite(이어지는 질문 다시 쓰기 모델) · answer(답 만들기 모델) · ground(근거 뒤 검사) · model_load(위 단계 안의 모델 싣기, 겹쳐 셈)
+ * classify(발화 나누기 — 규칙 · 낱말 점수, 안에서 부른 embed · search · intent_assist 는 뺀 자기 시간) · embed(질문 임베딩) ·
+ * search(문서 찾기 — 임베딩 · 답 만들기를 뺀 나머지: 낱말 찾기 · 순위 · 조각 옮기기) · intent_assist(인텐트 보조 모델) ·
+ * rewrite(이어지는 질문 다시 쓰기 모델) · answer(답 만들기 모델) · ground(근거 뒤 검사) ·
+ * tool(API 도구 호출 — 도구 노드 · 폼 검증 · 목록 · 보기 불러오기, 예시 API 포함) · web(웹 콘텐츠 페이지 가져오기) ·
+ * other(그 밖 — 엔진이 턴을 돈 시간에서 위 단계를 뺀 나머지: 노드 실행 · 상태 정리) · model_load(위 단계 안의 모델 싣기, 겹쳐 셈)
  */
-export type Stage = 'embed' | 'search' | 'intent_assist' | 'rewrite' | 'answer' | 'ground' | 'model_load';
-export const STAGES: Stage[] = ['embed', 'search', 'intent_assist', 'rewrite', 'answer', 'ground', 'model_load'];
+export type Stage = 'classify' | 'embed' | 'search' | 'intent_assist' | 'rewrite' | 'answer' | 'ground' | 'tool' | 'web' | 'other' | 'model_load';
+export const STAGES: Stage[] = ['classify', 'embed', 'search', 'intent_assist', 'rewrite', 'answer', 'ground', 'tool', 'web', 'other', 'model_load'];
+/** 재어 넣는 단계 — other(나머지) · model_load(겹쳐 셈)는 따로 정한다 */
+export type TimedStage = Exclude<Stage, 'other' | 'model_load'>;
 
 export class StageTimer {
   private readonly ms = new Map<Stage, number>();
@@ -27,6 +32,12 @@ export class StageTimer {
   loads(): Partial<Record<Stage, number>> {
     return Object.fromEntries(STAGES.filter((s) => (this.loadsIn.get(s) ?? 0) > 0).map((s) => [s, Math.round(this.loadsIn.get(s)!)]));
   }
+  /** 턴 전체(엔진이 돈 시간)에서 잰 단계를 뺀 나머지를 other 로 둔다 — 동시에 돈 단계로 합이 넘으면 0(남기지 않음) */
+  finish(totalMs: number): void {
+    let used = 0;
+    for (const [stage, ms] of this.ms) if (stage !== 'model_load' && stage !== 'other') used += ms;
+    this.ms.set('other', Math.max(0, totalMs - used));
+  }
   /** 0 보다 큰 단계만, 밀리초 정수로 */
   result(): Partial<Record<Stage, number>> {
     return Object.fromEntries(STAGES.filter((s) => (this.ms.get(s) ?? 0) > 0).map((s) => [s, Math.round(this.ms.get(s)!)]));
@@ -40,7 +51,7 @@ const current = new AsyncLocalStorage<Frame>();
 export const withTimer = <T>(timer: StageTimer, fn: () => Promise<T>): Promise<T> => current.run({ timer, child: 0, stage: null }, fn);
 
 /** 한 단계를 잰다. 기록기가 없으면 그냥 돈다 */
-export async function timed<T>(stage: Exclude<Stage, 'model_load'>, fn: () => Promise<T> | T): Promise<T> {
+export async function timed<T>(stage: TimedStage, fn: () => Promise<T> | T): Promise<T> {
   const parent = current.getStore();
   if (!parent) return fn();
   const frame: Frame = { timer: parent.timer, child: 0, stage };

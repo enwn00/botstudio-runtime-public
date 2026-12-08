@@ -9,6 +9,7 @@ import { CHART_EMPTY_TEXT, CHART_FAIL_TEXT, chartSpec, drawChart, type ChartShow
 import { richTextOf, youtubeIdOf, type RenderedPage } from '../render/web.ts';
 import { RenderError, runRenderPage } from '../render/web-run.ts';
 import { fetchPage } from '../fetch/page.ts';
+import { timed } from '../timing.ts';
 import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
@@ -549,7 +550,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
           Object.assign(shown, { ok: true, body: [{ t: 'yt', a: { id: yt, thumb: `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` } }], cover: `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`, title: shown.title || '동영상' });
         } else {
           try {
-            const page = await fetchPage(url);
+            const page = await timed('web', () => fetchPage(url));
             if (page.kind === 'image') Object.assign(shown, { ok: true, body: spec.images ? [{ t: 'img', a: { src: page.url, alt: shown.title } }] : [], cover: page.url, title: shown.title || shown.site });
             else { html = page.html; base = page.url; }
           } catch (error) {

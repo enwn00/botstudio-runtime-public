@@ -683,8 +683,9 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
 
     // 엔진이 도는 동안의 단계별 시간(timing.ts) — 로그 한 줄의 stages 로. 실패한 턴도 잰 만큼 남긴다
     const timedTurn = async <T>(request: object, fn: () => Promise<T>): Promise<T> => {
-      const timer = new StageTimer();
+      const timer = new StageTimer(), started = performance.now();
       try { return await withTimer(timer, fn); } finally {
+        timer.finish(performance.now() - started);
         const stages = timer.result(), loads = timer.loads();
         if (Object.keys(stages).length) Object.assign(turns.get(request) ?? {}, { stages, ...(Object.keys(loads).length ? { loads } : {}) });
       }
