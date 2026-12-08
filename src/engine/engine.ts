@@ -176,7 +176,16 @@ export interface Session {
    * 「못 알아들었을 때」 흐름에서 시나리오로 넘어갈 때 슬롯을 채우는 데 쓴다
    */
   opener?: { text: string; flow: string; narrowed?: string[]; held?: Found[] };
+  /** 통계용 흐름 사건(4-ST) — 흐름 · 노드 id 와 일의 종류만 담는다(고객 말 · 값은 없음). 대화당 MAX_FLOW_EVENTS 줄까지, 넘으면 버린다 */
+  events?: FlowEvent[];
 }
+
+/**
+ * 흐름 단위 일 — in: 시나리오 시작 · done: 끝남 · handoff: 상담사 연결 · stop: 기다리던 단계를 그만둠(leave: 그만두는 말 · [나가기], switch: 다른 흐름으로 바뀜).
+ * flow 는 바깥 시나리오(모듈 안이면 부른 시나리오), module 은 그 노드가 든 모듈
+ */
+export type FlowEvent = { flow: string; kind: 'in' | 'done' | 'handoff' | 'stop'; node?: string; module?: string; why?: 'leave' | 'switch' };
+export const MAX_FLOW_EVENTS = 50;
 
 export function newSession(id: Session['id'], version: Session['version'], toolResults: Record<string, string>): Session {
   return { id, msgs: [], vars: {}, wait: null, at: null, stack: [], trace: [], ended: false, version, toolResults };

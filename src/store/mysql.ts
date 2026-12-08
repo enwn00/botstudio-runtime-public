@@ -1,5 +1,7 @@
 import mysql, { type Pool, type PoolConnection, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import type { Snapshot } from '../snapshot.ts';
+import { eventsOf, factsOf, type StatsRows } from '../stats.ts';
+import type { SessionOutcome } from '../conversation.ts';
 import { Conflict, joinRich, type AiRunRecord, splitRich, type SessionRecord, type Store } from './store.ts';
 
 export interface MysqlConfig { host: string; port: number; user: string; password: string; database: string }
@@ -11,7 +13,8 @@ const REMOVE_BATCH = 1000;
  * 테이블을 만들고 바꾸는 단계. 순서대로 한 번씩만 실행하고, 어디까지 했는지 schema_migrations 에 적는다.
  * 이미 나간 단계는 고치지 않는다 — 바꿀 것이 생기면 맨 뒤에 새 단계를 붙인다.
  */
-const schemaSteps = (t: Tables): string[] => [
+type Step = string | ((connection: PoolConnection) => Promise<void>);
+const schemaSteps = (t: Tables): Step[] => [
   `CREATE TABLE IF NOT EXISTS ${t.releases} (
     bot_id VARCHAR(40) NOT NULL,
     release_no INT UNSIGNED NOT NULL,
@@ -62,11 +65,62 @@ const schemaSteps = (t: Tables): string[] => [
     KEY ai_runs_bot_updated (bot_id, updated_at),
     KEY ai_runs_updated (updated_at)
   )`,
+  // 통계(4-ST) — 대화마다 작은 요약. 고객 말 · 변수 · 폼 값은 넣지 않는다. 시각은 초(UNIX) — 날짜는 한국 시간으로 계산해 나눈다(stats.ts)
+  `CREATE TABLE IF NOT EXISTS ${t.facts} (
+    session_id CHAR(32) NOT NULL PRIMARY KEY,
+    bot_id VARCHAR(40) NOT NULL,
+    started_s INT UNSIGNED NOT NULL,
+    last_s INT UNSIGNED NOT NULL,
+    turns SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    outcome VARCHAR(10) NOT NULL,
+    wait_flow VARCHAR(64) NULL,
+    wait_node VARCHAR(64) NULL,
+    wait_module VARCHAR(64) NULL,
+    KEY session_facts_bot_started (bot_id, started_s)
+  )`,
+  // 흐름 단위 일(시작 · 끝 · 상담사 · 그만둠) — 대화당 50줄까지(engine.ts MAX_FLOW_EVENTS). 기간으로 거르려고 대화 시작 때를 함께 둔다
+  `CREATE TABLE IF NOT EXISTS ${t.flowEvents} (
+    session_id CHAR(32) NOT NULL,
+    seq TINYINT UNSIGNED NOT NULL,
+    bot_id VARCHAR(40) NOT NULL,
+    started_s INT UNSIGNED NOT NULL,
+    flow_id VARCHAR(64) NOT NULL,
+    kind VARCHAR(8) NOT NULL,
+    node_id VARCHAR(64) NULL,
+    module_id VARCHAR(64) NULL,
+    stop_why VARCHAR(8) NULL,
+    PRIMARY KEY (session_id, seq),
+    KEY session_flow_events_bot_started (bot_id, started_s)
+  )`,
+  // 이미 있는 대화로 요약을 채운다 — 흐름 사건은 채우지 않는다(옛 실행 기록에는 노드가 없다). 그래서 시나리오별 표는 이 단계 뒤의 대화부터
+  (connection) => backfillFacts(connection, t),
 ];
 
-interface Tables { releases: string; sessions: string; vectors: string; usage: string; aiRuns: string; migrations: string }
+/** 흐름 사건 표를 만든 단계(1부터) — 그 단계를 실행한 때부터 사건이 남는다 */
+const EVENTS_STEP = 10;
+/** 요약을 채울 때 한 번에 읽는 대화 수 */
+const BACKFILL_BATCH = 200;
 
-const tablesOf = (prefix: string): Tables => ({ releases: `${prefix}bot_releases`, sessions: `${prefix}sessions`, vectors: `${prefix}knowledge_vectors`, usage: `${prefix}daily_usage`, aiRuns: `${prefix}ai_builder_runs`, migrations: `${prefix}schema_migrations` });
+async function backfillFacts(connection: PoolConnection, t: Tables): Promise<void> {
+  let after = '';
+  for (;;) {
+    const [rows] = await connection.query<RowDataPacket[]>(
+      `SELECT id, bot_id, state, UNIX_TIMESTAMP(created_at) AS created_s, UNIX_TIMESTAMP(updated_at) AS updated_s FROM ${t.sessions} WHERE id > ? ORDER BY id LIMIT ${BACKFILL_BATCH}`,
+      [after],
+    );
+    if (!rows.length) return;
+    const values = rows.map((row) => {
+      const f = factsOf(row.state as SessionRecord['state']);
+      return [row.id, row.bot_id, Math.floor(Number(row.created_s)), Math.floor(Number(row.updated_s)), Math.min(f.turns, 65_535), f.outcome, f.waitFlow, f.waitNode, f.waitModule];
+    });
+    await connection.query(`INSERT IGNORE INTO ${t.facts} (session_id, bot_id, started_s, last_s, turns, outcome, wait_flow, wait_node, wait_module) VALUES ?`, [values]);
+    after = String(rows.at(-1)!.id);
+  }
+}
+
+interface Tables { releases: string; sessions: string; vectors: string; usage: string; aiRuns: string; facts: string; flowEvents: string; migrations: string }
+
+const tablesOf = (prefix: string): Tables => ({ releases: `${prefix}bot_releases`, sessions: `${prefix}sessions`, vectors: `${prefix}knowledge_vectors`, usage: `${prefix}daily_usage`, aiRuns: `${prefix}ai_builder_runs`, facts: `${prefix}session_facts`, flowEvents: `${prefix}session_flow_events`, migrations: `${prefix}schema_migrations` });
 
 /** 한 번에 묻는 · 넣는 벡터 수 */
 const VECTOR_BATCH = 500;
@@ -139,6 +193,8 @@ export class MysqlStore implements Store {
 
   async removeBot(botId: string): Promise<void> {
     await this.pool.execute(`DELETE FROM ${this.t.releases} WHERE bot_id = ?`, [botId]);
+    await this.pool.execute(`DELETE FROM ${this.t.facts} WHERE bot_id = ?`, [botId]);
+    await this.pool.execute(`DELETE FROM ${this.t.flowEvents} WHERE bot_id = ?`, [botId]);
   }
 
   async removeOldReleases(botId: string, keep: number): Promise<number> {
@@ -178,10 +234,87 @@ export class MysqlStore implements Store {
 
   async createSession(record: SessionRecord): Promise<void> {
     const { light, rich } = splitRich(record.state);
-    await this.pool.execute(
-      `INSERT INTO ${this.t.sessions} (id, bot_id, release_no, rev, state, rich) VALUES (?, ?, ?, ?, ?, ?)`,
-      [record.id, record.botId, record.release, record.rev, JSON.stringify(light), jsonOrNull(rich)],
+    await this.inTransaction(async (connection) => {
+      await connection.execute(
+        `INSERT INTO ${this.t.sessions} (id, bot_id, release_no, rev, state, rich) VALUES (?, ?, ?, ?, ?, ?)`,
+        [record.id, record.botId, record.release, record.rev, JSON.stringify(light), jsonOrNull(rich)],
+      );
+      await this.keepFacts(connection, record);
+    });
+  }
+
+  private async inTransaction(fn: (connection: PoolConnection) => Promise<void>): Promise<void> {
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      try {
+        await fn(connection);
+        await connection.commit();
+      } catch (error) {
+        await connection.rollback();
+        throw error;
+      }
+    } finally {
+      connection.release();
+    }
+  }
+
+  /** 통계 요약을 고쳐 쓰고 새 흐름 사건을 넣는다(대화 저장과 같은 트랜잭션). 마지막 입력 때는 입력 수가 바뀔 때만 옮긴다 */
+  private async keepFacts(connection: PoolConnection, record: SessionRecord): Promise<void> {
+    const f = factsOf(record.state);
+    await connection.execute(
+      `INSERT INTO ${this.t.facts} (session_id, bot_id, started_s, last_s, turns, outcome, wait_flow, wait_node, wait_module)
+       VALUES (?, ?, UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE last_s = IF(turns <> VALUES(turns), VALUES(last_s), last_s), turns = VALUES(turns), outcome = VALUES(outcome),
+         wait_flow = VALUES(wait_flow), wait_node = VALUES(wait_node), wait_module = VALUES(wait_module)`,
+      [record.id, record.botId, Math.min(f.turns, 65_535), f.outcome, f.waitFlow, f.waitNode, f.waitModule],
     );
+    const events = eventsOf(record.state);
+    if (!events.length) return;
+    const [rows] = await connection.execute<RowDataPacket[]>(`SELECT started_s FROM ${this.t.facts} WHERE session_id = ?`, [record.id]);
+    const started = Number(rows[0].started_s);
+    // 순번이 이미 있는 줄은 그대로 둔다 — 사건은 뒤에만 붙으므로 새 줄만 들어간다
+    await connection.query(
+      `INSERT IGNORE INTO ${this.t.flowEvents} (session_id, seq, bot_id, started_s, flow_id, kind, node_id, module_id, stop_why) VALUES ?`,
+      [events.map((e, i) => [record.id, i, record.botId, started, e.flow, e.kind, e.node ?? null, e.module ?? null, e.why ?? null])],
+    );
+  }
+
+  async statsRows(botId: string, fromMs: number, toMs: number, stalledBeforeMs: number): Promise<StatsRows> {
+    const from = Math.floor(fromMs / 1000), to = Math.floor(toMs / 1000), stalled = Math.floor(stalledBeforeMs / 1000);
+    // 날짜는 한국 시간 자정 기준 날짜 번호 — DB 의 시간대 설정과 상관없게 초로 계산한다. 정수 나눗셈(DIV) — 「/」 는 소수 넷째 자리에서 반올림해 23:59:59 를 다음 날로 넘긴다
+    const [outcomes] = await this.pool.query<RowDataPacket[]>(
+      `SELECT (started_s + 32400) DIV 86400 AS day, outcome, (outcome = 'waiting' AND last_s < ?) AS stalled, COUNT(*) AS n
+       FROM ${this.t.facts} WHERE bot_id = ? AND started_s >= ? AND started_s < ? AND turns > 0 GROUP BY day, outcome, stalled`,
+      [stalled, botId, from, to],
+    );
+    const [drops] = await this.pool.query<RowDataPacket[]>(
+      `SELECT wait_flow, wait_node, wait_module, COUNT(*) AS n FROM ${this.t.facts}
+       WHERE bot_id = ? AND started_s >= ? AND started_s < ? AND turns > 0 AND outcome = 'waiting' AND last_s < ? AND wait_flow IS NOT NULL AND wait_node IS NOT NULL
+       GROUP BY wait_flow, wait_node, wait_module`,
+      [botId, from, to, stalled],
+    );
+    // 시작 · 끝 · 상담사는 대화 수, 그만둠은 일어난 수. 고객 입력이 없는 대화(채팅창만 연 것)의 사건은 뺀다
+    const [events] = await this.pool.query<RowDataPacket[]>(
+      `SELECT e.flow_id, e.kind, IF(e.kind = 'stop', e.node_id, NULL) AS node_id, IF(e.kind = 'stop', e.module_id, NULL) AS module_id,
+         IF(e.kind = 'stop', COUNT(*), COUNT(DISTINCT e.session_id)) AS n
+       FROM ${this.t.flowEvents} e JOIN ${this.t.facts} f ON f.session_id = e.session_id AND f.turns > 0
+       WHERE e.bot_id = ? AND e.started_s >= ? AND e.started_s < ?
+       GROUP BY e.flow_id, e.kind, IF(e.kind = 'stop', e.node_id, NULL), IF(e.kind = 'stop', e.module_id, NULL)`,
+      [botId, from, to],
+    );
+    return {
+      outcomes: outcomes.map((r) => ({ day: Number(r.day), outcome: r.outcome as SessionOutcome, stalled: Number(r.stalled) === 1, n: Number(r.n) })),
+      drops: drops.map((r) => ({ flow: String(r.wait_flow), node: String(r.wait_node), module: r.wait_module === null ? null : String(r.wait_module), n: Number(r.n) })),
+      events: events.map((r) => ({ flow: String(r.flow_id), kind: r.kind, node: r.node_id === null ? null : String(r.node_id), module: r.module_id === null ? null : String(r.module_id), n: Number(r.n) })),
+    };
+  }
+
+  private since: Promise<number | null> | undefined;
+  async eventsSince(): Promise<number | null> {
+    this.since ??= this.pool.query<RowDataPacket[]>(`SELECT UNIX_TIMESTAMP(applied_at) AS at FROM ${this.t.migrations} WHERE version = ?`, [EVENTS_STEP])
+      .then(([rows]) => (rows.length ? Number(rows[0].at) * 1000 : null));
+    return this.since;
   }
 
   async session(id: string): Promise<SessionRecord | null> {
@@ -203,11 +336,14 @@ export class MysqlStore implements Store {
 
   async saveSession(record: SessionRecord): Promise<void> {
     const { light, rich } = splitRich(record.state);
-    const [result] = await this.pool.execute<ResultSetHeader>(
-      `UPDATE ${this.t.sessions} SET state = ?, rich = ?, rev = rev + 1 WHERE id = ? AND rev = ?`,
-      [JSON.stringify(light), jsonOrNull(rich), record.id, record.rev],
-    );
-    if (result.affectedRows !== 1) throw new Conflict('다른 요청이 먼저 이 대화를 바꿨습니다.');
+    await this.inTransaction(async (connection) => {
+      const [result] = await connection.execute<ResultSetHeader>(
+        `UPDATE ${this.t.sessions} SET state = ?, rich = ?, rev = rev + 1 WHERE id = ? AND rev = ?`,
+        [JSON.stringify(light), jsonOrNull(rich), record.id, record.rev],
+      );
+      if (result.affectedRows !== 1) throw new Conflict('다른 요청이 먼저 이 대화를 바꿨습니다.');
+      await this.keepFacts(connection, record);
+    });
   }
 
   async removeIdleSessions(idleMs: number): Promise<number> {
@@ -344,7 +480,8 @@ async function runSteps(connection: PoolConnection, t: Tables): Promise<void> {
   const applied = Number(rows[0].version);
   const steps = schemaSteps(t);
   for (let version = applied + 1; version <= steps.length; version++) {
-    await connection.query(steps[version - 1]);
+    const step = steps[version - 1];
+    if (typeof step === 'string') await connection.query(step); else await step(connection);
     await connection.query(`INSERT INTO ${t.migrations} (version) VALUES (?)`, [version]);
   }
 }
