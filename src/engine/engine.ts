@@ -1311,7 +1311,7 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
  * 폼 대기 중 다른 흐름의 인텐트로 나뉜 말(E-1d) — 열린 폼이 있는 흐름(모듈이면 부른 바깥 흐름까지)의 시작 인텐트 슬롯으로 다시 읽어
  * 빈 칸을 채운다. 엔터티를 뺀 나머지 말에 다른 내용이 없고 물음꼴이 아닐 때만(「CC2041 1234」). 같은 시나리오 인텐트는 answerBySlot 이 맡는다
  */
-function fillFormByOwnSlots(s: Session, bot: Bot, w: NonNullable<Session['wait']>, c: Extract<Classified, { kind: 'intent' }>, text: string): boolean {
+function fillFormByOwnSlots(s: Session, bot: Bot, w: StepWait, c: Extract<Classified, { kind: 'intent' }>, text: string): boolean {
   if (!c.ents.length || isQuestion(text) || tokens(text, bot.entities).length) return false;
   const own = [...new Set([w.flow, s.stack[0]?.flow].filter((id): id is string => !!id))];
   if (own.includes(c.flow?.id ?? '')) return false;
