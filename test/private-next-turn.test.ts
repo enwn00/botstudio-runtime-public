@@ -15,12 +15,15 @@ import { SECRET, fixture, serve, talk } from './helpers.ts';
 let api: Server;
 let base = '';
 const seen: string[] = [];
-/** 시험용 주문 조회 API — 받은 검색어(q)를 기록하고, 그 값을 담은 줄 하나를 돌려준다 */
+/** 받은 사업자등록번호 입력(b) — 제출 검증 시험이 본다 */
+const seenB: string[] = [];
+/** 시험용 주문 조회 API — 받은 검색어(q)를 기록하고, 그 값을 담은 줄 하나를 돌려준다(주소 찾기용 results 도 함께) */
 before(async () => {
   api = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     seen.push(url.searchParams.get('q') ?? '');
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ items: [{ id: 'O1', name: '주문 O1' }] }));
+    seenB.push(url.searchParams.get('b') ?? '');
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ items: [{ id: 'O1', name: '주문 O1' }], results: [{ road: '서울 중구 세종대로 110', zip: '04524' }] }));
   });
   await new Promise<void>((r) => api.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
@@ -31,7 +34,7 @@ const e = (id: string, from: string, port: string, to: string) => ({ id, from, p
 const tool = (raw: boolean): ApiTool => ({ id: 'order_find', name: '주문 찾기', desc: '', method: 'GET', url: `${base}/orders?q={검색어}`, inputs: [{ label: '검색어', req: true }], outputs: [], raw });
 
 /** 「주문 확인」: 처음 한 말을 q 에 담고 → 보기 하나(턴이 바뀜) → 주문 고르기 폼(선택지를 도구로) */
-async function orderTalk(raw: boolean, { toolNode = false, options = {} }: { toolNode?: boolean; options?: Record<string, unknown> } = {}) {
+async function orderTalk(raw: boolean, { toolNode = false, options = {}, form }: { toolNode?: boolean; options?: Record<string, unknown>; form?: Record<string, unknown> } = {}) {
   const snap = fixture() as unknown as Record<string, unknown> & { flows: unknown[]; intro: Record<string, unknown> };
   snap.flows = [...(snap.flows as { kind: string }[]).filter((f) => f.kind === '폴백'), {
     id: 'f_order', name: '주문 확인', kind: '일반', active: true, ver: 1,
@@ -40,16 +43,16 @@ async function orderTalk(raw: boolean, { toolNode = false, options = {} }: { too
         { id: 'o0', type: 'start', title: '시작', cfg: { intent: '주문 확인' } },
         { id: 'o1', type: 'set', title: '처음 한 말 남기기', cfg: { key: 'q', value: '{sys_utterance}' } },
         { id: 'o2', type: 'choice', title: '확인', cfg: { text: '주문을 찾아볼까요?', options: [{ label: '네' }] } },
-        toolNode ? { id: 'o3', type: 'tool', title: '주문 찾기', cfg: { part: 'order_find', inputs: { 검색어: 'q' } } } : { id: 'o3', type: 'form', title: '주문 고르기', cfg: { title: '주문 고르기', desc: '', fields: [{ key: 'order', label: '주문', type: 'select', required: true, visible: null, source: { tool: 'order_find', inputs: { 검색어: 'q' }, list: 'items', value: 'id', label: 'name' } }] } },
+        toolNode ? { id: 'o3', type: 'tool', title: '주문 찾기', cfg: { part: 'order_find', inputs: { 검색어: 'q' } } } : { id: 'o3', type: 'form', title: '주문 고르기', cfg: form ?? { title: '주문 고르기', desc: '', fields: [{ key: 'order', label: '주문', type: 'select', required: true, visible: null, source: { tool: 'order_find', inputs: { 검색어: 'q' }, list: 'items', value: 'id', label: 'name' } }] } },
         { id: 'o9', type: 'end', title: '끝', cfg: { text: '{order_label}' } },
       ],
       edges: [e('a1', 'o0', '다음', 'o1'), e('a2', 'o1', '다음', 'o2'), e('a3', 'o2', '네', 'o3'),
-        ...(toolNode ? [e('a4', 'o3', '성공', 'o9'), e('a5', 'o3', '대상 없음', 'o9'), e('a6', 'o3', '시스템 오류', 'o9')] : [e('a4', 'o3', '완료', 'o9'), e('a5', 'o3', '나가기', 'o9')])],
+        ...(toolNode ? [e('a4', 'o3', '성공', 'o9'), e('a5', 'o3', '대상 없음', 'o9'), e('a6', 'o3', '시스템 오류', 'o9')] : [e('a4', 'o3', '완료', 'o9'), e('a5', 'o3', '나가기', 'o9'), e('a7', 'o3', '검증 실패', 'o9')])],
     },
   }];
   snap.intents = [{ name: '주문 확인', examples: ['주문 확인해 주세요', '주문 확인할게요', '이름이랑 번호로 주문 확인해 주세요 홍길동'], slots: [], answer: '' }];
   snap.intro = { ...snap.intro, use: false };
-  snap.tools = [tool(raw)];
+  snap.tools = [tool(raw), { ...tool(raw), id: 'biz_check', name: '사업자 확인', url: `${base}/check?q={검색어}&b={번호}`, inputs: [{ label: '검색어', req: true }, { label: '번호', req: true }] }];
   const store = new MemoryStore();
   const { app } = await serve(snap as unknown as Snapshot, store, undefined, options);
   setToolHosts(['127.0.0.1']); setPrivateHosts(['127.0.0.1']);
@@ -174,4 +177,101 @@ test('같은 가린 모양에 다른 원문이 겹치면 그 모양은 풀지 �
   keepPrivate(same, [['010-1111-5678', '010-****-5678'], ['010-2222-5678', '010-****-5678']]);
   assert.equal(revealPrivate(same, '010-****-5678'), '010-****-5678', '한 턴에 둘이 와도 같다');
   setHashKey('');
+});
+
+/* ── 경로마다(주소 찾기 · 제출 검증 · 목록 불러오기) 세 유형(휴대폰 · 사업자등록번호 · 이메일) × 원본 보내기 켬/끔 ── */
+
+const PHONE = '010-1234-5678', BIZ = '220-81-62517', MAIL = 'kim@x.co';
+const SAID3 = `주문 확인해 주세요 ${PHONE} ${BIZ} ${MAIL}`;
+/** 화면 · 저장에 남는 가린 모양 */
+const HIDDEN3 = '주문 확인해 주세요 010-****-5678 220-81-***** ***@*.**';
+/** 원본 보내기가 꺼진 도구가 받는 이름표 */
+const LABEL3 = '주문 확인해 주세요 [휴대폰 번호] [사업자등록번호] [이메일]';
+const RAWS = ['1234-5678', '62517', MAIL];
+const noRaw = (text: string, where: string) => { for (const r of RAWS) assert.ok(!text.includes(r), `${where}에 원문 ${r} 이 있다: ${text.slice(0, 300)}`); };
+const FIELD = { required: false, visible: null };
+const formCfg = (fields: unknown[], check?: Record<string, unknown>) => ({ title: '확인', desc: '', fields, ...(check ? { check } : {}) });
+
+/** 세 유형을 말하고 「네」까지 — 변수 q 에는 가린 모양이, 보관 표에는 세 값이 있다 */
+async function threeTalk(raw: boolean, form: Record<string, unknown>) {
+  const made = await orderTalk(raw, { form });
+  await made.t.say(SAID3);
+  const state = (await made.store.session(made.t.id))!.state;
+  assert.equal(state.vars.q, HIDDEN3, '변수에는 가린 모양');
+  assert.deepEqual(state.vault!.map(([m]) => m), ['010-****-5678', '220-81-*****', '***@*.**']);
+  noRaw(JSON.stringify(state), '대화 상태');
+  await made.t.send({ type: 'choice', label: '네' });
+  seen.length = 0; seenB.length = 0;
+  return made;
+}
+/** 도구를 부른 뒤 — 화면(응답)과 저장(대화 상태)에는 원문이 없다 */
+async function stillHidden({ t, store }: Awaited<ReturnType<typeof orderTalk>>) {
+  noRaw(t.raw(), '응답');
+  noRaw(JSON.stringify((await store.session(t.id))!.state), '대화 상태');
+}
+
+for (const raw of [true, false]) {
+  const mode = raw ? '켬 → 원문' : '끔 → 이름표';
+
+  test(`주소 찾기 — 검색어의 세 유형: 원본 보내기 ${mode}, 검색어는 남기지 않는다`, async () => {
+    const made = await threeTalk(raw, formCfg([{ ...FIELD, key: 'home', label: '주소', type: 'address', search: { tool: 'order_find', input: '검색어', list: 'results', road: 'road', zip: 'zip', sub: '' } }]));
+    const typed = `세종대로 ${PHONE} ${BIZ} ${MAIL}`;
+    await made.t.send({ type: 'form_address', field: 'home', query: typed });
+    assert.equal(seen.length, 1, '도구를 한 번 부른다');
+    assert.equal(seen[0], raw ? typed : '세종대로 [휴대폰 번호] [사업자등록번호] [이메일]');
+    await stillHidden(made);
+    // 앞 턴에 가려 둔 모양을 검색어에 그대로 적어도 같다 — 켬은 보관 표에서 풀고, 끔은 뒷자리 없이 이름표로
+    await made.t.send({ type: 'form_address', field: 'home', query: HIDDEN3 });
+    assert.equal(seen[1], raw ? SAID3 : LABEL3);
+    await stillHidden(made);
+  });
+
+  test(`제출 검증 — 대화 변수의 세 유형과 이 폼의 사업자등록번호 항목: 원본 보내기 ${mode}`, async () => {
+    const made = await threeTalk(raw, formCfg(
+      [{ ...FIELD, key: 'biz', label: '사업자등록번호', type: 'bizno', required: true }],
+      { tool: 'biz_check', inputs: { 검색어: 'q', 번호: 'biz' }, pass: { path: '', value: '' }, messagePath: '', failText: '확인하지 못했어요.', map: [], maxTries: 3, field: '' },
+    ));
+    await made.t.send({ type: 'form', values: { biz: BIZ } });
+    assert.equal(seen.length, 1, made.t.raw());
+    assert.equal(seen[0], raw ? SAID3 : LABEL3, '대화 변수');
+    assert.equal(seenB[0], raw ? BIZ : '[사업자등록번호]', '이 폼의 항목');
+    const state = (await made.store.session(made.t.id))!.state;
+    assert.equal(state.vars.biz, '220-81-*****', '변수에는 가린 모양');
+    assert.ok(state.trace.some((x) => x.kind === '검증' && x.text.includes('통과')), JSON.stringify(state.trace.slice(-3)));
+    await stillHidden(made);
+  });
+
+  test(`목록 불러오기 — 대화 변수의 세 유형: 원본 보내기 ${mode}`, async () => {
+    const made = await threeTalk(raw, formCfg([{
+      ...FIELD, key: 'order', label: '주문', type: 'list',
+      list: { from: 'api', rows: [], fields: [{ key: 'id', label: '번호', type: 'text', from: 'id' }, { key: 'name', label: '이름', type: 'text', from: 'name' }], layout: 'vertical', cols: 2, max: 10, value: 'id', label: 'name', keep: [], tap: 'select' },
+      source: { tool: 'order_find', inputs: { 검색어: 'q' }, list: 'items', value: '', label: '', keep: [] },
+    }]));
+    await made.t.send({ type: 'form_options', field: 'order', values: {} });
+    assert.equal(seen.length, 1, made.t.raw());
+    assert.equal(seen[0], raw ? SAID3 : LABEL3);
+    await stillHidden(made);
+  });
+
+  test(`폼 선택지 — 대화 변수의 세 유형: 원본 보내기 ${mode}`, async () => {
+    const made = await threeTalk(raw, formCfg([{ ...FIELD, key: 'order', label: '주문', type: 'select', source: { tool: 'order_find', inputs: { 검색어: 'q' }, list: 'items', value: 'id', label: 'name' } }]));
+    await made.t.send({ type: 'form_options', field: 'order', values: {} });
+    assert.equal(seen[0], raw ? SAID3 : LABEL3);
+    await stillHidden(made);
+  });
+}
+
+test('짧은 메일의 가린 모양은 턴이 지나도 같고, 원본 보내기 도구는 원문을 받는다', async () => {
+  const made = await orderTalk(true);
+  await made.t.say(`주문 확인해 주세요 ${MAIL}`);
+  const first = (await made.store.session(made.t.id))!.state;
+  assert.equal(first.vars.q, '주문 확인해 주세요 ***@*.**');
+  assert.deepEqual(first.vault!.map(([m]) => m), ['***@*.**'], '보관 표의 모양이 변수에 적힌 모양과 같다');
+  const bubble = () => (made.t.view().messages.find((m) => m.type === 'user') as { text: string }).text;
+  const before = bubble();
+  await made.t.send({ type: 'choice', label: '네' });
+  assert.equal(bubble(), before, '다음 턴에 말풍선의 가린 모양이 달라지지 않는다');
+  seen.length = 0;
+  await made.t.send({ type: 'form_options', field: 'order', values: {} });
+  assert.equal(seen[0], `주문 확인해 주세요 ${MAIL}`);
 });

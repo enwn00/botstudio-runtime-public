@@ -1814,6 +1814,13 @@ const PRIVATE_ENTITIES = new Set(['sys.phone', 'sys.bizno', 'sys.email']);
 
 /** 글 안의 기본 가림 엔터티(휴대폰 · 사업자등록번호 · 이메일) 값을 슬롯과 같은 가린 모양으로 바꾼다. 봇 엔터티 · 말풍선 가림은 건드리지 않는다 */
 export function maskPrivate(text: string): string {
+  // 짧은 메일(「kim@x.co」 → 「**m@x.co」)은 가린 뒤에도 남은 꼬리가 다시 메일로 잡혀, 턴마다 모양이 달라졌다.
+  // 더 바뀌지 않을 때까지 가려 한 번에 끝 모양을 만든다 — 변수 · 말풍선 · 원문 보관 표(F-4h)가 같은 모양을 쓴다
+  let out = maskPrivateOnce(text);
+  for (let i = 0; i < 5; i++) { const next = maskPrivateOnce(out); if (next === out) break; out = next; }
+  return out;
+}
+function maskPrivateOnce(text: string): string {
   const once = extractEntities(text, []).filter((g) => PRIVATE_ENTITIES.has(g.entity)).sort((a, b) => b.s - a.s)
     .reduce((t, g) => t.slice(0, g.s) + hideEntity(g.entity, t.slice(g.s, g.e)) + t.slice(g.e), text);
   // 띄어쓰기를 뺀 글에서 뽑으면 앞 값과 붙어 놓치는 것(「010-1234-5678 a@b.co」의 메일)이 있다 — 언어 모델용 가림과 같은 정규식으로 한 번 더
@@ -1823,9 +1830,10 @@ const PRIVATE_PATTERNS: [string, RegExp][] = SYSTEM_ENTITIES.filter((e) => PRIVA
 
 /** 글 안의 기본 가림 엔터티 값마다 [원문, 가린 모양] — 그 값을 옮겨 적은 다른 글(봇 말풍선)에서 찾아 가릴 때 쓴다(F-4g) */
 export function privateValues(text: string): [string, string][] {
-  const found: [string, string][] = extractEntities(text, []).filter((g) => PRIVATE_ENTITIES.has(g.entity)).map((g) => [text.slice(g.s, g.e), hideEntity(g.entity, text.slice(g.s, g.e))]);
+  // 가린 모양은 글을 가릴 때(maskPrivate)와 같은 끝 모양으로 — 달라지면 옮겨 적은 글 · 보관 표에서 그 값을 찾지 못한다
+  const found: [string, string][] = extractEntities(text, []).filter((g) => PRIVATE_ENTITIES.has(g.entity)).map((g) => [text.slice(g.s, g.e), maskPrivate(text.slice(g.s, g.e))]);
   // maskPrivate 와 같이, 띄어 쓰지 않고 뽑아 놓친 값을 정규식으로 한 번 더
-  for (const [id, re] of PRIVATE_PATTERNS) for (const m of text.matchAll(re)) if (!found.some(([raw]) => raw.includes(m[0]))) found.push([m[0], hideEntity(id, m[0])]);
+  for (const [, re] of PRIVATE_PATTERNS) for (const m of text.matchAll(re)) if (!found.some(([raw]) => raw.includes(m[0]))) found.push([m[0], maskPrivate(m[0])]);
   return found;
 }
 
