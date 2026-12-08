@@ -174,7 +174,7 @@ test('인사 메뉴에서 바로 기다리는 것은 지금처럼 새 문의다(
 
 test('되묻기는 관리용 인텐트 이름 대신 시나리오의 고객용 이름을 보여 준다', async () => {
   const snap = snapWith({ options: OPTS });
-  const named = { ...snap, flows: snap.flows.map((f: any) => f.graph.nodes.some((n: any) => n.type === 'start' && n.cfg.intent === '예약 변경') ? { ...f, customerName: '예약 바꾸기' } : f) } as unknown as Snapshot;
+  const named = { ...snap, flows: snap.flows.map((f) => f.graph.nodes.some((n) => n.type === 'start' && n.cfg.intent === '예약 변경') ? { ...f, customerName: '예약 바꾸기' } : f) } as unknown as Snapshot;
   const { app } = await serve(named);
   const t = await talk(app);
   await t.say('시간 좀 바꿀 수 있을까요');
