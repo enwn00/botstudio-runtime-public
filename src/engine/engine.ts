@@ -176,6 +176,27 @@ export interface Session {
    * 「못 알아들었을 때」 흐름에서 시나리오로 넘어갈 때 슬롯을 채우는 데 쓴다
    */
   opener?: { text: string; flow: string; narrowed?: string[]; held?: Found[] };
+  /** 통계용 흐름 사건(4-ST) — 흐름 · 노드 id 와 일의 종류만 담는다(고객 말 · 값은 없음). 대화당 MAX_FLOW_EVENTS 줄까지, 넘으면 버린다 */
+  events?: FlowEvent[];
+}
+
+/**
+ * 흐름 단위 일 — in: 시나리오 시작 · done: 끝남 · handoff: 상담사 연결 · stop: 기다리던 단계를 그만둠(leave: 그만두는 말 · [나가기], switch: 다른 흐름으로 바뀜).
+ * flow 는 바깥 시나리오(모듈 안이면 부른 시나리오), module 은 그 노드가 든 모듈
+ */
+export type FlowEvent = { flow: string; kind: 'in' | 'done' | 'handoff' | 'stop'; node?: string; module?: string; why?: 'leave' | 'switch' };
+export const MAX_FLOW_EVENTS = 50;
+/** 통계의 시나리오별 표에서 빼는 흐름 — 모듈(부른 시나리오에 센다)과 「못 알아들었을 때」 흐름(갈 곳이 없어 들른 곳) */
+const UNCOUNTED_FLOWS = new Set(['모듈', '폴백']);
+
+/** 흐름 사건 하나를 남긴다. at.flow 는 지금 달리는 흐름(모듈일 수 있다) — 바깥 시나리오는 모듈을 처음 부른 자리다 */
+function noteEvent(s: Session, kind: FlowEvent['kind'], at: { flow: string; node?: string }, why?: FlowEvent['why']) {
+  const outer = s.stack[0]?.flow ?? at.flow;
+  const f = flowById(outer);
+  if (!f || UNCOUNTED_FLOWS.has(f.kind)) return;
+  const events = (s.events ??= []);
+  if (events.length >= MAX_FLOW_EVENTS) return;
+  events.push({ flow: outer, kind, ...(at.node ? { node: at.node } : {}), ...(at.flow !== outer ? { module: at.flow } : {}), ...(why ? { why } : {}) });
 }
 
 export function newSession(id: Session['id'], version: Session['version'], toolResults: Record<string, string>): Session {
@@ -283,6 +304,7 @@ async function run(s: Session, flowId: string, nodeId: string) {
   // 어느 흐름을 지나갔는지 남긴다(대화 기록의 「지나간 길」). 같은 흐름을 이어 가는 것이면 다시 적지 않는다.
   // 「못 알아들었을 때」 흐름은 적지 않는다 — 고객이 가려던 길이 아니라 갈 곳이 없어 들른 곳이고, 문서로 답했는지는 「문서」 줄에 남는다
   if (flow.kind !== '폴백' && lastFlowNoted(s) !== flow.name) tr(s, '흐름', `「${flow.name}」`);
+  if (!s.stack.length && startOf(gOf(s, flow))?.id === nodeId) noteEvent(s, 'in', { flow: flow.id });
   let g = gOf(s, flow);
   let node = g.nodes.find((n) => n.id === nodeId);
   let guard = 0;
@@ -294,7 +316,7 @@ async function run(s: Session, flowId: string, nodeId: string) {
     if (entry) tr(s, '들어갈 때 비움', clearNote(entry, clearVars(s, flow, entry)));
     const r: StepResult = await step(s, flow, node);
     if (r.wait) { walkedOut(s, '기다림'); return; }
-    if (r.end) { walkedOut(s, '끝'); delete s.from; s.wait = null; s.ended = true; s.endedIn = flow.kind; return; }
+    if (r.end) { noteEvent(s, 'done', { flow: flow.id, node: node.id }); walkedOut(s, '끝'); delete s.from; s.wait = null; s.ended = true; s.endedIn = flow.kind; return; }
     if (r.call) {
       const mf = flowById(r.call);
       if (!mf || mf.kind !== '모듈') { say(s, 'sys', '부를 모듈이 없어요.', { tone: 'err' }); s.ended = true; return; }
@@ -335,13 +357,16 @@ async function run(s: Session, flowId: string, nodeId: string) {
         if (it) fillSlots(s, it, entsOf(s.opener.text, curBot(), s.opener.held), true);
         s.opener = { text: s.opener.text, flow: f2.id, ...(s.opener.held ? { held: s.opener.held } : {}) };
       }
-      flow = f2; g = gOf(s, flow); node = startOf(g); continue;
+      flow = f2; g = gOf(s, flow); node = startOf(g);
+      noteEvent(s, 'in', { flow: flow.id });
+      continue;
     }
     walkedOut(s, r.port!);
     tr(s, '출구', `${node.title} → ${r.port}`);
     const e = edgeFrom(g, node.id, r.port!);
     if (!e) {
       if (!r.quiet && !(ENDABLE[node.type] || []).includes(r.port!)) say(s, 'sys', `「${node.title}」의 「${r.port}」 출구가 비어 있어 대화가 끝났어요.`, { tone: 'warn' });
+      noteEvent(s, 'done', { flow: flow.id, node: node.id });
       s.wait = null; s.ended = true; s.endedIn = flow.kind; return;
     }
     node = g.nodes.find((n) => n.id === e.to);
@@ -593,6 +618,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       const res = s.toolResults.handoff || '연결됨';
       if (res === '연결됨') {
         s.handedOff = true;
+        noteEvent(s, 'handoff', { flow: flow.id, node: n.id });
         say(s, 'bot', fill(s, handoffText(c.message)), { via });
         say(s, 'sys', '상담사 연결 · 넘긴 값: ' + (((c.pass || []) as string[]).map((k) => `${k}=${s.vars[k] ?? '(없음)'}`).join(', ') || '없음'));
       }
@@ -666,6 +692,9 @@ function resumePending(s: Session, quiet = false) {
 
 /** 하던 단계를 접는다 — why 는 실행 기록의 「중단」 줄에 남길 실제 까닭(H-a) */
 function abandon(s: Session, why = '다른 흐름으로 바뀜') {
+  // 그만둔 단계를 통계에 남긴다 — 자리(모듈 stack · 기다림)를 비우기 전에
+  const at = s.wait?.type === 'confirm' ? s.wait.from : s.wait;
+  if (at) noteEvent(s, 'stop', at, why === '그만두는 말로 멈춤' ? 'leave' : 'switch');
   s.stack = [];
   // 멈춘 단계를 지금 노드로 남기지 않는다(H-d) — 이어서 다른 흐름을 돌리면 그 흐름이 다시 적는다
   s.at = null;
@@ -994,6 +1023,7 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
     const m = s.msgs[w.m];
     if (m && !m.done && formNodeOf(s, m)) {
       tr(s, '폼', `그만두는 말 「${text}」 → 나가기`);
+      noteEvent(s, 'stop', { flow: m.flow!, node: m.node! }, 'leave');
       closeForm(m, 'exit'); s.wait = null; await follow(s, m.flow!, m.node!, '나가기');
       return true;
     }
@@ -1051,6 +1081,7 @@ async function leaveStep(s: Session, w: StepWait, text: string): Promise<boolean
     tr(s, '목록', `그만두는 말 「${text}」 → 그만둠`);
     const m = s.msgs[w.m];
     if (m && m.who === 'list') { m.done = true; m.abandoned = true; }
+    noteEvent(s, 'stop', w, 'leave');
     s.wait = null; await follow(s, w.flow, w.node, '그만둠'); return true;
   }
   tr(s, w.type === 'list' ? '목록' : '보기', `그만두는 말 「${text}」 → 나가는 길이 없어 하던 단계를 멈춤`);
@@ -2400,7 +2431,8 @@ async function runCheck(s: Session, st: CheckState, k: FormCheck, own: Set<strin
 }
 
 export async function exitForm(s: Session, mi: number) {
-  const m = s.msgs[mi]; closeForm(m, 'exit'); say(s, 'me', '나가기'); s.wait = null; await follow(s, m.flow!, m.node!, '나가기');
+  const m = s.msgs[mi]; noteEvent(s, 'stop', { flow: m.flow!, node: m.node! }, 'leave');
+  closeForm(m, 'exit'); say(s, 'me', '나가기'); s.wait = null; await follow(s, m.flow!, m.node!, '나가기');
 }
 
 /**

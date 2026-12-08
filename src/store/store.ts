@@ -1,6 +1,7 @@
 // 실행 서비스가 가진 데이터: 받은 스냅샷(릴리스)과 대화 세션. 저장 방식은 이 모양 뒤에 숨긴다(테스트는 메모리, 실제는 MySQL).
 import type { Session } from '../engine/engine.ts';
 import type { Snapshot } from '../snapshot.ts';
+import type { StatsRows } from '../stats.ts';
 
 export interface SessionRecord {
   id: string;
@@ -65,6 +66,14 @@ export interface Store {
   recentSessions(botId: string, limit: number, sinceMs?: number): Promise<SessionRecord[]>;
   /** 마지막으로 바뀐 지 idleMs 가 넘은 대화 세션을 지운다. 지운 수를 돌려준다 */
   removeIdleSessions(idleMs: number): Promise<number>;
+  /**
+   * 통계(4-ST) — 기간 [fromMs, toMs) 안에 시작했고 고객 입력이 1번 이상인 대화의 요약 · 흐름 사건을 모은 줄.
+   * stalledBeforeMs 보다 앞에 마지막 입력이 있는 기다림은 「멈춤」이다. 요약 · 사건은 대화를 저장할 때마다 남고(createSession · saveSession),
+   * 오래된 대화를 지워도(removeIdleSessions) 남는다. 봇을 내리면(removeBot) 함께 지운다
+   */
+  statsRows(botId: string, fromMs: number, toMs: number, stalledBeforeMs: number): Promise<StatsRows>;
+  /** 흐름 사건을 남기기 시작한 때(ms) — 그 앞의 대화에는 사건이 없다. 처음부터 남겼으면 null */
+  eventsSince(): Promise<number | null>;
   /**
    * 지식 조각의 임베딩 벡터 — 조각 내용(hash)과 임베딩 모델(model, 차원 포함)마다 하나. 없는 것은 결과에 빠진다.
    * 내용이 같으면 릴리스가 바뀌어도 다시 임베딩하지 않는다. 옛 릴리스로 하던 대화도 이 벡터로 찾는다.

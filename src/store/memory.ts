@@ -1,4 +1,6 @@
 import type { Snapshot } from '../snapshot.ts';
+import { eventsOf, factsOf, kstDayIndex, type SessionFacts, type StatsRows } from '../stats.ts';
+import type { FlowEvent } from '../engine/engine.ts';
 import { Conflict, type AiRunRecord, type SessionRecord, type Store } from './store.ts';
 
 /** 메모리에만 두는 저장소 — 테스트와, DB 없이 띄워 볼 때 쓴다. 프로세스가 끝나면 사라진다. */
@@ -17,6 +19,9 @@ export class MemoryStore implements Store {
   private created = new Map<string, number>();
   /** AI 봇 만들기 실행 기록 — 시각(createdAt · updatedAt)을 함께 들고 있다 */
   private aiRuns = new Map<string, AiRunRecord>();
+  /** 통계 요약 · 흐름 사건(4-ST) — 대화를 지워도 남는다 */
+  private facts = new Map<string, SessionFacts & { botId: string; started: number; last: number }>();
+  private flowEvents = new Map<string, FlowEvent[]>();
   private now: () => number;
 
   /** now 는 지금 시각(ms)을 돌려준다 — 테스트가 시간을 흘려 보낼 때 바꿔 넣는다 */
@@ -50,6 +55,46 @@ export class MemoryStore implements Store {
 
   async removeBot(botId: string): Promise<void> {
     this.releases.delete(botId);
+    for (const [id, f] of this.facts) {
+      if (f.botId !== botId) continue;
+      this.facts.delete(id);
+      this.flowEvents.delete(id);
+    }
+  }
+
+  /** 요약을 고쳐 쓰고 사건을 옮긴다 — 마지막 입력 때는 입력 수가 바뀔 때만 옮긴다 */
+  private keepFacts(record: SessionRecord) {
+    const before = this.facts.get(record.id), facts = factsOf(record.state), at = this.now();
+    this.facts.set(record.id, { ...facts, botId: record.botId, started: before?.started ?? at, last: !before || before.turns !== facts.turns ? at : before.last });
+    this.flowEvents.set(record.id, structuredClone(eventsOf(record.state)));
+  }
+
+  async statsRows(botId: string, fromMs: number, toMs: number, stalledBeforeMs: number): Promise<StatsRows> {
+    const rows: StatsRows = { outcomes: [], drops: [], events: [] };
+    const outcomes = new Map<string, StatsRows['outcomes'][number]>(), drops = new Map<string, StatsRows['drops'][number]>(), events = new Map<string, StatsRows['events'][number]>();
+    const add = <T extends { n: number }>(map: Map<string, T>, key: string, row: Omit<T, 'n'>, n = 1) => { const found = map.get(key) ?? ({ ...row, n: 0 } as T); found.n += n; map.set(key, found); };
+    for (const [id, f] of this.facts) {
+      if (f.botId !== botId || f.turns < 1 || f.started < fromMs || f.started >= toMs) continue;
+      const stalled = f.outcome === 'waiting' && f.last < stalledBeforeMs, day = kstDayIndex(f.started);
+      add(outcomes, `${day} ${f.outcome} ${stalled}`, { day, outcome: f.outcome, stalled });
+      if (stalled && f.waitFlow && f.waitNode) add(drops, `${f.waitFlow} ${f.waitNode} ${f.waitModule}`, { flow: f.waitFlow, node: f.waitNode, module: f.waitModule });
+      const seen = new Set<string>();
+      for (const e of this.flowEvents.get(id) ?? []) {
+        if (e.kind === 'stop') { add(events, `${e.flow} stop ${e.node} ${e.module}`, { flow: e.flow, kind: 'stop', node: e.node ?? null, module: e.module ?? null }); continue; }
+        // 시작 · 끝 · 상담사는 대화 수로 센다(한 대화에서 같은 흐름을 두 번 해도 1)
+        if (seen.has(`${e.flow} ${e.kind}`)) continue;
+        seen.add(`${e.flow} ${e.kind}`);
+        add(events, `${e.flow} ${e.kind}`, { flow: e.flow, kind: e.kind, node: null, module: null });
+      }
+    }
+    rows.outcomes = [...outcomes.values()];
+    rows.drops = [...drops.values()];
+    rows.events = [...events.values()];
+    return rows;
+  }
+
+  async eventsSince(): Promise<number | null> {
+    return null;
   }
 
   async removeOldReleases(botId: string, keep: number): Promise<number> {
@@ -87,6 +132,7 @@ export class MemoryStore implements Store {
     this.sessions.set(record.id, structuredClone(record));
     this.touched.set(record.id, this.now());
     this.created.set(record.id, this.now());
+    this.keepFacts(record);
   }
 
   private withTimes(record: SessionRecord): SessionRecord {
@@ -112,6 +158,7 @@ export class MemoryStore implements Store {
     // 시각(createdAt · updatedAt)은 저장소가 따로 들고 있으므로 받은 것에서 떼고 넣는다
     this.sessions.set(record.id, structuredClone({ id: record.id, botId: record.botId, release: record.release, rev: record.rev + 1, state: record.state }));
     this.touched.set(record.id, this.now());
+    this.keepFacts(record);
   }
 
   async removeIdleSessions(idleMs: number): Promise<number> {

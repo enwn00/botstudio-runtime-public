@@ -24,6 +24,7 @@ import { setWebHosts } from './fetch/page.ts';
 import { noNotifier, type Notifier } from './notify.ts';
 import { openapi } from './openapi.ts';
 import { PreviewSessions, type PreviewOptions } from './preview.ts';
+import { buildStats, parseRange, STATS_IDLE_MIN } from './stats.ts';
 import { botTestSeed, contextOf, turnOf } from './bot-test.ts';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
 import { knowledgeOf as snapshotKnowledge, snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
@@ -427,6 +428,15 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const days = Math.min(MAX_STATS_DAYS, Math.max(1, Number.parseInt(request.query.days ?? '', 10) || 7));
       const records = await store.recentSessions(request.params.botId, STATS_SESSIONS, Date.now() - days * 86_400_000);
       return { botId: request.params.botId, ...statsOf(records, days, STATS_SESSIONS) };
+    });
+
+    // 봇 운영 통계(4-ST) — 기간(한국 시간 날짜, 1~90일) 안에 시작한 대화의 결과 · 날짜별 · 시나리오별 수. 고객 말 · 대화 id 는 싣지 않는다
+    internal.get<{ Params: { botId: string }; Querystring: { from?: string; to?: string } }>('/bots/:botId/stats', async (request, reply) => {
+      const now = Date.now();
+      const range = parseRange(request.query.from, request.query.to, now);
+      if (typeof range === 'string') return fail(reply, 422, range);
+      const rows = await store.statsRows(request.params.botId, range.fromMs, range.toMs, now - STATS_IDLE_MIN * 60_000);
+      return buildStats(request.params.botId, range, rows, await store.eventsSince(), now);
     });
 
     internal.get<{ Params: { sessionId: string } }>('/sessions/:sessionId', async (request, reply) => {
