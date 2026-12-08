@@ -8,7 +8,7 @@ import { NO, PICK_TYPES, SAY_FILL_TYPES, YES, checkVars, derivedVars, keepVars, 
 import { evalRow, type CondRow } from './cond.ts';
 import { ancestors, edgeFrom, reachable, START_CODE_RE, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, finalOf, iga, VAR_REF } from './josa.ts';
-import { bandOf, entityName, extractEntities, intentShape, scoreIntents, type Found } from './nlu.ts';
+import { bandOf, entityName, extractEntities, intentShape, scoreIntents, tokens, wordSim, type Found } from './nlu.ts';
 import { curBot, curKnowledge, type DocReply } from './context.ts';
 import { COMMON_SYNONYMS, nounIn, questionNouns } from '../knowledge/ground.ts';
 import { predicateWords, wordSource, type WordSource } from '../knowledge/text.ts';
@@ -639,6 +639,19 @@ const vocabs = new WeakMap<Bot, { source: WordSource; groups: string[][] }>();
 
 /** 슬롯으로 올리기 — 2위 인텐트와 이만큼 벌어져야 한다 */
 export const LIFT_GAP = 0.1;
+
+/**
+ * 거절 인텐트에만 있는 낱말 — 고객의 말의 낱말 가운데 그 거절 인텐트(이름 · 예시)에 있고 다른 인텐트(이름 · 예시)에는 없는 것.
+ * 되묻기 구간의 거절 인텐트는 이런 낱말이 있을 때만 바로 거절한다 — 「상담」처럼 「입주 상담」에도 있는 낱말만 겹친 말을 거절하지 않게.
+ * 같은 낱말은 낱말 비교(wordSim)로 0.85 이상이면 같은 것으로 본다
+ */
+export function refuseOnlyWords(text: string, bot: Bot, refuse: Intent): string[] {
+  const wordsOf = (it: Intent) => [it.name, ...it.examples.map((e) => e.text)].flatMap((x) => tokens(x, bot.entities));
+  const own = wordsOf(refuse);
+  const others = bot.intents.filter((it) => it !== refuse).flatMap(wordsOf);
+  const has = (list: string[], w: string) => list.some((x) => wordSim(w, x) >= 0.85);
+  return [...new Set(tokens(text, bot.entities))].filter((w) => has(own, w) && !has(others, w));
+}
 
 type ClassifyOptions = { assist?: boolean; docQuery?: string; lift?: boolean; docs?: boolean; /** 오타를 고치기 전 원문 — 지시 주입 검사 · 언어 모델 보조에 */ raw?: string };
 /** 발화 나누기 — 턴 단계 시간(timing.ts)에 classify 로 잰다(안에서 부른 임베딩 · 문서 찾기 · 인텐트 보조는 그 단계로) */
