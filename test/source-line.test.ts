@@ -34,6 +34,12 @@ test('맨 앞 출처 줄(머리말)과 이어지는 안내 줄은 빼고 본문�
   assert.equal(dropSourceLines(`첫 문단\n출처: 메모\n관계없는 일은 묻지 마세요.\n둘째 문단입니다.\n셋째 문단입니다.\n넷째 문단도 있어요.`), '첫 문단\n둘째 문단입니다.\n셋째 문단입니다.\n넷째 문단도 있어요.', '가운데 출처 줄 바로 뒤 안내 꼴 줄도 뺀다');
 });
 
+test('출처 줄 다음 줄은 면책 낱말(관계없음 · 무관 · 비공식)이 있을 때만 뺀다 — 「공개된 홈페이지」만으로는 남긴다(G-5)', () => {
+  const BODY = '공개된 홈페이지 · 이용약관에는 배달비 환불 기준이 적혀 있지 않아요.';
+  assert.equal(dropSourceLines(`출처: https://example.test/\n${BODY}\n고객센터에 문의해 주세요.`), `${BODY}\n고객센터에 문의해 주세요.`);
+  assert.equal(dropSourceLines(`출처: https://example.test/\n공개된 자료로 만든 시연이에요. 회사와 무관합니다.\n${BODY}`), BODY);
+});
+
 test('문서 답 — 본문에서 출처 · 꼬리말이 빠지고 근거 표시는 그대로', async () => {
   const text = `${BODY}\n\n출처: https://example.test/a.pdf (제안서)\n${FOOTER}`;
   const base = fixture();
