@@ -22,6 +22,15 @@ test('거절 표시 인텐트는 되묻기 구간이어도 거절 답을 바로 
   assert.equal(v.wait, null);
 });
 
+test('실행 기록 — 나누기 줄(되묻기 구간) 다음에 거절 바로 답 줄(H-b)', async () => {
+  const { app, store } = await serve(bot(true));
+  const t = await talk(app);
+  await t.say('시간 좀 바꿀 수 있을까요');
+  const lines = (await store.session(t.id))!.state.trace.filter((x) => x.kind === '나누기').map((x) => x.text);
+  const split = lines.findIndex((x) => x.includes('되묻기 구간')), refused = lines.findIndex((x) => x.startsWith('거절 인텐트'));
+  assert.ok(split >= 0 && refused === split + 1, JSON.stringify(lines));
+});
+
 test('거절 표시가 없으면(옛 봇) 지금처럼 되묻는다', async () => {
   for (const refuse of [undefined, false]) {
     const { app } = await serve(bot(refuse));

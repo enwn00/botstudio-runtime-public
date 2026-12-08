@@ -1418,10 +1418,9 @@ async function saidText(s: Session, raw: string) {
   // 같은 시나리오의 인텐트로 나뉜 말이 기다리던 질문의 답(슬롯 값)을 담고 있으면 그 답으로 넘어간다(명세 9-3 · 확신 · 되묻기 구간 모두)
   if (w && c.kind === 'intent' && c.flow && !c.label.includes('언어 모델 보조') && await answerBySlot(s, w, c, text)) return;
   // 거절 · 범위 밖 인텐트(거절 표시 · 흐름 없이 답만 있음) — 「혹시 ○○을 도와드릴까요?」로 되묻지 않고 거절 답을 바로 준다(고칠목록 E-2)
-  if (c.kind === 'intent' && c.band === 'ask' && c.it.refuse && c.it.answer && !c.flow) {
-    tr(s, '나누기', `거절 인텐트 #${c.intent} · 되묻지 않고 바로 답함`);
-    c = { ...c, band: 'ok' };
-  }
+  // 실행 기록은 나누기 줄(되묻기 구간) 다음에 남긴다(H-b)
+  const refused = c.kind === 'intent' && c.band === 'ask' && !!c.it.refuse && !!c.it.answer && !c.flow ? c.intent : '';
+  if (refused && c.kind === 'intent') c = { ...c, band: 'ok' };
   if (c.kind === 'intent') {
     const noWay = !c.flow && !c.it.answer;
     if (noWay || (c.band === 'ask' && midScenario)) {
@@ -1433,6 +1432,7 @@ async function saidText(s: Session, raw: string) {
   }
   (c.notes || []).forEach((note) => tr(s, '검색', note));
   tr(s, '나누기', `「${text}」 → ${c.label}`);
+  if (refused) tr(s, '나누기', `거절 인텐트 #${refused} · 되묻지 않고 바로 답함`);
   if (c.ents.length) tr(s, '엔터티', c.ents.map((g) => `@${entityName(bot.entities, g.entity)}=${hideEntity(g.entity, g.value)}`).join(', '));
   // 「그 외 먼저」 — 버튼에서 못 고른 말이 물음꼴이 아니면 문서 · 인텐트 되묻기 대신 「그 외」 출구로. 상담사 · 다른 시나리오 확신은 가로챈다
   if (w && w.type === 'choice' && c.kind !== 'handoff' && !(c.kind === 'intent' && c.band !== 'ask' && c.flow)) {
