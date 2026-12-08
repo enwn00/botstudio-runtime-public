@@ -28,7 +28,8 @@ export interface Graph { nodes: GNode[]; edges: GEdge[] }
 /** 일반 = 인텐트로 시작하는 시나리오, 모듈 = 다른 시나리오가 불러 쓰는 흐름, 나머지 = 봇이 정해진 때 부르는 기본 흐름 */
 export type FlowKind = '일반' | '모듈' | '시작' | '폴백' | '상담사' | '이벤트';
 
-export interface LiveVersion { ver: number; graph: Graph; at: string }
+/** customerName — 공개본의 고객용 이름. 서버가 줄 때만(undefined 면 모름) */
+export interface LiveVersion { ver: number; graph: Graph; at: string; customerName?: string | null }
 
 export interface Flow {
   id: string;
@@ -44,6 +45,8 @@ export interface Flow {
   saved: Graph;
   /** 마지막으로 저장한 이름 — 이름만 바꿔도 「저장 안 됨」으로 본다 */
   savedName: string;
+  /** 마지막으로 저장한 고객용 이름(앞뒤 빈칸 지운 글, 없으면 '') — 이것만 바꿔도 「저장 안 됨」 */
+  savedCustomerName?: string;
   live: LiveVersion | null;
   updated: string;
   /** 서버가 준 판 — 저장할 때 baseRev 로 돌려보낸다(다른 곳에서 먼저 저장했으면 409) */
@@ -58,7 +61,7 @@ export interface Slot { name: string; entity: string }
 /** answer 는 간편 답변: 연결된 시나리오가 없을 때 이 말로 바로 답한다 */
 /** refuse — 거절 · 범위 밖 인텐트. 흐름 없이 간편 답변만 있으면 확신이 낮아도 되묻지 않고 그 답(거절 답)을 바로 준다 */
 export interface Intent { name: string; desc: string; examples: Example[]; slots: Slot[]; answer: string; refuse?: boolean }
-/** 엔터티 — 목록(대표값 + 동의어)이거나 정규식. echoHide 면 고객이 친 말풍선에서 이 엔터티 값을 가린다(값은 그대로 쓴다) */
+/** 엔터티 — 목록(대표값 + 동의어)이거나 정규식. echoHide 면 고객이 친 말풍선 · 대화 기록에서 이 엔터티 값을 가린다(값은 그대로 쓴다) */
 export interface Entity { id: string; name: string; desc: string; type: 'list' | 'regex'; values: { value: string; synonyms: string[] }[]; pattern: string; echoHide?: boolean }
 /** 확신 기준(ok) · 되묻기 기준(ask) · 마지막 학습 시각 */
 export interface Nlu { ok: number; ask: number; trainedAt?: string }
@@ -86,8 +89,11 @@ export interface ApiTool {
    * (항목의 마스킹 · 휴대폰 번호 · 사업자등록번호 · 이메일). 본인 확인처럼 원본이 있어야 하는 API 만 켠다
    */
   raw?: boolean;
-  /** 요청 헤더(API 키 같은 비밀) — 값은 설계 서비스가 잠근 것(secret)만 온다. 부를 때만 푼다(tool-secret.ts) */
-  headers?: { name: string; secret: string }[];
+  /**
+   * 요청 헤더(API 키 같은 비밀). 실행 서비스에는 설계 서비스가 잠근 값(secret)만 오고 부를 때만 푼다(runtime tool-secret.ts).
+   * 관리자 화면에는 이름과 값이 있는지(set)만 온다. 새 값은 value 로 보내고, 비워 보내면 저장된 값을 이어 쓴다
+   */
+  headers?: { name: string; secret?: string; set?: boolean; value?: string }[];
 }
 export interface ApiToolOutput {
   /** 값을 넣을 변수 이름 */

@@ -2,6 +2,7 @@
 import { defaultCfg, portsOf } from './catalog.ts';
 import type { Cfg, Flow, FlowKind, GEdge, GNode, Graph, NodeType } from './types.ts';
 import { clone, newId } from './util.ts';
+import { customerNameToSave } from './customerName.ts';
 
 /* 노드 카드 크기 — globals.css 의 .gnode 칸 높이와 맞춘다(엣지 좌표를 DOM 대신 계산으로 구한다). */
 export const NODE_W = 218;
@@ -84,11 +85,21 @@ export const startIntent = (f: Flow): string => startOf(f.graph)?.cfg.intent || 
 /** 시작 코드 — 챗봇을 연 주소(?start=…)가 넘긴 코드가 이 값과 같으면 대화를 이 시나리오로 시작한다. 영문 · 숫자 · 밑줄 · 붙임표 40자까지 */
 export const START_CODE_RE = /^[A-Za-z0-9_-]{1,40}$/;
 export const startCodeOf = (g: Graph): string => String(startOf(g)?.cfg.startCode ?? '').trim();
-export const gkey = (g: Graph) => JSON.stringify(g);
+/** 그래프 같음 비교용 글 — 객체 키를 가나다순으로 늘어놓는다. 서버(MySQL JSON 칸)는 키 순서를 바꿔 돌려주므로,
+ * 공개 직후 화면이 가진 그래프와 서버가 돌려준 공개본을 그냥 JSON.stringify 로 견주면 같은 그래프도 다르게 나온다 */
+const sortKeys = (_k: string, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v);
+export const gkey = (g: Graph) => JSON.stringify(g, sortKeys);
+
+/**
+ * 초안이 운영 판과 같은가 — 그래프와 고객용 이름을 함께 본다. 서버가 운영 판의 고객용 이름을 주지 않은 옛 응답(undefined)은 그래프만 본다.
+ * 고객용 이름만 바꾼 초안도 공개할 것이 있다(머리 「초안」 · [공개] · 공개 대기 수)
+ */
+export const sameAsLive = (f: Flow): boolean =>
+  !!f.live && gkey(f.graph) === gkey(f.live.graph) && (f.live.customerName === undefined || customerNameToSave(f.customerName) === customerNameToSave(f.live.customerName));
 
 export function versionLabel(f: Flow): { text: string; tone: 'ok' | 'warn' | 'brand' } {
   if (!f.live) return { text: '초안 v1 · 공개 전', tone: 'warn' };
-  if (gkey(f.graph) === gkey(f.live.graph)) return { text: `운영 중 v${f.live.ver}`, tone: 'ok' };
+  if (sameAsLive(f)) return { text: `운영 중 v${f.live.ver}`, tone: 'ok' };
   return { text: `운영 중 v${f.live.ver} · 초안 v${f.live.ver + 1}`, tone: 'brand' };
 }
 
