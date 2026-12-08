@@ -200,6 +200,8 @@ function hideRawValues(s: Session): void {
   }
   // 실행 기록 · 다음 턴에 다시 쓰는 말 · 이번 턴 값 설정 노드가 넣은 변수(F-4e)
   s.trace.forEach((t) => { t.text = maskPrivate(t.text); });
+  // 디버그 줄(「상담사 연결 · 넘긴 값: …」) — 관리자 대화 기록에만 보이는 줄이라 변수에 원문이 있어도(가리지 않는 폼 칸 · 도구가 준 값) 통째로 가린다
+  s.msgs.forEach((m) => { if (m.who === 'sys' && typeof m.text === 'string') m.text = maskPrivate(m.text); });
   if (s.wait?.type === 'confirm') Object.assign(s.wait, holdPrivate(s.wait.text, s.wait.held));
   if (s.opener) Object.assign(s.opener, holdPrivate(s.opener.text, s.opener.held));
   setKeys.forEach((k) => { if (typeof s.vars[k] === 'string') s.vars[k] = maskPrivate(s.vars[k]); });

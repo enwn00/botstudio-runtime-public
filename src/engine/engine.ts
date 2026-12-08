@@ -21,7 +21,7 @@ import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, SAY_FILL_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
 import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, openPrivate, sealPrivate, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp, type DocReply } from './context.ts';
-import { maskForModel } from '../knowledge/text.ts';
+import { INTL_PHONE, maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readPeriod, readTime } from './when.ts';
 import type { Bot, Entity, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
 
@@ -484,7 +484,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
         // 예시 API 도구는 흉내 응답으로(네트워크로 나가지 않는다)
         const out: { result: string; vars: Record<string, unknown>; why?: string } = await part.call(inputs, part.sample ? sampleHttp : toolHttp)
           .catch((error: unknown) => ({ result: '시스템 오류', vars: {}, why: error instanceof Error ? error.message : String(error) }));
-        Object.assign(s.vars, out.vars);
+        Object.assign(s.vars, part.raw ? hideEchoed(inputs, out.vars) : out.vars);
         tr(s, '도구', `${part.name}(${sent}) → ${out.result}${out.why ? ` · ${out.why}` : ''}`);
         narrowed(out.vars);
         return { port: out.result };
@@ -1837,7 +1837,8 @@ function maskPrivateOnce(text: string): string {
   // 띄어쓰기를 뺀 글에서 뽑으면 앞 값과 붙어 놓치는 것(「010-1234-5678 a@b.co」의 메일)이 있다 — 언어 모델용 가림과 같은 정규식으로 한 번 더
   return PRIVATE_PATTERNS.reduce((t, [id, re]) => t.replace(re, (m) => hideEntity(id, m)), once);
 }
-const PRIVATE_PATTERNS: [string, RegExp][] = SYSTEM_ENTITIES.filter((e) => PRIVATE_ENTITIES.has(e.id)).map((e) => [e.id, new RegExp(e.re.source, 'g')]);
+// 나라 번호를 붙인 휴대폰 번호(+82 10-…)는 엔터티로 뽑지 않으므로 여기서만 잡는다 — 끝 네 자리만 남긴다(「*** **-****-5678」)
+const PRIVATE_PATTERNS: [string, RegExp][] = [['sys.phone', INTL_PHONE], ...SYSTEM_ENTITIES.filter((e) => PRIVATE_ENTITIES.has(e.id)).map((e): [string, RegExp] => [e.id, new RegExp(e.re.source, 'g')])];
 
 /** 글 안의 기본 가림 엔터티 값마다 [원문, 가린 모양] — 그 값을 옮겨 적은 다른 글(봇 말풍선)에서 찾아 가릴 때 쓴다(F-4g) */
 export function privateValues(text: string): [string, string][] {
@@ -1857,6 +1858,8 @@ export function labelPrivate(text: string): string {
 }
 const MASKED_FORMS: [RegExp, string][] = [
   [/01[016789]-?\*{3,4}-?\d{4}/g, '[휴대폰 번호]'],
+  // 나라 번호를 붙인 번호의 가린 모양(「*** **-****-5678」 · 「********5678」) — 더 긴 별 줄(카드 · 계좌)의 끝은 잡지 않는다
+  [/(?<!\*)\*{3}[- ]?(?:\(\*\)|\*)?[- ]?\*{2}[- ]?\*{3,4}[- ]?\d{4}(?!\d)/g, '[휴대폰 번호]'],
   [/\d{3}-?\d{2}-?\*{5}/g, '[사업자등록번호]'],
   [/[\w.+*-]*\*[\w.+*-]*@[\w*-]+(?:\.[\w*-]+)+/g, '[이메일]'],
 ];
@@ -1888,6 +1891,17 @@ export function revealPrivate(s: Session | undefined, text: string): string {
     if (raw !== null) out = out.split(masked).join(raw);
   }
   return out;
+}
+/**
+ * 「원본 보내기」 도구에 보낸 개인정보 원문이 응답에 되돌아오면(조회한 번호를 그대로 돌려주는 API) 그 값이 변수 · 문구에 원문으로 남는다.
+ * 보낸 입력에 든 휴대폰 · 사업자등록번호 · 이메일만 찾아 가린 모양으로 바꾼다 — API 가 준 다른 번호 · 메일(매장 연락처 등)은 건드리지 않는다
+ */
+function hideEchoed<T>(sent: Record<string, string>, got: T): T {
+  const pairs = Object.values(sent).flatMap((v) => privateValues(v)).sort((a, b) => b[0].length - a[0].length);
+  if (!pairs.length) return got;
+  const walk = (v: unknown): unknown => (typeof v === 'string' ? pairs.reduce((t, [raw, hidden]) => t.split(raw).join(hidden), v)
+    : Array.isArray(v) ? v.map(walk) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v);
+  return walk(got) as T;
 }
 const revealAll = (s: Session | undefined, inputs: Record<string, string>) => Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, revealPrivate(s, v)]));
 
@@ -2537,7 +2551,9 @@ function fitJson(v: unknown, room: { left: number; cut: boolean }, depth = 0): u
  */
 async function runCheck(s: Session, st: CheckState, k: FormCheck, own: Set<string>, stored: Record<string, unknown>, raw: Record<string, string>): Promise<{ ok: true; vars: Record<string, unknown> } | { ok: false; kind: 'check' | 'system'; text: string }> {
   const found = apiToolOf(k.tool), tool = found?.tool;
-  const fail = (kind: 'check' | 'system', text: string, why: string) => { tr(s, '검증', `${tool?.name ?? k.tool} → ${kind === 'check' ? '실패' : '시스템 오류'} · ${why}`); return { ok: false as const, kind, text }; };
+  // 실패 문구 · 까닭에 보낸 원문이 되돌아와도(「010-1234-5678 은 없는 번호」) 폼 상태 · 실행 기록에는 가린 모양으로 남긴다
+  let sentRaw: Record<string, string> = {};
+  const fail = (kind: 'check' | 'system', said: string, why: string) => { const text = hideEchoed(sentRaw, said); tr(s, '검증', `${tool?.name ?? k.tool} → ${kind === 'check' ? '실패' : '시스템 오류'} · ${why}`); return { ok: false as const, kind, text }; };
   if (!found || !tool) return fail('system', CHECK_SYSTEM_TEXT, `도구 「${k.tool}」가 없음`);
   if (st.calls >= FORM_LIMITS.checkCalls) return fail('system', CHECK_SYSTEM_TEXT, `부른 횟수 상한(${FORM_LIMITS.checkCalls}번)`);
   st.calls += 1;
@@ -2545,13 +2561,14 @@ async function runCheck(s: Session, st: CheckState, k: FormCheck, own: Set<strin
     const value = own.has(src) ? String((tool.raw ? raw[src] : stored[src]) ?? '') : String(s.vars[src] ?? '');
     return [label, tool.raw ? revealPrivate(s, value) : labelPrivate(value)];
   }));
+  if (tool.raw) sentRaw = inputs;
   let res: { status: number; data: unknown };
   try { res = await requestTool(tool, inputs, httpOf(s, found.sample)); } catch (error) { return fail('system', CHECK_SYSTEM_TEXT, error instanceof Error ? error.message : String(error)); }
   if (res.status >= 200 && res.status < 300) {
     if (!k.pass.path || String(pathGet(res.data, k.pass.path) ?? '') === k.pass.value) {
       const vars = Object.fromEntries(k.map.filter((x) => x.key && x.path).map((x) => { const v = pathGet(res.data, x.path); return [x.key, v === null || v === undefined || typeof v === 'object' ? '' : String(v).slice(0, FORM_LIMITS.value)]; }));
       tr(s, '검증', `${tool.name} → 통과(${res.status})`);
-      return { ok: true, vars };
+      return { ok: true, vars: tool.raw ? hideEchoed(inputs, vars) : vars };
     }
     return fail('check', (k.messagePath && checkMessage(pathGet(res.data, k.messagePath))) || k.failText, `${res.status} · ${k.pass.path}=${String(pathGet(res.data, k.pass.path) ?? '(없음)').slice(0, 40)}`);
   }
