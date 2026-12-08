@@ -4,7 +4,7 @@ import { ENDABLE, LIST_COLUMNS, apiToolOf, listColumnsOf, partById, portTone, po
 import { listCfgErrors, listSpec, listVars, templateTokens } from './list.ts';
 import { webCfgErrors } from './web.ts';
 import { chartCfgErrors, chartPublishErrors } from './chart.ts';
-import { NO, PICK_TYPES, YES, checkVars, derivedVars, keepVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
+import { NO, PICK_TYPES, SAY_FILL_TYPES, YES, checkVars, derivedVars, keepVars, formCfgErrors, formPublishErrors, formSpec } from './form.ts';
 import { evalRow, type CondRow } from './cond.ts';
 import { ancestors, edgeFrom, reachable, START_CODE_RE, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, finalOf, iga, VAR_REF } from './josa.ts';
@@ -425,6 +425,16 @@ export function problems(flow: Flow, bot: Bot): Problem[] {
         [...formPublishErrors(c, T), ...formCfgErrors(c, T)].forEach((text) => out.push({ level: 'err', node: n.id, text }));
         // 「말로 보내기」를 켜지도 끄지도 않은 폼(옛 폼) — 봇마다 동작이 달라 보이지 않게 정해 두라고 알린다(기본은 그대로 꺼짐)
         if (c.sayToSubmit === undefined) out.push({ level: 'warn', node: n.id, text: `${T}: 「말로 보내기」를 정하지 않았습니다. 폼 설정에서 켜거나 꺼 주세요(정하지 않으면 꺼짐 — 고객이 [확인]을 눌러야 보냅니다)` });
+        // 말로 채우는 칸이 있는데 시작 인텐트에 같은 이름의 슬롯이 하나도 없으면 말로는 칸을 못 채운다(E-4c). [확인]으로만 받는 폼도 흔해 안내로만 둔다.
+        // 모듈은 부르는 흐름마다 시작 인텐트가 달라 보지 않는다
+        if (flow.kind !== '모듈' && startIntent(flow)) {
+          const said = formSpec(c).fields.filter((f) => SAY_FILL_TYPES.includes(f.type) && !f.source);
+          const slots = new Set(bot.intents.find((x) => x.name === startIntent(flow))?.slots.map((sl) => sl.name) ?? []);
+          if (said.length && !said.some((f) => slots.has(f.key))) {
+            const keys = said.slice(0, 3).map((f) => f.key).join(' · ') + (said.length > 3 ? ' …' : '');
+            out.push({ level: 'info', node: n.id, text: `${T}: 시작 인텐트 「${startIntent(flow)}」에 칸 key 와 같은 이름의 슬롯이 없어 고객이 말로 칸을 채울 수 없습니다. 말로도 받으려면 그 인텐트에 슬롯을 더하고 슬롯 이름을 칸 key(${keys})와 같게 하세요` });
+          }
+        }
         {
           // 제출 시 검증 — 도구가 이 봇에 있는지(등록 도구만), 필수 입력을 이었는지
           // 단계 검증도 같은 두 문장을 「{n}단계 검증」으로
