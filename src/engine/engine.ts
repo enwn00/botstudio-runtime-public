@@ -1448,6 +1448,8 @@ async function saidText(s: Session, raw: string) {
     }
   }
   // 이어지는 질문이면 문서를 찾을 검색어를 다시 쓴다 — 이번 입력 동안 문서 검색 노드도 이 검색어를 쓴다
+  // 개인 정보만 든 말(「제 번호는 010-… 이에요」) — 기다리는 단계가 없고 확신으로 시작할 시나리오도 없으면 문서로 답하지 않고 할 일을 묻는다(F-4f)
+  if (!w && await privateOnly(s, bot, text)) return;
   const docQuery = await followUpQuery(s, text);
   if (docQuery !== text) s.vars.sys_doc_query = docQuery;
   // 시나리오 중간에는 언어 모델의 인텐트 보조를 쓰지 않는다(하던 일을 짐작으로 바꾸지 않는다)
@@ -1757,6 +1759,28 @@ const setKeyMap = new WeakMap<Session, Set<string>>();
 const setKeys = (s: Session) => { let k = setKeyMap.get(s); if (!k) setKeyMap.set(s, (k = new Set())); return k; };
 /** 이번 턴에 값 설정 노드가 넣은 변수 이름을 꺼낸다(꺼내면 비운다) */
 export function takeSetKeys(s: Session): string[] { const k = [...(setKeyMap.get(s) ?? [])]; setKeyMap.delete(s); return k; }
+
+/** 개인 정보 엔터티를 빼면 남는 군말 — 이것만 남으면 「개인 정보만 든 말」로 본다(F-4f) */
+const PRIVATE_FILLER = new Set(['번호', '전화', '전화번호', '휴대폰', '핸드폰', '휴대폰번호', '폰', '폰번호', '연락처', '이메일', '메일', '메일주소', '이메일주소', '주소', '사업자', '사업자번호', '사업자등록번호', '등록번호', '입니다', '이에요', '예요', '이요', '요', '여기', '내']);
+const PRIVATE_KIND: Record<string, string> = { 'sys.phone': '번호', 'sys.bizno': '사업자등록번호', 'sys.email': '이메일' };
+
+/**
+ * 개인 정보(휴대폰 · 사업자등록번호 · 이메일)만 든 말인가 — 그 값을 빼면 다른 엔터티도 내용 낱말도 없다.
+ * 맞으면 인텐트를 문서 없이 나눠 보고, 확신으로 시작할 시나리오가 있으면 지금처럼 둔다(거짓). 없으면 할 일을 묻고 참
+ */
+async function privateOnly(s: Session, bot: Bot, text: string): Promise<boolean> {
+  const found = extractEntities(text, []).filter((g) => PRIVATE_ENTITIES.has(g.entity));
+  if (!found.length) return false;
+  const rest = found.sort((a, b) => b.s - a.s).reduce((t, g) => t.slice(0, g.s) + ' ' + t.slice(g.e), text);
+  if (extractEntities(rest, bot.entities).length || tokens(rest, bot.entities).some((w) => !PRIVATE_FILLER.has(w))) return false;
+  const c = await classify(text, bot, { docs: false });
+  if (c.kind === 'handoff' || (c.kind === 'intent' && c.band === 'ok' && c.flow)) return false;
+  const kinds = [...new Set(found.map((g) => PRIVATE_KIND[g.entity]))];
+  const what = kinds.length === 1 ? kinds[0] : '정보';
+  tr(s, '나누기', `「${maskPrivate(text)}」 → 개인 정보만 든 말 · 문서로 답하지 않고 할 일을 물음`);
+  say(s, 'bot', `말씀하신 ${what}${euro(what)} 무엇을 도와드릴까요? 하실 일을 함께 말씀해 주세요.`, { via: '개인 정보만 든 말' });
+  return true;
+}
 
 /** 화면(디버그 변수 표 · 실행 기록)에 보일 변수 사본 — 마지막 발화의 가림 엔터티 값만 ●●●● 로. 변수 자체와 도구에 넘기는 값은 그대로 */
 export function shownVars(vars: Record<string, unknown>, entities: Entity[]): Record<string, unknown> {

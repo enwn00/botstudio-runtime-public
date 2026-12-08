@@ -44,3 +44,27 @@ test('값 설정 노드가 마지막 말을 옮긴 변수도 가려 저장하고
   assert.equal(state.opener?.text, '문의 남길게요 010-****-5678', '시나리오를 시작한 말도 가려 저장한다');
   assert.ok(!JSON.stringify(state).includes('1234-5678'), JSON.stringify(state.trace.slice(-4)));
 });
+
+// F-4f — 개인 정보만 든 말은 문서로 답하지 않고 할 일을 묻는다. 내용이 있는 말 · 기다리는 단계 · 확신으로 시작하는 시나리오는 지금처럼
+test('개인 정보만 든 말 — 문서 답 대신 할 일을 묻고, 내용 낱말이 있으면 지금처럼 나눈다(F-4f)', async () => {
+  const { app } = await serve();
+  const t = await talk(app);
+  await t.say('제 번호는 010-1234-5678 이에요');
+  const last = t.view().messages.at(-1) as { type: string; text: string; source?: string };
+  assert.equal(last.text, '말씀하신 번호로 무엇을 도와드릴까요? 하실 일을 함께 말씀해 주세요.', t.raw());
+  assert.equal(last.source, undefined, '문서 근거를 붙이지 않는다');
+  await t.say('a.b@example.test');
+  assert.equal(t.botTexts().at(-1), '말씀하신 이메일로 무엇을 도와드릴까요? 하실 일을 함께 말씀해 주세요.');
+  await t.say('010-1234-5678 예약 변경하고 싶어요');
+  assert.ok(!t.botTexts().at(-1)!.startsWith('말씀하신 번호로'), t.raw());
+});
+
+test('개인 정보만 든 말 — 그 말로 확신 시작하는 시나리오가 있으면 지금처럼 시작한다(F-4f)', async () => {
+  const snap = fixture();
+  snap.intents = snap.intents.map((it) => (it.name === '예약 변경' ? { ...it, examples: [...it.examples, '제 번호는 010-0000-0000 이에요'], slots: [...it.slots, { name: 'tel', entity: 'sys.phone' }] } : it));
+  const { app, store } = await serve(snap);
+  const t = await talk(app);
+  await t.say('제 번호는 010-1234-5678 이에요');
+  assert.ok(!t.botTexts().some((x) => x.startsWith('말씀하신 번호로')), t.raw());
+  assert.equal((await store.session(t.id))!.state.vars.tel, '010-****-5678');
+});
