@@ -16,7 +16,7 @@ import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } 
 import { branchTrue, classify, clearOf, CLEAR_SCOPE_NAMES, setLines, varsProduced, withDerived, type Branch, type ClearSpec, type Classified } from './rules.ts';
 import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, leaveAnswer, rowsByWords, saidWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
-import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
+import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, SAY_FILL_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
 import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp, type DocReply } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
@@ -1265,8 +1265,6 @@ async function bySimilarity(s: Session, w: StepWait, text: string): Promise<{ pi
   return r.pick || r.ask.length ? { pick: r.pick, ask: r.ask } : null;
 }
 
-/** 말로 채우는 폼 항목 종류 — 휴대폰 인증 · 사업자등록번호 · 동의 · 주소는 채우지 않는다(인증 · 동의는 고객이 직접, 주소는 세 칸이라 말 하나로 못 채움) */
-const SAY_FILL_TYPES: readonly string[] = [...PICK_TYPES, 'text', 'number', 'date', 'time'];
 
 /**
  * 입력 폼을 기다리는 중 같은 시나리오의 인텐트로 나뉜 말 — 슬롯 이름과 같은 키의 빈 항목을 채워 폼을 맨 아래로 다시 붙인다(명세 9-5).

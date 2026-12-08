@@ -3,7 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, serve, talk } from './helpers.ts';
-import type { Snapshot } from '../src/snapshot.ts';
+import { toBot, type Snapshot } from '../src/snapshot.ts';
+import { problems } from '../src/engine/rules.ts';
+import type { Flow } from '../src/engine/types.ts';
 
 const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
 const SLOTS = [{ name: 'emp_no', entity: 'emp_e' }, { name: 'phone4', entity: 'phone4_e' }];
@@ -61,3 +63,20 @@ test('E-1d — 물음꼴이거나 칸 값 말고 다른 내용이 있는 말은 
   }
 });
 
+// E-4c — 말로 채우는 칸이 있는데 시작 인텐트에 같은 이름의 슬롯이 하나도 없으면 안내(공개를 막지 않음)
+test('E-4c — 칸 key 와 같은 이름의 슬롯이 시작 인텐트에 없으면 안내, 하나라도 있거나 모듈 · 말로 못 채우는 칸뿐이면 없다', () => {
+  const bot = toBot(orderBot());
+  const order = bot.flows.find((f) => f.id === 'f_order')!;
+  const notes = (b: typeof bot, f: Flow) => problems(f, b).filter((p) => p.text.includes('말로 칸을 채울 수 없습니다'));
+  assert.deepEqual(notes(bot, order), [], '슬롯 이름 = 칸 key');
+
+  const renamed = { ...bot, intents: bot.intents.map((it) => (it.name === '발주 요청 현황' ? { ...it, slots: it.slots.map((sl) => ({ ...sl, name: `x_${sl.name}` })) } : it)) };
+  assert.deepEqual(notes(renamed, order).map((p) => [p.level, p.node, p.text]), [['info', 'o2', '「본인 확인」: 시작 인텐트 「발주 요청 현황」에 칸 key 와 같은 이름의 슬롯이 없어 고객이 말로 칸을 채울 수 없습니다. 말로도 받으려면 그 인텐트에 슬롯을 더하고 슬롯 이름을 칸 key(emp_no · phone4)와 같게 하세요']]);
+  const noSlots = { ...bot, intents: bot.intents.map((it) => ({ ...it, slots: [] })) };
+  assert.equal(notes(noSlots, order).length, 1, '슬롯이 하나도 없는 인텐트(B 봇 모양)');
+
+  const module = { ...order, kind: '모듈', graph: { ...order.graph, nodes: order.graph.nodes.map((n) => (n.type === 'start' ? { ...n, cfg: {} } : n)) } } as Flow;
+  assert.deepEqual(notes(noSlots, module), [], '모듈은 부르는 흐름마다 달라 보지 않는다');
+  const phoneOnly = { ...order, graph: { ...order.graph, nodes: order.graph.nodes.map((n) => (n.type === 'form' ? { ...n, cfg: { ...n.cfg, fields: [{ key: 'p', label: '휴대폰', type: 'phone_verify', required: true, visible: null }] } } : n)) } } as Flow;
+  assert.deepEqual(notes(noSlots, phoneOnly), [], '말로 채우지 않는 칸뿐');
+});

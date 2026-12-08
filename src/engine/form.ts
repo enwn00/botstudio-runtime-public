@@ -35,6 +35,8 @@ export const multiPicked = (choices: Choice[], v: unknown): Choice[] => { const 
 export const multiRange = (f: Pick<FormField, 'required' | 'min' | 'max'>): { min: number; max: number } => ({ min: Math.max(f.min, f.required ? 1 : 0), max: f.max });
 /** 이 폼들에서 여러 개 고르기 항목의 저장 이름 — 조건의 「포함」을 글자 단위가 아니라 값 단위로 판정할 대상 */
 export const multiKeysOf = (cfgs: Cfg[]): string[] => [...new Set(cfgs.flatMap((c) => (Array.isArray(c.fields) ? c.fields : []).filter((f: unknown) => !!f && typeof f === 'object' && (f as Record<string, unknown>).type === 'checkbox').map((f: Record<string, unknown>) => str(f.key)).filter(Boolean)))];
+/** 말로 채우는 폼 항목 종류 — 휴대폰 인증 · 사업자등록번호 · 동의 · 주소는 채우지 않는다(인증 · 동의는 고객이 직접, 주소는 세 칸이라 말 하나로 못 채움) */
+export const SAY_FILL_TYPES: readonly string[] = [...PICK_TYPES, 'text', 'number', 'date', 'time'];
 /** API 로 고를 값을 불러올 수 있는 항목 — 선택 항목(보기)과 날짜(고를 수 있는 날) */
 export const SOURCE_TYPES: readonly string[] = [...PICK_TYPES, 'date'];
 /** API 날짜의 받은 값 형식 — 비우면 YYYY-MM-DD */
