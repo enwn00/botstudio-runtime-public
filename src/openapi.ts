@@ -248,6 +248,7 @@ export const openapi = {
           replies: { type: 'array', items: text, description: '고를 보기. 이 메시지가 답을 기다리는 동안에만 있다(이어 보기 GET 에서는 지난 보기도 stale 과 함께 온다)' },
           stale: { const: true, description: '이어 보기 GET 에서만 — 지난 보기라 누를 수 없음(회색)' },
           suggest: { const: true, description: '이어 보기 GET 에서만 — 「제안만」 버튼 노드의 말' },
+          miss: { const: true, description: '답하지 못한 말(문서 근거 없음 · 폴백 시나리오 · 되묻기 실패) — 화면이 봇 얼굴을 「못 찾음」 표정으로 그린다' },
           links: {
             type: 'array', description: '링크 버튼(예: 상품 페이지로 이동). 주소는 http(s) 만',
             items: { type: 'object', required: ['label', 'url'], additionalProperties: false, properties: { label: text, url: { type: 'string', format: 'uri' } } },

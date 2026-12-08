@@ -39,6 +39,8 @@ export interface Msg {
   replies?: string[];
   /** 제안만(4-9) 버튼 노드의 말 — 새로 고친 화면이 지난 말을 그릴 때 알려 준다 */
   suggest?: true;
+  /** 답하지 못한 말(근거 없음 · 폴백 시나리오 · 되묻기 실패) — 화면이 봇 얼굴을 「못 찾음」 표정으로 그린다 */
+  miss?: true;
   /** 링크 버튼(메시지 노드의 cfg.links — 라벨과 주소에 {변수}를 넣을 수 있다) */
   links?: { label: string; url: string }[];
   flow?: string;
@@ -139,6 +141,8 @@ export interface Session {
   id: 'test' | 'phone';
   msgs: Msg[];
   vars: Record<string, unknown>;
+  /** 문서 노드가 근거 없이 나갔다 — 다음 봇 말에 miss 를 붙인다(턴이 바뀌면 지운다) */
+  missNext?: true;
   /**
    * 고객의 답을 기다리는 곳. confirm 은 「○○을 도와드릴까요?」 하고 되물은 상태다.
    * confirm 에 from 이 있으면 시나리오 도중 다른 시나리오의 말을 해서 「하던 것을 그만두고 넘어갈까요?」 하고 물은 것이고, from 은 그 하던 단계다.
@@ -207,7 +211,12 @@ export function newSession(id: Session['id'], version: Session['version'], toolR
 const gOf = (s: Session, f: Flow): Graph => (s.version === 'live' && f.live ? f.live.graph : f.graph);
 /** 이 대화가 쓰는 시나리오들의 여러 개 고르기 항목 저장 이름 — 조건 분기 · 보이는 조건의 「포함」을 값 단위로 본다 */
 export const multiKeys = (s: Session): string[] => multiKeysOf(curBot().flows.flatMap((f) => gOf(s, f).nodes.filter((n) => n.type === 'form').map((n) => n.cfg)));
-const say = (s: Session, who: Msg['who'], text: string, extra?: Partial<Msg>) => { s.msgs.push({ who, text, ...extra }); };
+const say = (s: Session, who: Msg['who'], text: string, extra?: Partial<Msg>) => {
+  // 문서 노드가 「근거 없음」으로 나간 뒤 처음 하는 봇 말은 답하지 못한 말이다
+  const miss = who === 'bot' && s.missNext ? { miss: true as const } : {};
+  if (who === 'bot') delete s.missNext;
+  s.msgs.push({ who, text, ...extra, ...miss });
+};
 /** 실행 기록 한 줄 — 「말풍선에서 가림」 엔터티 값은 ●●●● 로(관리자 디버그 · 미리보기 응답 · 저장된 대화에 원문이 남지 않게). 슬롯 · 변수 값은 그대로다 */
 const tr = (s: Session, kind: string, text: string) => { s.trace.push({ kind, text: echoMasked(text, botEntities()) }); };
 /** 엔진 밖(봇 없이)에서 남기는 줄은 가릴 엔터티가 없다 */
@@ -408,12 +417,12 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       const links = (Array.isArray(c.links) ? c.links : [])
         .map((l: { label?: unknown; url?: unknown }) => ({ label: fill(s, l.label).trim(), url: fill(s, l.url).trim() }))
         .filter((l: { label: string; url: string }) => l.label && safeLink(l.url));
-      say(s, 'bot', fill(s, c.text), { via, ...(links.length ? { links } : {}) }); return { port: '다음' };
+      say(s, 'bot', fill(s, c.text), { via, ...(links.length ? { links } : {}), ...(flow.kind === '폴백' ? { miss: true as const } : {}) }); return { port: '다음' };
     }
     case 'choice': {
       const skip = skipBySet(s, n);
       if (skip) return { port: skip };
-      say(s, 'bot', fill(s, c.text), { via, replies: (c.options || []).map((o: { label: string }) => o.label), ...(c.suggest === true ? { suggest: true as const } : {}) });
+      say(s, 'bot', fill(s, c.text), { via, replies: (c.options || []).map((o: { label: string }) => o.label), ...(c.suggest === true ? { suggest: true as const } : {}), ...(flow.kind === '폴백' ? { miss: true as const } : {}) });
       s.wait = { type: 'choice', flow: flow.id, node: n.id, m: s.msgs.length - 1 }; return { wait: true };
     }
     case 'form': {
@@ -613,7 +622,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       notes.forEach((note) => tr(s, '검색', note));
       if (limited) say(s, 'bot', LIMIT_NOTICE[limited], { via: `${via} · 언어 모델 상한` });
       if (d) { s.vars.rag_answer = d.answer; say(s, 'bot', d.answer, { src: `${d.source} · 근거 점수 ${d.score}`, srcs: d.sources, via }); tr(s, '문서', `${d.label} (${d.score})`); return { port: '답함' }; }
-      tr(s, '문서', '근거 없음'); return { port: '근거 없음' };
+      tr(s, '문서', '근거 없음'); s.missNext = true; return { port: '근거 없음' };
     }
     case 'handoff': {
       const res = s.toolResults.handoff || '연결됨';
@@ -785,7 +794,7 @@ async function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: st
   } else tr(s, '되물음', '아니라고 답함');
   const fb = flowOfKind(bot, '폴백');
   if (fb) { s.opener = { text: w.text, flow: fb.id, ...(w.held ? { held: w.held } : {}) }; await run(s, fb.id, startOfFlow(s, fb)); return; }
-  say(s, 'bot', '다시 한번 말씀해 주세요.');
+  say(s, 'bot', '다시 한번 말씀해 주세요.', { miss: true });
 }
 
 /** 넘어가기로 답함 — 하던 단계(s.wait 에 되돌려 둔 것)를 접고, 물을 때 들었던 말로 새 시나리오를 시작한다 */
@@ -1400,6 +1409,7 @@ const typedForm = new WeakMap<Session, Record<string, string>>();
  * [확인]처럼 이 값으로 검사 · 제출한다. 그 밖에는 버린다. 없으면(옛 화면) 엔진이 아는 값으로 낸다
  */
 export async function userText(s: Session, raw: string, formValues?: Record<string, string>) {
+  delete s.missNext; // 지난 턴의 「근거 없음」 표시가 새 말에 붙지 않게
   if (!formValues) { await saidText(s, raw); return; }
   typedForm.set(s, formValues);
   try { await saidText(s, raw); } finally { typedForm.delete(s); }
@@ -1619,14 +1629,14 @@ async function saidText(s: Session, raw: string) {
     if (c.kind === 'doc') say(s, 'bot', c.doc.answer, { src: `${c.doc.source} · 근거 점수 ${c.doc.score}`, srcs: c.doc.sources, via: '문서 검색 · 하던 단계는 그대로' });
     else if (w.type === 'choice' && edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그 외')) { s.wait = null; await follow(s, w.flow, w.node, '그 외'); return; }
     else if (c.limited) say(s, 'bot', LIMIT_NOTICE[c.limited], { via: '언어 모델 상한 · 하던 단계는 그대로' });
-    else say(s, 'bot', w.type === 'choice' ? NO_GROUND_REPLY.choice : NO_GROUND_REPLY.mid, { via: '근거 없음 · 답하지 않음' });
+    else say(s, 'bot', w.type === 'choice' ? NO_GROUND_REPLY.choice : NO_GROUND_REPLY.mid, { via: '근거 없음 · 답하지 않음', miss: true });
     resumePending(s); return;
   }
   // 문서로 답할 수 있었는데 비용 상한에 닿았다 — 「못 알아들었어요」 대신 그 사정을 알린다
   if (c.kind === 'none' && c.limited) { say(s, 'bot', LIMIT_NOTICE[c.limited], { via: '언어 모델 상한' }); return; }
   const fb = flowOfKind(bot, '폴백');
   if (fb) { s.stack = []; s.opener = { text, flow: fb.id }; await run(s, fb.id, startOfFlow(s, fb)); return; }
-  say(s, 'bot', NO_GROUND_REPLY.top, { via: '근거 없음 · 답하지 않음' });
+  say(s, 'bot', NO_GROUND_REPLY.top, { via: '근거 없음 · 답하지 않음', miss: true });
 }
 
 /**
