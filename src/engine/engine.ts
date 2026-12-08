@@ -1286,11 +1286,22 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
     && (at.get(f.key) ?? 0) >= step && fieldVisible(f, values, s));
   const { values: got } = prefilled(open, said);
   const keys = Object.keys(got);
-  if (!keys.length) return false;
+  // 가림 칸(원본 보관 꺼짐)은 말로 채우지 않는다(F-4c) — 대화 상태에 원문을 남기지 않아 채워도 가린 모양만 남고 제출 때 다시 입력하게 된다. 직접 넣으라고 알린다
+  const direct = open.filter((f) => f.mask && !f.keepRaw);
+  if (!keys.length && !direct.length) return false;
   keys.forEach((k) => { values[k] = got[k]; });
   const hid = (k: string) => { const f = open.find((x) => x.key === k); return !!(f?.echoHide || f?.mask); };
-  tr(s, '나누기', `「${text}」 → ${via} → 폼 칸 ${keys.map((k) => `${k}=${hid(k) ? ECHO_HIDDEN : got[k]}`).join(', ')}`);
+  tr(s, '나누기', `「${text}」 → ${via} → 폼 칸 ${[...keys.map((k) => `${k}=${hid(k) ? ECHO_HIDDEN : got[k]}`), ...direct.map((f) => `${f.key}(가림 칸 · 직접 입력)`)].join(', ')}`);
   fillSlots(s, c.it, c.ents, true);
+  const names = direct.map((f) => f.label || f.key), lastName = names.at(-1) ?? '';
+  const askDirect = names.length ? `${names.join(' · ')}${eunneun(lastName)} 가려서 다루는 칸이라 칸에 직접 넣어 주세요.` : '';
+  if (!keys.length) {
+    s.msgs.splice(w.m, 1);
+    say(s, 'bot', `말씀하신 ${askDirect}`, { via: '폼 칸 · 가림 칸 직접 입력' });
+    s.msgs.push(m);
+    w.m = s.msgs.length - 1;
+    return true;
+  }
   // 고르는 항목은 저장값 대신 보기 표시명으로 말한다. 말풍선에서 가림 · 마스킹 칸은 값 대신 칸 이름만(「휴대폰 뒤 4자리」)
   const parts = keys.map((k) => {
     const f = open.find((x) => x.key === k)!;
@@ -1301,7 +1312,7 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
   const last = parts[parts.length - 1].text.replace(/[「」]/g, '');
   const listed = `${parts.map((p) => p.text).join(' · ')}${eulreul(last)}`;
   s.msgs.splice(w.m, 1);
-  say(s, 'bot', `${parts.every((p) => p.hidden) ? listed : `말씀하신 ${listed}`} 채웠어요. 확인하고 보내 주세요.`, { via: '폼 칸 채움' });
+  say(s, 'bot', `${parts.every((p) => p.hidden) ? listed : `말씀하신 ${listed}`} 채웠어요. ${askDirect ? `${askDirect} ` : ''}확인하고 보내 주세요.`, { via: '폼 칸 채움' });
   s.msgs.push(m);
   w.m = s.msgs.length - 1;
   return true;
