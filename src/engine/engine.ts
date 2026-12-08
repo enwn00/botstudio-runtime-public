@@ -989,11 +989,8 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
     const m = s.msgs[w.m], n = m && !m.done ? formNodeOf(s, m) : undefined;
     if (n && formSpec(n.cfg).sayToSubmit) {
       const typed = typedForm.get(s);
-      if (typed) {
-        // 화면 칸의 지금 값 — [확인]을 누른 것과 같게 이 값으로 바꾼 뒤 검사한다
-        const keys = new Set(inputKeys(formSpec(n.cfg).fields));
-        m.values = Object.fromEntries(Object.entries(typed).filter(([k]) => keys.has(k)).map(([k, v]) => [k, String(v)]));
-      }
+      // 화면 칸의 지금 값 — [확인]을 누른 것과 같게 이 값으로 바꾼 뒤 검사한다. 없으면(옛 화면) 엔진이 아는 값 — 가림 칸은 가린 모양이라 다시 입력하게 된다
+      takeFormInput(m, formSpec(n.cfg).fields, typed ?? { ...m.values });
       tr(s, '폼', `보내기 말 「${text}」 → 제출${typed ? ' · 화면 칸 값과 함께' : ''}`);
       await submitForm(s, w.m);
       if (s.wait?.type === 'form' && s.wait.m === w.m && !s.msgs[w.m].done) {
@@ -1856,6 +1853,32 @@ async function stepChecked(s: Session, m: Msg, spec: FormSpec, at: Map<string, n
 }
 
 /** [다음] — 그 단계의 보이는 항목만 검사하고(+ 단계 검증), 통과하면 보이는 항목이 있는 다음 단계로 옮긴다. 변수는 저장하지 않는다 */
+/** 가린 값이 그대로 돌아온 가림 칸(F-4b) — 이번 제출에서 그 칸에 「다시 입력해 주세요」를 단다 */
+const maskEchoes = new WeakMap<Msg, Set<string>>();
+export const MASK_AGAIN_TEXT = '가려진 값이 그대로 왔어요. 다시 입력해 주세요.';
+
+/**
+ * 화면이 낸 폼 값을 받는다(제출 · 단계 제출 · 말로 보내기). 가림 칸(원본 보관 꺼짐)은 대화 상태에 가린 모양만 남으므로,
+ * 낸 값이 그 가린 모양과 같으면 고객이 친 값이 아니라 가린 값이 되돌아온 것이다 — 받지 않고 비운 뒤 그 칸을 다시 입력하게 한다
+ */
+export function takeFormInput(m: Msg, fields: FormField[], input: Record<string, unknown>) {
+  const keys = new Set(inputKeys(fields)), before = m.values ?? {};
+  const values: Record<string, string> = Object.fromEntries(Object.entries(input).filter(([k]) => keys.has(k)).map(([k, v]) => [k, String(v)]));
+  const echoed = fields.filter((f) => f.mask && !f.keepRaw && String(before[f.key] ?? '') !== '' && values[f.key] === before[f.key]).map((f) => f.key);
+  echoed.forEach((k) => { values[k] = ''; if (values[`${k}_detail`] !== undefined) values[`${k}_detail`] = ''; });
+  m.values = values;
+  if (echoed.length) maskEchoes.set(m, new Set(echoed)); else maskEchoes.delete(m);
+}
+
+/** 가린 값이 되돌아온 칸에 오류를 단다(빈 칸 오류보다 앞선다). among 은 이번에 검사하는 항목 */
+function maskEchoErrors(s: Session, m: Msg, among: FormField[]) {
+  const echoed = maskEchoes.get(m); if (!echoed) return;
+  maskEchoes.delete(m);
+  const hit = among.filter((f) => echoed.has(f.key));
+  hit.forEach((f) => { m.errors![f.key] = MASK_AGAIN_TEXT; });
+  if (hit.length) tr(s, '폼', `가린 값이 그대로 옴 → ${hit.map((f) => f.key).join(', ')} 다시 입력`);
+}
+
 export async function stepForm(s: Session, mi: number, step: number) {
   const m = s.msgs[mi], n = formNodeOf(s, m); if (!n) return;
   const spec = formSpec(n.cfg), fields = spec.fields, at = stepOfKeys(spec);
@@ -1867,6 +1890,7 @@ export async function stepForm(s: Session, mi: number, step: number) {
   dropHidden(s, m, fields, vis);
   m.step = step;
   const remote = await fieldsChecked(s, m, fields, vis.filter((f) => at.get(f.key) === step));
+  maskEchoErrors(s, m, vis.filter((f) => at.get(f.key) === step));
   if (Object.keys(m.errors).length) return;
   const r = await stepChecked(s, m, spec, at, vis, step, remote);
   if (r !== 'ok') return;
@@ -1889,6 +1913,7 @@ export async function submitForm(s: Session, mi: number) {
   // 단계형이면 오류가 난 항목 가운데 가장 앞 단계로 화면을 돌린다
   const backTo = (keys: string[]) => { if (spec.steps.length && keys.length) m.step = Math.min(...keys.map((k) => at.get(k) ?? 0)); };
   const remote = await fieldsChecked(s, m, fields, vis);
+  maskEchoErrors(s, m, vis);
   if (Object.keys(m.errors).length) { backTo(Object.keys(m.errors)); return; }
   // 단계 검증 — 통과 기록과 지문이 같은 단계는 다시 부르지 않는다
   for (let i = 0; i < spec.steps.length; i++) {
