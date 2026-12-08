@@ -33,6 +33,14 @@ test('확신도가 같으면 발화의 엔터티를 슬롯으로 더 많이 받�
   assert.equal(first.intent.name, '회의실 예약');
 });
 
+test('가벼운 낱말(안 · 돼)만 겹친 예문은 되묻기 기준 아래로 낮춘다', () => {
+  const intents = [{ id: 'i1', name: '계정', examples: [{ text: '로그인이 안 돼요', trained: true }], slots: [] }] as any;
+  const [hit] = scoreIntents('로그인 안 돼요', intents, []);
+  assert.ok(hit.conf >= 0.9, `같은 핵심 낱말이면 그대로 높다: ${hit.conf}`);
+  const [miss] = scoreIntents('단순변심 안 돼요', intents, []);
+  assert.ok(miss.conf < 0.4, `안 · 돼만 겹치면 되묻기 기준 아래다: ${miss.conf}`);
+});
+
 test('목록 엔터티는 띄어쓰기를 무시하고 잡는다 — 잡은 자리 · 글자는 원문 그대로', () => {
   const ents = [{ id: 'sort', name: '정렬', desc: '', type: 'list' as const, values: [{ value: '싼 순', synonyms: ['낮은 가격순'] }], pattern: '' }];
   for (const said of ['낮은 가격 순으로 정렬', '낮은가격순으로', '낮은  가격순 😀']) {

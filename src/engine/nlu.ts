@@ -140,17 +140,28 @@ export function wordSim(a: string, b: string): number {
   return 0;
 }
 
+/**
+ * 뜻이 가벼운 낱말 — 부정 · 가능 · 상태를 덧붙이는 말(「안 돼요」의 안 · 돼).
+ * 겹친 낱말이 이런 말뿐이면 「단순변심 환불 안 돼요」가 「로그인이 안 돼요」와 0.67 로 겹친다 —
+ * 그럴 때만 LIGHT_ONLY_CAP 아래로 낮춘다(핵심 낱말이 하나라도 겹치면 점수는 그대로)
+ */
+const LIGHT = new Set(['안', '못', '돼', '되', '됐', '될', '해', '하', '했', '할', '함', '있', '없', '좀', '잘']);
+export const LIGHT_ONLY_CAP = 0.3;
+
 /** 두 문장(낱말 묶음)이 얼마나 닮았나: 낱말을 하나씩 짝지어 더하고, 긴 쪽 길이로 나눈다 */
 export function sentenceSim(A: string[], B: string[]): number {
   if (!A.length || !B.length) return 0;
   const used = new Set<number>();
-  let sum = 0;
+  let sum = 0, heavy = false;
   A.forEach((a) => {
     let best = 0, bi = -1;
     B.forEach((b, i) => { if (used.has(i)) return; const s = wordSim(a, b); if (s > best) { best = s; bi = i; } });
-    if (bi >= 0) { used.add(bi); sum += best; }
+    if (bi >= 0) { used.add(bi); sum += best; if (!LIGHT.has(a) || !LIGHT.has(B[bi])) heavy = true; }
   });
-  return sum / Math.max(A.length, B.length);
+  const sim = sum / Math.max(A.length, B.length);
+  // 양쪽 다 가벼운 낱말뿐이면(엔터티를 지우고 「할」만 남은 예문 그대로의 말) 낮추지 않는다 — 겹치지 않은 핵심 낱말이 있을 때만 낮춘다
+  const onlyLight = (xs: string[]) => xs.every((w) => LIGHT.has(w));
+  return heavy || (onlyLight(A) && onlyLight(B)) ? sim : Math.min(sim, LIGHT_ONLY_CAP);
 }
 
 export interface Scored { intent: Intent; conf: number; example: string }
