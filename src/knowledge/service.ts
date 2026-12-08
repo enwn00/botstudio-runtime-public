@@ -16,6 +16,7 @@ import type { DocLookup, DocReply, Knowledge } from '../engine/context.ts';
 import type { AnswerResult, Answerer } from '../llm/answerer.ts';
 import type { IntentPicker } from '../llm/intent.ts';
 import type { QueryRewriter } from '../llm/rewrite.ts';
+import type { ListAsker } from '../llm/listask.ts';
 import { knowledgeOf, toBot, type Snapshot, type SnapshotKnowledge } from '../snapshot.ts';
 import { intentShapes } from '../engine/rules.ts';
 import { optionTexts } from '../engine/pick.ts';
@@ -49,6 +50,8 @@ export interface KnowledgeServiceOptions {
   intentPicker?: IntentPicker;
   /** 이어지는 질문의 검색어 다시 쓰기(없으면 쓰지 않는다) */
   rewriter?: QueryRewriter;
+  /** 목록을 보며 묻는 말에 목록 줄만 근거로 답하는 모델. 없으면 그런 말은 지금처럼 문서 · 모름으로 간다 */
+  listAsker?: ListAsker;
   /** 비용 상한(없으면 제한하지 않는다) */
   budget?: UsageBudget;
   /**
@@ -117,6 +120,7 @@ export class KnowledgeService {
   private readonly cacheSize: number;
   private readonly intentPicker?: IntentPicker;
   private readonly rewriter?: QueryRewriter;
+  private readonly listAsker?: ListAsker;
   private readonly budget?: UsageBudget;
   private readonly fallback?: Answerer;
   private readonly turnBudgetMs: number;
@@ -131,7 +135,7 @@ export class KnowledgeService {
   /** 조각 hash 묶음 → 색인(만드는 중이면 Promise) */
   private readonly indexes = new Map<string, Promise<KnowledgeIndex>>();
 
-  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, budget, fallback, turnBudgetMs = TURN_BUDGET_MS, groundCheck = false, intentMinScore = 0.8, choiceEmbed = CHOICE_EMBED, choiceEmbedOn }: KnowledgeServiceOptions) {
+  constructor({ store, embedder, answerer, minScore, cacheSize = 50, intentPicker, rewriter, listAsker, budget, fallback, turnBudgetMs = TURN_BUDGET_MS, groundCheck = false, intentMinScore = 0.8, choiceEmbed = CHOICE_EMBED, choiceEmbedOn }: KnowledgeServiceOptions) {
     this.choiceEmbed = choiceEmbed;
     this.choiceEmbedOn = !!embedder && !embedder.fake && (choiceEmbedOn ?? embedder.key.startsWith('ollama:'));
     this.intentMinScore = intentMinScore;
@@ -140,6 +144,7 @@ export class KnowledgeService {
     this.turnBudgetMs = turnBudgetMs;
     this.intentPicker = intentPicker;
     this.rewriter = rewriter;
+    this.listAsker = listAsker;
     this.budget = budget;
     this.store = store;
     this.embedder = embedder;
@@ -230,6 +235,7 @@ export class KnowledgeService {
     const memo = new Map<string, Promise<DocLookup>>();
     const picker = generate ? this.intentPicker : undefined;
     const rewriter = generate ? this.rewriter : undefined;
+    const listAsker = generate ? this.listAsker : undefined;
     // 이 입력 하나(한 턴)의 마감 — 다시 쓰기 · 인텐트 보조 · 답 만들기가 함께 쓴다
     const clock = TurnClock.start(this.turnBudgetMs);
     return {
@@ -241,6 +247,16 @@ export class KnowledgeService {
           if (timeoutMs === null) return { query: utterance, notes: ['이어지는 질문: 한 턴의 모델 대기 예산이 남지 않아 다시 쓰지 않음'] };
           const r = await timed('rewrite', () => rewriter.rewrite({ utterance: maskForModel(utterance), history: history.map((t) => ({ who: t.who, text: maskForModel(t.text) })), timeoutMs }));
           return { query: r.query, notes: [`이어지는 질문: ${r.reason} (${r.model} · ${r.ms}ms)`] };
+        },
+      } : {}),
+      ...(listAsker ? {
+        askList: async (question: string, rows: string[], title: string) => {
+          const refused = await this.takeLlm(session);
+          if (refused) return { answer: null, notes: [`목록 질문: 언어 모델 ${refused === 'daily' ? '하루' : '대화당'} 상한에 닿아 건너뜀`] };
+          const timeoutMs = clock.assist();
+          if (timeoutMs === null) return { answer: null, notes: ['목록 질문: 한 턴의 모델 대기 예산이 남지 않아 건너뜀'] };
+          const r = await timed('list_ask', () => listAsker.ask({ question: maskForModel(question), rows: rows.map(maskForModel), title, timeoutMs }));
+          return { answer: r.answer, notes: [`목록 질문: ${r.reason} (${r.model} · ${r.ms}ms)`] };
         },
       } : {}),
       ...(picker ? {

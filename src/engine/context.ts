@@ -47,6 +47,8 @@ export interface Knowledge {
   pickIntent?(utterance: string, intents: { name: string; desc: string; examples: string[] }[]): Promise<{ intent: string | null; notes: string[] }>;
   /** 앞 말에 기대는 말(「그럼 판교점은요?」)을 앞 대화를 보고 혼자 통하는 검색어로 다시 쓴다. 언어 모델이 없으면 없다 */
   rewrite?(utterance: string, history: { who: 'me' | 'bot'; text: string }[]): Promise<{ query: string; notes: string[] }>;
+  /** 목록을 보며 그 내용을 묻는 말(「내 주문에 떡볶이 있어요?」)에 목록 줄만 근거로 답한다. 목록 내용을 묻는 말이 아니면 answer 가 null. 언어 모델이 없으면 없다 */
+  askList?(question: string, rows: string[], title: string): Promise<{ answer: string | null; notes: string[] }>;
   /**
    * 임베딩으로 고객의 말과 가장 가까운 인텐트 예시를 찾는다(말과 예시는 intentShape 로 바꾼 모양). 임베딩이 없으면 없다.
    * 모델 답 없이 임베딩 한 번이라 빨라, 시나리오 중간에도 쓴다. confident 는 기준(INTENT_EMBED_MIN) 이상인지

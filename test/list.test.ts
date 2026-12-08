@@ -2,7 +2,9 @@
 // 항목 틀 정리 · CSS 범위 · 우회 사례, 크기 상한, 옛 대화의 목록, 읽기 전용 미리보기의 이미지.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cardTexts, fixture, richText, SECRET, serve, talk } from './helpers.ts';
+import { cardTexts, fixture, richText, SECRET, serve, talk, testKnowledge } from './helpers.ts';
+import { MemoryStore } from '../src/store/memory.ts';
+import { FakeListAsker, ClaudeListAsker } from '../src/llm/listask.ts';
 import { LEGACY_CSS, cssErrors, defaultTemplate, listCfgErrors, listPorts, listRows, listSpec, mapValue, amountText, pickValues, templateErrors } from '../src/engine/list.ts';
 import { defaultCfg, listColumnsOf } from '../src/engine/catalog.ts';
 import { fillTemplate, parseTemplate, renderList, scopeCss } from '../src/render/list.ts';
@@ -123,6 +125,44 @@ test('목록을 기다리는 중에 다른 말을 하면 답하고, 목록은 �
   assert.ok(after.messages.findIndex((m) => m.type === 'list') < after.messages.length - 1, '목록 뒤에 방금 한 말과 답이 온다');
   await t.send({ type: 'pick', index: 1 });
   assert.ok(t.botTexts().includes('판교점'), t.raw());
+});
+
+test('목록을 보며 그 내용을 물으면(물음꼴) 목록 줄만 근거로 답하고, 같은 목록에서 이어 고를 수 있다', async () => {
+  const store = new MemoryStore();
+  const asker = new FakeListAsker((q, rows) => (q.includes('을지로') ? `목록에 없어요. ${rows.length}건 중 을지로점은 4번째예요.` : null));
+  const { app } = await serve(snapWith(BRANCHES, '{picked_name}'), store, testKnowledge(store, { listAsker: asker }));
+  const t = await talk(app);
+  const after = await t.say('여기 을지로 지점도 있어요?');
+  assert.equal(after.wait?.type, 'list', t.raw());
+  assert.equal(asker.calls.length, 1);
+  assert.equal(asker.calls[0].rows.length, 4, '목록 줄 4개를 넘긴다');
+  assert.ok(asker.calls[0].rows[0].includes('강남점'), asker.calls[0].rows[0]);
+  assert.ok(t.botTexts().some((x) => x.includes('4번째')), t.raw());
+  assert.equal(t.botTexts().at(-1), '위 목록에서 이어서 골라 주세요.');
+  await t.send({ type: 'pick', index: 1 });
+  assert.ok(t.botTexts().includes('판교점'), t.raw());
+});
+
+test('목록 질문 — 모델이 빈 답이면(목록 내용을 묻는 말이 아님) 지금처럼 넘기고, 물음꼴이 아니면 부르지 않는다', async () => {
+  const store = new MemoryStore();
+  const asker = new FakeListAsker(() => null);
+  const { app } = await serve(snapWith(BRANCHES, '{picked_name}'), store, testKnowledge(store, { listAsker: asker }));
+  const t = await talk(app);
+  await t.say('가가가가');
+  assert.equal(asker.calls.length, 0, '물음꼴이 아니면 부르지 않는다');
+  const after = await t.say('오늘 날씨 어때요?');
+  assert.equal(asker.calls.length, 1);
+  assert.equal(after.wait?.type, 'list');
+  assert.equal(t.botTexts().at(-1), '위 목록에서 이어서 골라 주세요.', t.raw());
+});
+
+test('목록 질문 요청 — 목록 줄에 번호를 붙여 보내고, 줄은 30개 · 줄마다 200자까지', () => {
+  const asker = new ClaudeListAsker({ apiKey: 'x', model: 'claude-haiku-5-5', timeoutMs: 1000 });
+  const req = asker.request('떡볶이 있어요?', Array.from({ length: 40 }, (_, i) => `주문 ${i + 1} ` + 'ㄱ'.repeat(300)), '최근 주문');
+  const body = req.messages[0].content;
+  assert.ok(body.startsWith('목록 「최근 주문」:\n1. 주문 1 '), body.slice(0, 40));
+  assert.ok(body.includes('\n30. ') && !body.includes('\n31. '));
+  assert.equal(req.output_config.effort, 'low');
 });
 
 test('다시 고르면 틀의 모든 칸을 다시 쓴다 — 앞에서 고른 항목의 값이 남지 않는다', () => {
