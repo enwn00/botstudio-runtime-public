@@ -49,3 +49,16 @@ test('refuse 가 참 · 거짓이 아니면 스냅샷 검사에서 막고, 봇�
   (snap.intents[at] as { refuse?: unknown }).refuse = 'yes';
   assert.deepEqual(snapshotErrors(snap), [`intents[${at}].refuse 는 참 · 거짓이어야 합니다.`]);
 });
+
+// 시드 b1 의 거절 인텐트(H-e) — 화면에서 되묻기 구간 줄 순서를 다시 볼 수 있게 시드에 둔 것과 같은 인텐트 · 같은 말
+const SEED_REFUSE = { name: '법률 · 세무 상담', examples: ['법률 상담 받고 싶어요', '세무 상담 해 주세요', '계약서 법률 검토해 주세요', '세금 신고 대신 해 주세요', '변호사 연결해 주세요'], slots: [], answer: '법률 · 세무 상담은 도와드리기 어려워요. 입주 · 예약 문의라면 말씀해 주세요.', refuse: true };
+test('시드 거절 인텐트 — 「세무 문의요」는 되묻기 구간에 들고, 나누기 줄 다음에 거절 줄이 온다(H-e)', async () => {
+  const snap = fixture();
+  snap.intents = [...snap.intents, SEED_REFUSE];
+  const { app, store } = await serve(snap);
+  const t = await talk(app);
+  await t.say('세무 문의요');
+  assert.equal(t.botTexts().at(-1), SEED_REFUSE.answer, t.raw());
+  const lines = (await store.session(t.id))!.state.trace.filter((x) => x.kind === '나누기').map((x) => x.text);
+  assert.deepEqual(lines.slice(-2), ['「세무 문의요」 → 인텐트 · 법률 · 세무 상담 (0.50 · 되묻기 구간)', '거절 인텐트 #법률 · 세무 상담 · 되묻지 않고 바로 답함'], JSON.stringify(lines));
+});

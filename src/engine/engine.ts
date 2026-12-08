@@ -666,6 +666,8 @@ function resumePending(s: Session, quiet = false) {
 /** 하던 단계를 접는다 — why 는 실행 기록의 「중단」 줄에 남길 실제 까닭(H-a) */
 function abandon(s: Session, why = '다른 흐름으로 바뀜') {
   s.stack = [];
+  // 멈춘 단계를 지금 노드로 남기지 않는다(H-d) — 이어서 다른 흐름을 돌리면 그 흐름이 다시 적는다
+  s.at = null;
   delete s.from;
   // 시나리오를 시작한 말 — 첫 목록 전에 멈추면 남아, 나중에 같은 흐름에 다시 들어올 때 옛 말로 도구 조건 · 목록 줄을 고르게 된다
   delete s.opener;

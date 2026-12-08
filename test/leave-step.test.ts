@@ -129,6 +129,7 @@ test('목록 대기에서 멈추면 엔진의 대기 · 되묻기 · 모듈 자�
   const before = (await store.session(t.id))!.state;
   assert.equal(before.wait?.type, 'list');
   assert.equal(before.stack.length, 1, '모듈 안에서 기다린다');
+  assert.ok(before.at, '기다리는 목록 노드가 지금 노드');
   await t.say('그만할게요');
   const s = (await store.session(t.id))!.state;
   assert.equal(t.botTexts().at(-1), STOPPED);
@@ -136,6 +137,7 @@ test('목록 대기에서 멈추면 엔진의 대기 · 되묻기 · 모듈 자�
   assert.deepEqual(s.stack, []);
   assert.equal(s.from, undefined);
   assert.equal(s.opener, undefined);
+  assert.equal(s.at, null, '멈춘 노드를 디버그 「지금 노드」로 남기지 않는다(H-d)');
   const m = s.msgs.find((x) => x.who === 'list');
   assert.ok(m?.done && m.abandoned, '목록 말풍선은 닫힌다');
   assert.equal(s.vars.rp_ask, '1', '봇 변수는 엔진이 지우지 않는다(결정기록 2026-12-08)');
