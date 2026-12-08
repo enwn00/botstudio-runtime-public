@@ -1727,6 +1727,15 @@ export function echoMasked(text: string, entities: Entity[]): string {
   return extractEntities(text, hidden).filter((g) => ids.has(g.entity)).sort((a, b) => b.s - a.s).reduce((t, g) => t.slice(0, g.s) + ECHO_HIDDEN + t.slice(g.e), text);
 }
 
+/** 대화 상태에 가린 모양으로만 남기는 기본 엔터티 — 휴대폰 번호 · 사업자등록번호 · 이메일(F-4d ④) */
+const PRIVATE_ENTITIES = new Set(['sys.phone', 'sys.bizno', 'sys.email']);
+
+/** 글 안의 기본 가림 엔터티(휴대폰 · 사업자등록번호 · 이메일) 값을 슬롯과 같은 가린 모양으로 바꾼다. 봇 엔터티 · 말풍선 가림은 건드리지 않는다 */
+export function maskPrivate(text: string): string {
+  return extractEntities(text, []).filter((g) => PRIVATE_ENTITIES.has(g.entity)).sort((a, b) => b.s - a.s)
+    .reduce((t, g) => t.slice(0, g.s) + hideEntity(g.entity, t.slice(g.s, g.e)) + t.slice(g.e), text);
+}
+
 /** 화면(디버그 변수 표 · 실행 기록)에 보일 변수 사본 — 마지막 발화의 가림 엔터티 값만 ●●●● 로. 변수 자체와 도구에 넘기는 값은 그대로 */
 export function shownVars(vars: Record<string, unknown>, entities: Entity[]): Record<string, unknown> {
   if (typeof vars.sys_utterance !== 'string') return vars;

@@ -10,7 +10,7 @@ import type { ChartShown } from './engine/chart.ts';
 import { formSpec, inputKeys, multiRange, remoteInputs, stepOfKeys, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { IDV_TEXT, checkCode, choose, exitForm, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, listFresh, loadOptions, maskBiz, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
+import { IDV_TEXT, checkCode, choose, exitForm, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, listFresh, loadOptions, maskBiz, maskPrivate, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
 import { IDV_MAX_STARTS, IDV_TTL_MS, idvMock } from './engine/context.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
@@ -184,6 +184,9 @@ export function previewNode(bot: Bot, node: GNode, vars: Record<string, unknown>
  * 폼 메시지에 남은 원문은 여기서 가려, 대화 상태(DB)와 응답 어디에도 원문이 남지 않게 한다. 인증번호만 받고 그만둔 폼도 같다.
  */
 function hideRawValues(s: Session): void {
+  // 마지막 말 · 고객 말풍선의 휴대폰 · 사업자등록번호 · 이메일(F-4d ④) — 이번 턴의 나누기 · 검색 · 도구는 원문으로 끝났고, 저장 전에 가린다
+  if (typeof s.vars.sys_utterance === 'string') s.vars.sys_utterance = maskPrivate(s.vars.sys_utterance);
+  s.msgs.forEach((m) => { if (m.who === 'me' && typeof m.text === 'string') m.text = maskPrivate(m.text); });
   s.msgs.forEach((m) => {
     if (m.who !== 'form' || !m.values) return;
     const fields = formSpec(formNodeOf(s, m)?.cfg ?? {}).fields;
