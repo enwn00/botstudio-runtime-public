@@ -157,6 +157,8 @@ export function shortAnswer(text: string): 'yes' | 'no' | null {
   const f = flat(String(text).replace(/[.,!?~…]/g, ''));
   if (!f || f.length > 16) return null;
   if (/^(네|넵|넹|예|응|좋아요|좋습니다|그래요|맞아요)+(진행|신청|그렇게)?(해|하겠|할게|해주세요|해주시면|부탁)?(주세요|요|습니다|드려요|드립니다)?$/.test(f) || /^(이대로|그대로)?(진행|신청)(해|할게|하겠)(주세요|요|습니다)?$/.test(f)) return 'yes';
+  // 「네 그 주문이요 · 네 그거요 · 네 이거 맞아요」 — 긍정 말머리 뒤에 지금 보이는 것을 가리키는 말만 있으면 네(k10)
+  if (/^(네|넵|넹|예|응|맞아요|맞습니다)+(그|이|저)(거|것|걸|건)?(주문|가게|메뉴|걸로|것으로|거로)?(이요|요|예요|에요|이에요|맞아요|맞습니다|으로요|로요|으로해주세요|로해주세요)?$/.test(f)) return 'yes';
   if (/^(아니(요|에요|예요)?|아뇨|괜찮아요|괜찮습니다|됐어요|됐습니다|그만(할게요|둘게요|요)?|다음에(할게요|요)?|나중에(할게요|요)?)$/.test(f)) return 'no';
   // 「그거 말고요」 · 「그건 아니고요」 — 부정한 것을 지우면 말끝만 남는다(다른 것을 고르지 않음) → 아니요
   const neg = tidy(text);
@@ -181,9 +183,16 @@ export function exitAnswer(text: string): boolean {
   if (!f || f.length > 20) return false;
   if (f.length <= 16 && EXIT_WORDS.test(f)) return true;
   if (isQuestion(text)) return false;
+  // 「본인인증은 안 할게요 · 그건 그만할게요」 — 짧은 임자말(은 · 는 · 을 · 를 · 도 · 건 · 걸) 뒤가 분명한 그만두는 말이면 그만두는 말이다.
+  // 「안 해요」처럼 뜻이 넓은 말은 받지 않는다(「결제는 안 해요」는 그만두는 말이 아닐 수 있다)
+  for (const g of [f, f.replace(LEAVE_HEAD, '')]) {
+    const topic = g.match(/^[가-힣]{1,8}?(?:은|는|을|를|도|건|걸)(.+)$/);
+    if (topic && TOPIC_EXIT.test(topic[1])) return true;
+  }
   const rest = f.replace(LEAVE_HEAD, '');
   return rest !== f && !!rest && rest.length <= 16 && EXIT_WORDS.test(rest);
 }
+const TOPIC_EXIT = /^(안할(래요|게요)|안하고싶어요|안할래|그만(할래요|할게요|둘래요|둘게요)|취소(할래요|할게요))$/;
 
 /**
  * 버튼 · 목록 대기에서 그만두는 말 — 폼의 그만두는 말(exitAnswer)과 「아니요」 같은 짧은 거절, 「처음으로」.
