@@ -307,3 +307,34 @@ test('말 가림 — 같은 턴 조건은 sys_utterance 원문을 읽고 도구 
   const bubble = t.view().messages.findLast((m) => m.type === 'user') as { text: string };
   assert.ok(bubble.text.includes('010-****-5678') && !bubble.text.includes('1234-5678'), bubble.text);
 });
+
+// F-4g — 봇 말풍선이 마지막 말을 보여 줘도, 같은 턴의 조건 · 도구가 받는 값은 전과 같다
+test('봇 말풍선이 마지막 말을 보여 주는 턴 — 조건은 원문을 읽고 도구 입력은 전과 같으며, 말풍선에는 가린 모양만 남는다(F-4g)', async () => {
+  const snap = productSnapshot() as unknown as { flows: unknown[]; intents: unknown[] };
+  const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
+  snap.flows = [...snap.flows, {
+    id: 'f_ask', name: '상품 문의', kind: '일반', active: true, ver: 1,
+    graph: {
+      nodes: [
+        { id: 'q0', type: 'start', title: '시작', cfg: { intent: '상품 문의' } },
+        { id: 'qc', type: 'condition', title: '번호', cfg: { branches: [{ name: '원문', rows: [{ target: 'sys_utterance', op: 'contains', value: '1234-5678' }] }] } },
+        { id: 'qm', type: 'message', title: '원문', cfg: { text: '같은 턴은 원문 · 받은 말: {sys_utterance}' } },
+        { id: 'q1', type: 'tool', title: '상품 검색', cfg: { part: 'shop_search', inputs: { 검색어: 'sys_utterance' } } }, { id: 'q9', type: 'end', title: '끝', cfg: { text: '' } }],
+      edges: [e('qe0', 'q0', '다음', 'qc'), e('qc1', 'qc', '원문', 'qm'), e('qc2', 'qc', '그 외', 'q1'), e('qm1', 'qm', '다음', 'q1'), e('qe2', 'q1', '성공', 'q9'), e('qe3', 'q1', '대상 없음', 'q9'), e('qe4', 'q1', '시스템 오류', 'q9')],
+    },
+  }];
+  snap.intents = [{ name: '상품 문의', examples: ['코트 상품 문의', '코트 문의할게요'], slots: [], answer: '' }];
+  const store = new MemoryStore();
+  const { app } = await serve(snap as unknown as ReturnType<typeof fixture>, store);
+  allowLocal();
+  const t = await talk(app);
+  await t.say('코트 상품 문의 010-1234-5678 a.b@example.test');
+  assert.ok(t.botTexts().includes('같은 턴은 원문 · 받은 말: 코트 상품 문의 010-****-5678 *.*@*******.test'), t.raw());
+  assert.equal(lastQuery, '코트 상품 문의 [휴대폰 번호] [이메일]', '도구 노드 입력은 전처럼 바깥으로 보내기 전에 가린다');
+  const state = (await store.session(t.id))!.state;
+  const saved = JSON.stringify({ vars: state.vars, msgs: state.msgs });
+  assert.ok(!saved.includes('1234-5678') && !saved.includes('a.b@example'), saved.slice(0, 400));
+  assert.ok(String(state.vars.sys_utterance).includes('010-****-5678'));
+  const bubble = t.view().messages.findLast((m) => m.type === 'user') as { text: string };
+  assert.ok(bubble.text.includes('010-****-5678') && !bubble.text.includes('1234-5678'), bubble.text);
+});
