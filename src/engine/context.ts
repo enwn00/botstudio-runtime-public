@@ -2,7 +2,7 @@
 // 엔진은 문서 검색 · 언어 모델처럼 기다려야 하는 일을 하므로 입력 하나를 처리하는 중간에 await 가 있다.
 // 그래서 「지금 봇」을 모듈 전역 변수가 아니라 AsyncLocalStorage 에 둔다 — 동시에 들어온 다른 요청과 섞이지 않는다.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { ToolHttp } from './catalog.ts';
 import type { Bot } from './types.ts';
 import { fetchSafe } from '../fetch/safe-fetch.ts';
@@ -118,7 +118,40 @@ export const sampleHttp: ToolHttp = (req) => timed('tool', () => sampleApi(req))
 
 let hashKey = '';
 /** 원문 대신 남길 대조 값을 만들 때 쓰는 열쇠. 서버가 뜰 때 한 번 정한다 */
-export const setHashKey = (key: string) => { hashKey = key; };
+export const setHashKey = (key: string) => { hashKey = key; vaultKey = null; };
+
+/**
+ * 개인 정보 원문 보관용 키(F-4h) — 해시 키에서 HKDF 로 용도 이름을 붙여 따로 파생한다(해시용 바이트를 그대로 쓰지 않음).
+ * 해시 키가 없으면 null — 그때는 보관하지 않고 지금처럼 가린 값만 쓴다
+ */
+let vaultKey: Buffer | null = null;
+const vaultKeyOf = (): Buffer | null => {
+  if (!hashKey) return null;
+  vaultKey ??= Buffer.from(hkdfSync('sha256', hashKey, 'botstudio-runtime', 'private-vault:v1', 32));
+  return vaultKey;
+};
+/** 원문을 AES-256-GCM 으로 감싼다. 항목마다 새 nonce, 가린 모양을 덧붙인 데이터(AAD)로 묶어 다른 칸으로 옮겨 쓸 수 없다 */
+export function sealPrivate(raw: string, masked: string): string | null {
+  const key = vaultKeyOf();
+  if (!key) return null;
+  const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(masked, 'utf8'));
+  const body = Buffer.concat([cipher.update(raw, 'utf8'), cipher.final()]);
+  return `v1.${Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64url')}`;
+}
+/** 감싼 원문을 푼다 — 키가 없거나 · 모양이 틀리거나 · 풀기에 실패하면 null(부르는 쪽은 가린 값을 그대로 쓴다) */
+export function openPrivate(sealed: string, masked: string): string | null {
+  const key = vaultKeyOf();
+  if (!key || typeof sealed !== 'string' || !sealed.startsWith('v1.')) return null;
+  try {
+    const all = Buffer.from(sealed.slice(3), 'base64url');
+    if (all.length < 29) return null;
+    const decipher = createDecipheriv('aes-256-gcm', key, all.subarray(0, 12));
+    decipher.setAAD(Buffer.from(masked, 'utf8'));
+    decipher.setAuthTag(all.subarray(12, 28));
+    return Buffer.concat([decipher.update(all.subarray(28)), decipher.final()]).toString('utf8');
+  } catch { return null; }
+}
 /** 이어 보기 토큰(새로 고쳐도 대화 이어짐) — 대화 상태에는 원문 대신 이 값만 둔다 */
 export const newResumeToken = (): string => randomBytes(32).toString('base64url');
 export const resumeKey = (token: string): string => createHmac('sha256', hashKey).update(`resume:${token}`).digest('hex');

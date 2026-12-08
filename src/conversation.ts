@@ -10,7 +10,7 @@ import type { ChartShown } from './engine/chart.ts';
 import { formSpec, inputKeys, multiRange, remoteInputs, stepOfKeys, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { IDV_TEXT, checkCode, choose, exitForm, LEAVE_VIA, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, holdPrivate, privateValues, listFresh, loadOptions, maskBiz, maskPrivate, takeSetKeys, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
+import { IDV_TEXT, checkCode, choose, exitForm, LEAVE_VIA, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, holdPrivate, keepPrivate, privateValues, listFresh, loadOptions, maskBiz, maskPrivate, takeSetKeys, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
 import { IDV_MAX_STARTS, IDV_TTL_MS, idvMock } from './engine/context.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
@@ -188,6 +188,8 @@ function hideRawValues(s: Session): void {
   const setKeys = takeSetKeys(s);
   const raws = new Map<string, string>();
   for (const v of [s.vars.sys_utterance, ...setKeys.map((k) => s.vars[k])]) if (typeof v === 'string') privateValues(v).forEach(([raw, hidden]) => raws.set(raw, hidden));
+  // 원문은 암호문으로만 다음 턴까지 둔다(F-4h, 「원본 보내기」 도구 입력용). 끝난 대화는 표를 지운다
+  if (s.ended) delete s.vault; else keepPrivate(s, [...raws]);
   if (typeof s.vars.sys_utterance === 'string') s.vars.sys_utterance = maskPrivate(s.vars.sys_utterance);
   s.msgs.forEach((m) => { if (m.who === 'me' && typeof m.text === 'string') m.text = maskPrivate(m.text); });
   // 봇 말풍선이 그 변수를 보여 줬으면({sys_utterance} · 옮긴 변수) 고객이 말한 값만 찾아 가린다(F-4g).

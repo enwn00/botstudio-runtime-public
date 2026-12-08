@@ -20,7 +20,7 @@ import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exit
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, SAY_FILL_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
 import { digitsOf, maskAs, maskBiz, maskPhone } from './mask.ts';
-import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp, type DocReply } from './context.ts';
+import { CODE_DELIVERY, CODE_MAX_SENDS, IDV_TTL_MS, openPrivate, sealPrivate, codeKey, codeMatches, curBot, curKnowledge, flowById, idvKey, idvMatches, idvUrlToken, newCode, newIdvTx, optionsKey, phoneKey, sampleHttp, stepKey, toolHttp, type DocReply } from './context.ts';
 import { maskForModel } from '../knowledge/text.ts';
 import { clockText, dayText, isoDay, kstDay, readDate, readPeriod, readTime } from './when.ts';
 import type { Bot, Entity, Flow, GNode, Graph, Intent, NodeType } from './types.ts';
@@ -138,6 +138,11 @@ export interface WebShown {
 export interface Session {
   /** 이어 보기 토큰의 HMAC(새로 고쳐도 대화 이어짐) — 원문은 대화를 시작할 때 화면에만 준다 */
   resume?: string;
+  /**
+   * 고객이 말한 기본 가림 엔터티(휴대폰 · 사업자등록번호 · 메일)의 [가린 모양, 원문 암호문](F-4h) — 다음 턴에 「원본 보내기」를 켠
+   * 도구 입력을 만들 때만 푼다. 대화당 VAULT_MAX 개, 오래된 것부터 버린다. 대화가 끝나면 지운다. 화면 · 실행 기록 · 로그에는 싣지 않는다
+   */
+  vault?: [string, string][];
   id: 'test' | 'phone';
   msgs: Msg[];
   vars: Record<string, unknown>;
@@ -262,6 +267,7 @@ const fill = (s: Session, t: unknown, empty = '(값 없음)') => String(t || '')
 export function resetSession(s: Session) {
   delete s.from;
   Object.assign(s, { msgs: [], vars: { sys_channel: '웹 채팅', sys_today: isoDay(kstDay()) }, wait: null, at: null, stack: [], trace: [], ended: false });
+  delete s.vault;
 }
 
 /** seed 는 처음 변수 — 봇 테스트의 시작 변수 · 테스트 입력값(sys_caller 등). 인사 흐름이 돌기 전에 넣는다 */
@@ -1817,8 +1823,36 @@ const PRIVATE_PATTERNS: [string, RegExp][] = SYSTEM_ENTITIES.filter((e) => PRIVA
 
 /** 글 안의 기본 가림 엔터티 값마다 [원문, 가린 모양] — 그 값을 옮겨 적은 다른 글(봇 말풍선)에서 찾아 가릴 때 쓴다(F-4g) */
 export function privateValues(text: string): [string, string][] {
-  return extractEntities(text, []).filter((g) => PRIVATE_ENTITIES.has(g.entity)).map((g) => [text.slice(g.s, g.e), hideEntity(g.entity, text.slice(g.s, g.e))]);
+  const found: [string, string][] = extractEntities(text, []).filter((g) => PRIVATE_ENTITIES.has(g.entity)).map((g) => [text.slice(g.s, g.e), hideEntity(g.entity, text.slice(g.s, g.e))]);
+  // maskPrivate 와 같이, 띄어 쓰지 않고 뽑아 놓친 값을 정규식으로 한 번 더
+  for (const [id, re] of PRIVATE_PATTERNS) for (const m of text.matchAll(re)) if (!found.some(([raw]) => raw.includes(m[0]))) found.push([m[0], hideEntity(id, m[0])]);
+  return found;
 }
+
+/** 원문 보관 표의 크기(F-4h) */
+export const VAULT_MAX = 20;
+/** 이번 턴 원문을 보관 표에 넣는다 — 같은 가린 모양이면 새 것으로 바꾸고, 넘치면 오래된 것부터 버린다. 키가 없으면 넣지 않는다 */
+export function keepPrivate(s: Session, pairs: [string, string][]) {
+  for (const [raw, masked] of pairs) {
+    if (raw === masked) continue;
+    const sealed = sealPrivate(raw, masked);
+    if (!sealed) return;
+    s.vault = [...(s.vault ?? []).filter(([m]) => m !== masked), [masked, sealed]];
+  }
+  if (s.vault && s.vault.length > VAULT_MAX) s.vault = s.vault.slice(-VAULT_MAX);
+}
+/** 글 안의 가린 모양을 보관 표의 원문으로 되돌린다 — 「원본 보내기」를 켠 도구 입력에만 쓴다. 풀지 못한 것은 가린 그대로 */
+export function revealPrivate(s: Session | undefined, text: string): string {
+  if (!s?.vault?.length || !text.includes('*')) return text;
+  let out = text;
+  for (const [masked, sealed] of [...s.vault].reverse()) {
+    if (!out.includes(masked)) continue;
+    const raw = openPrivate(sealed, masked);
+    if (raw !== null) out = out.split(masked).join(raw);
+  }
+  return out;
+}
+const revealAll = (s: Session | undefined, inputs: Record<string, string>) => Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, revealPrivate(s, v)]));
 
 type HeldFound = Found & { held?: true };
 /** 말에서 뽑은 엔터티 + 저장 전에 가린 말에서 미리 꺼내 둔 기본 가림 엔터티(가린 값) — 다음 턴에 그 말로 슬롯을 채울 때 */
@@ -2191,10 +2225,10 @@ const optionsSig = (tool: string, inputs: Record<string, string>) => optionsKey(
 const shownOf = (src: ChoiceSource, rows: RemoteRow[], date = false): Pick<RemoteEntry, 'state' | 'text'> => (rows.length ? { state: 'ok' } : { state: 'empty', text: src.emptyText || (date ? DATE_EMPTY_TEXT : EMPTY_TEXT) });
 
 /** 도구를 불러 보기를 꺼낸다. 원본 보내기가 꺼진 도구는 개인정보를 가려 보낸다(제출 시 검증과 같은 규칙) */
-async function fetchOptions(offline: boolean, src: ChoiceSource, inputs: Record<string, string>, date = false): Promise<{ name: string; res?: { status: number; data: unknown } } & ({ ok: true; rows: RemoteRow[]; cut: boolean } | { ok: false; why: string })> {
+async function fetchOptions(offline: boolean, src: ChoiceSource, inputs: Record<string, string>, date = false, s?: Session): Promise<{ name: string; res?: { status: number; data: unknown } } & ({ ok: true; rows: RemoteRow[]; cut: boolean } | { ok: false; why: string })> {
   const found = apiToolOf(src.tool), tool = found?.tool;
   if (!found || !tool) return { ok: false, name: src.tool, why: `도구 「${src.tool}」가 없음` };
-  const sent = tool.raw ? inputs : Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, maskPrivate(v)]));
+  const sent = tool.raw ? revealAll(s, inputs) : Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, maskPrivate(v)]));
   let res: { status: number; data: unknown };
   try { res = await requestTool(tool, sent, httpOf({ offline }, found.sample)); } catch (error) { return { ok: false, name: tool.name, why: error instanceof Error ? error.message : String(error) }; }
   if (res.status < 200 || res.status >= 300) return { ok: false, name: tool.name, res, why: String(res.status) };
@@ -2243,7 +2277,7 @@ export async function loadOptions(s: Session, mi: number, key: string, given: Re
     return put({ state: 'error', text: REMOTE_TEXT.limit, final: true });
   }
   remote.calls += 1;
-  const got = await fetchOptions(!!s.offline, src, inputs, date);
+  const got = await fetchOptions(!!s.offline, src, inputs, date, s);
   if (!got.ok) { tr(s, '선택지', `${got.name} → 오류 · ${got.why}`); return put({ state: 'error', text: REMOTE_TEXT.error }); }
   tr(s, '선택지', `${got.name} → ${countText(got.rows, got.cut, date)}`);
   remember(cache, sig, got.rows);
@@ -2295,7 +2329,7 @@ async function remoteChecked(s: Session, m: Msg, fields: FormField[], vis: FormF
       else if (remote.calls >= FORM_LIMITS.remoteCalls) rows = null;
       else {
         remote.calls += 1;
-        const got = await fetchOptions(!!s.offline, src, inputs, date);
+        const got = await fetchOptions(!!s.offline, src, inputs, date, s);
         tr(s, '선택지', `${got.name} → ${got.ok ? countText(got.rows, got.cut, date) : `오류 · ${got.why}`} (제출 때 다시 불러옴)`);
         rows = got.ok ? got.rows : null;
         if (got.ok) {
@@ -2335,11 +2369,11 @@ export const ADDRESS_TEXT = {
 } as const;
 
 /** 도구를 불러 주소 줄을 꺼낸다 — 원본 보내기가 꺼진 도구는 검색어를 가려 보낸다. road 가 빈 줄 · road · zip 이 겹친 줄은 버리고 20개까지 */
-async function fetchAddress(offline: boolean, k: AddressSearch, query: string): Promise<{ name: string; res?: { status: number; data: unknown } } & ({ ok: true; rows: AddressRow[] } | { ok: false; why: string })> {
+async function fetchAddress(offline: boolean, k: AddressSearch, query: string, s?: Session): Promise<{ name: string; res?: { status: number; data: unknown } } & ({ ok: true; rows: AddressRow[] } | { ok: false; why: string })> {
   const found = apiToolOf(k.tool), tool = found?.tool;
   if (!found || !tool) return { ok: false, name: k.tool, why: `도구 「${k.tool}」가 없음` };
   let res: { status: number; data: unknown };
-  try { res = await requestTool(tool, { [k.input]: tool.raw ? query : maskPrivate(query) }, httpOf({ offline }, found.sample)); } catch (error) { return { ok: false, name: tool.name, why: error instanceof Error ? error.message : String(error) }; }
+  try { res = await requestTool(tool, { [k.input]: tool.raw ? revealPrivate(s, query) : maskPrivate(query) }, httpOf({ offline }, found.sample)); } catch (error) { return { ok: false, name: tool.name, why: error instanceof Error ? error.message : String(error) }; }
   if (res.status < 200 || res.status >= 300) return { ok: false, name: tool.name, res, why: String(res.status) };
   const mismatch = okMismatch(k, res.data);
   if (mismatch) return { ok: false, name: tool.name, res, why: `${res.status} · ${mismatch}` };
@@ -2376,7 +2410,7 @@ export async function searchAddress(s: Session, mi: number, key: string, query: 
     return;
   }
   remote.calls += 1;
-  const got = await fetchAddress(!!s.offline, k, q);
+  const got = await fetchAddress(!!s.offline, k, q, s);
   if (!got.ok) { tr(s, '주소 찾기', `${got.name} → 오류 · ${got.why}`); addr[key] = { state: 'error', rows: [], text: ADDRESS_TEXT.error }; return; }
   tr(s, '주소 찾기', `${got.name} → ${got.rows.length}건`);
   addr[key] = got.rows.length ? { state: 'ok', rows: got.rows } : { state: 'empty', rows: [], text: ADDRESS_TEXT.empty };
@@ -2465,7 +2499,7 @@ async function runCheck(s: Session, st: CheckState, k: FormCheck, own: Set<strin
   st.calls += 1;
   const inputs = Object.fromEntries(Object.entries(k.inputs).map(([label, src]) => {
     const value = own.has(src) ? String((tool.raw ? raw[src] : stored[src]) ?? '') : String(s.vars[src] ?? '');
-    return [label, tool.raw ? value : maskPrivate(value)];
+    return [label, tool.raw ? revealPrivate(s, value) : maskPrivate(value)];
   }));
   let res: { status: number; data: unknown };
   try { res = await requestTool(tool, inputs, httpOf(s, found.sample)); } catch (error) { return fail('system', CHECK_SYSTEM_TEXT, error instanceof Error ? error.message : String(error)); }
@@ -2673,10 +2707,10 @@ function listInputs(s: Session, f: FormField, fields: FormField[], values: Recor
 }
 
 /** 도구를 불러 목록 배열을 받는다 — 원본 보내기가 꺼진 도구는 개인정보를 가려 보낸다(선택지 API 와 같은 규칙) */
-async function fetchListData(offline: boolean, src: ChoiceSource, inputs: Record<string, string>): Promise<{ name: string } & ({ ok: true; list: unknown[] } | { ok: false; why: string })> {
+async function fetchListData(offline: boolean, src: ChoiceSource, inputs: Record<string, string>, s?: Session): Promise<{ name: string } & ({ ok: true; list: unknown[] } | { ok: false; why: string })> {
   const found = apiToolOf(src.tool), tool = found?.tool;
   if (!found || !tool) return { ok: false, name: src.tool, why: `도구 「${src.tool}」가 없음` };
-  const sent = tool.raw ? inputs : Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, maskPrivate(v)]));
+  const sent = tool.raw ? revealAll(s, inputs) : Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, maskPrivate(v)]));
   let res: { status: number; data: unknown };
   try { res = await requestTool(tool, sent, httpOf({ offline }, found.sample)); } catch (error) { return { ok: false, name: tool.name, why: error instanceof Error ? error.message : String(error) }; }
   if (res.status < 200 || res.status >= 300) return { ok: false, name: tool.name, why: String(res.status) };
@@ -2707,7 +2741,7 @@ async function loadList(s: Session, mi: number, f: FormField, fields: FormField[
     return put({ state: 'error', text: REMOTE_TEXT.limit, final: true });
   }
   remote.calls += 1;
-  const got = await fetchListData(!!s.offline, src, inputs);
+  const got = await fetchListData(!!s.offline, src, inputs, s);
   if (!got.ok) { tr(s, '목록', `${got.name} → 오류 · ${got.why}`); return put({ state: 'error', text: FORM_LIST_TEXT.error }); }
   const drawn = drawFormList(s, k, got.list, scope, false);
   tr(s, '목록', `${got.name} → ${drawn.rows.length ? `${drawn.rows.length}개` : '0건'}`);
