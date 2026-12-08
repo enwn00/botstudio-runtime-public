@@ -1507,8 +1507,10 @@ async function saidText(s: Session, raw: string) {
   // 단, 그 거절 인텐트에만 있는 낱말(법률 · 세무 · 변호사 …)이 말에 있을 때만 — 다른 인텐트에도 있는 낱말(「상담」)만 겹친 말은
   // 그 거절 인텐트를 빼고 다시 나눈다(되묻기 후보로도 앞세우지 않는다)
   const refuseOnly = (it: Intent) => !!it.refuse && !!it.answer && !bot.flows.some((f) => f.kind === '일반' && f.active && startIntent(f) === it.name);
-  if (c.kind === 'intent' && c.band === 'ask' && refuseOnly(c.it) && !refuseOnlyWords(text, bot, c.it).length) {
-    const skipped = bot.intents.filter((it) => refuseOnly(it) && !refuseOnlyWords(text, bot, it).length);
+  // 낱말 견주기는 오타를 고친 말로 한다(typo.ts) — 「새무 문의요」의 「새무」도 거절 인텐트에만 있는 낱말로 본다
+  const fixedText = fixTypos(text, bot).text;
+  if (c.kind === 'intent' && c.band === 'ask' && refuseOnly(c.it) && !refuseOnlyWords(fixedText, bot, c.it).length) {
+    const skipped = bot.intents.filter((it) => refuseOnly(it) && !refuseOnlyWords(fixedText, bot, it).length);
     const note = `거절 인텐트 ${skipped.map((it) => `#${it.name}`).join(' · ')} — 다른 인텐트에도 있는 낱말만 겹쳐 빼고 다시 나눔`;
     const again = await classify(text, { ...bot, intents: bot.intents.filter((it) => !skipped.includes(it)) }, { assist: !midScenario, docQuery, lift: !midScenario });
     c = { ...again, notes: [note, ...(again.notes ?? [])] };

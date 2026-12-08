@@ -107,3 +107,12 @@ test('거절 인텐트에만 있는 낱말(법률 · 변호사 · 세금)이 든
   const lines = (await store.session(t.id))!.state.trace.filter((x) => x.kind === '나누기').map((x) => x.text);
   assert.ok(lines.some((x) => x.includes('되묻기 구간')) && lines.some((x) => x.startsWith('거절 인텐트 #법률 · 세무 상담 · 되묻지 않고')), JSON.stringify(lines));
 });
+
+test('오타가 난 거절 낱말(「새무」 · 「새금」)도 오타를 고친 말로 견줘 거절한다(4-TY 와 함께)', async () => {
+  const { app } = await serve(legalBot());
+  for (const say of ['새무 문의요', '새금 신고 문의요']) {
+    const t = await talk(app);
+    await t.say(say);
+    assert.equal(t.botTexts().at(-1), LEGAL, `${say}: ${t.raw()}`);
+  }
+});
