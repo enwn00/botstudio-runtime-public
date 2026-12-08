@@ -27,8 +27,12 @@ export const browserWindowMs = (setting: ResumeSetting, capHours: number): numbe
 /** 화면이 localStorage 에 둘 만료 시각(ISO) — 마지막 입력 + 이어 볼 수 있는 시간 */
 export const browserUntil = (state: Session, setting: ResumeSetting, capHours: number): string => new Date((state.inputAt ?? Date.now()) + browserWindowMs(setting, capHours)).toISOString();
 
-/** 끝난 대화(상담사로 넘김 · 끝 노드로 끝남) — 브라우저 토큰으로 이어 보지 않는다 */
-export const finished = (state: Session, handedOff: boolean): boolean => state.ended || handedOff;
+/**
+ * 끝난 대화 — 상담사로 넘김 · 닫힘(시나리오를 끝까지 마침, 화면의 closed 와 같은 판정). 브라우저 토큰으로 이어 보지 않는다.
+ * 문서 답이나 「잘 이해하지 못했어요」처럼 한 번 답하고 기다리는 것이 없는 대화(ended 이지만 닫히지 않음)는 끝난 대화가 아니다 —
+ * 고객이 이어서 물을 수 있으므로 N시간 안이면 이어 본다(2026-12-09 결정, QA 흠 1)
+ */
+export const finished = (state: Session, handedOff: boolean): boolean => handedOff || (state.ended && state.endedIn !== '폴백');
 
 /**
  * 브라우저 토큰 확인(API-08 ①~④). 고객 식별값(⑤)은 서명 비밀을 아는 app 쪽이 본다.

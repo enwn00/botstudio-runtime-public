@@ -921,7 +921,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const shown = view(bot, record.state);
       noteTurn(request, record.botId, record.state, traceFrom, msgsFrom, shown, answered);
       if (shown.handoff && !wasHandedOff) notifier.handedOff({ botId: record.botId, botName: snapshot.name, sessionId: record.id });
-      // 브라우저 이어 보기 — 새 만료 시각. 봇이 「탭마다」로 바뀌었거나 대화가 끝났으면 싣지 않는다(화면은 기록을 지운다)
+      // 브라우저 이어 보기 — 새 만료 시각. 봇이 「탭마다」로 바뀌었거나 대화가 끝났으면(상담사로 넘김 · 닫힘) 싣지 않는다(화면은 기록을 지운다). 한 번 답하고 만 대화에는 싣는다
       if (record.state.resumeB && !finished(record.state, shown.handoff)) {
         const current = await store.currentRelease(record.botId);
         const setting = current ? resumeSettingOf(current.skin) : null;
