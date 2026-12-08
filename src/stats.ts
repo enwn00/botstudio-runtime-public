@@ -47,7 +47,7 @@ const dateOfIndex = (day: number): string => new Date(day * DAY_MS).toISOString(
 export interface StatsRows {
   /** 날짜(kstDayIndex) · 결과 · 멈춤(기다리는 채로 STATS_IDLE_MIN 이 지남)마다 대화 수 */
   outcomes: { day: number; outcome: SessionOutcome; stalled: boolean; n: number }[];
-  /** 멈춘 대화가 기다리던 자리마다 수 */
+  /** 멈춘 대화가 기다리던 자리마다 수 — 그 대화에 그 시나리오로 들어온 흐름 사건이 있는 것만 */
   drops: { flow: string; node: string; module: string | null; n: number }[];
   /** 흐름 사건 — in · done · handoff 는 흐름마다 대화 수(node 없음), stop 은 흐름 · 노드마다 일어난 수 */
   events: { flow: string; kind: FlowEvent['kind']; node: string | null; module: string | null; n: number }[];
@@ -135,7 +135,7 @@ export function buildStats(botId: string, range: StatsRange, rows: StatsRows, ev
       if (e.node) nodeOf(f, e.node, e.module).stops += e.n;
     }
   }
-  // 멈춘 대화는 시나리오로 들어온 사건이 있는 흐름에만 붙인다 — 「못 알아들었을 때」 흐름 · 사건을 남기기 전의 대화는 표에 넣지 않는다
+  // 멈춘 대화는 시나리오로 들어온 사건이 있는 흐름에만 붙인다 — 「못 알아들었을 때」 흐름은 표에 넣지 않는다(사건이 없는 대화는 저장소가 이미 뺐다)
   for (const d of rows.drops) {
     const f = flows.get(d.flow);
     if (!f?.entered) continue;

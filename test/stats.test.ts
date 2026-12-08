@@ -206,6 +206,24 @@ for (const { name, open, age } of subjects) {
     assert.deepEqual(await store.statsRows(botId, range.fromMs, range.toMs, now), { outcomes: [], drops: [], events: [] });
   });
 
+  test(`${name}: 흐름 사건이 없는 대화(사건 기록 전)의 멈춤은 시나리오별 멈춤에 넣지 않는다 — 결과 합계에는 넣는다`, async (t) => {
+    const clock = DEC2;
+    const store = await open(() => clock);
+    t.after(() => store.close());
+    const botId = 'st' + randomUUID().replaceAll('-', '').slice(0, 10);
+    const put = async (state: Session) => { await store.createSession({ id: randomUUID().replaceAll('-', ''), botId, release: 1, rev: 0, state }); };
+    await put(stateOf('waiting', 1, [{ flow: 'fA', kind: 'in' }], { flow: 'fA', node: 'form1' })); // 사건 있음
+    await put(stateOf('waiting', 1, [], { flow: 'fA', node: 'form1' })); // 옛 대화 — 사건 없음
+    await put(stateOf('waiting', 1, [{ flow: 'fB', kind: 'in' }], { flow: 'fA', node: 'form2' })); // 다른 흐름에 들어간 사건뿐
+    const now = clock + STATS_IDLE_MIN * MIN + 1000;
+    const range = parseRange('2026-12-02', '2026-12-02', DEC2 + 86_400_000) as Exclude<ReturnType<typeof parseRange>, string>;
+
+    const stats = buildStats(botId, range, await store.statsRows(botId, range.fromMs, range.toMs, now - STATS_IDLE_MIN * MIN), null, now);
+
+    assert.equal(stats.totals.waiting, 3);
+    assert.deepEqual(stats.flows.find((f) => f.flowId === 'fA'), { flowId: 'fA', entered: 1, done: 0, handoff: 0, dropped: 1, stops: 0, nodes: [{ nodeId: 'form1', moduleId: null, dropped: 1, stops: 0 }] });
+  });
+
   test(`${name}: 마지막 입력 때는 고객 입력 수가 바뀔 때만 옮기고, 오래된 대화를 지워도 요약은 남는다`, async (t) => {
     let clock = DEC2;
     const store = await open(() => clock);
