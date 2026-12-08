@@ -26,8 +26,11 @@ function limited(limits: Partial<UsageLimits>, { store = new MemoryStore(), now,
 
 const lastBotText = (t: Awaited<ReturnType<typeof talk>>) => t.botTexts().at(-1);
 
-test('하루 상한에 닿으면 모델을 부르지 않고 안내한다 — 시나리오 · 간편 답변 · 상담사 연결은 그대로', async () => {
-  const { store, answerer, knowledge } = limited({ llmDaily: 1 });
+const COPIED_NOTE = '언어 모델 상한 — 조각 옮기기로 답함';
+const CANCEL_CHUNK = '예약 시작 24시간 전까지는 수수료 없이 날짜와 시간을 바꾸거나 취소할 수 있고';
+
+test('하루 상한에 닿으면 모델을 부르지 않고, 근거가 충분한 질문은 문서 조각을 그대로 옮겨 답한다 — 시나리오 · 간편 답변 · 상담사 연결은 그대로', async () => {
+  const { store, answerer, budget, knowledge } = limited({ llmDaily: 1 });
   const { app } = await serve(fixture(), store, knowledge);
 
   const first = await talk(app);
@@ -36,8 +39,16 @@ test('하루 상한에 닿으면 모델을 부르지 않고 안내한다 — 시
 
   const second = await talk(app);
   await second.say(DOC_QUESTION);
-  assert.equal(lastBotText(second), LIMIT_NOTICE.daily);
+  assert.ok(lastBotText(second)!.startsWith(CANCEL_CHUNK), `상한 안내로 막지 않고 조각으로 답한다: ${lastBotText(second)}`);
   assert.equal(answerer.questions.length, 1, '상한을 넘은 뒤에는 모델을 부르지 않는다');
+  assert.equal((await budget.report()).llm.used, 1, '조각 옮기기는 언어 모델 호출로 세지 않는다');
+  const state = (await store.session(second.id))!.state;
+  assert.equal(state.usage?.llm ?? 0, 0, '대화당 사용량에도 세지 않는다');
+  assert.ok(state.trace.some((x) => x.text.includes(COPIED_NOTE)), `실행 기록에 남긴다: ${JSON.stringify(state.trace.slice(-4))}`);
+  // 근거가 없는 말은 지금처럼 「안내해 드리기 어려워요」 길 — 상한 안내가 아니다
+  const none = await talk(app);
+  await none.say('가가가가');
+  assert.equal(lastBotText(none), '죄송해요, 그 부분은 제가 정확히 안내해 드리기 어려워요. 다르게 물어봐 주시거나 「상담사」라고 하시면 연결해 드릴게요.');
 
   const quick = await talk(app);
   await quick.say('이용 요금이 궁금해요');
@@ -50,18 +61,23 @@ test('하루 상한에 닿으면 모델을 부르지 않고 안내한다 — 시
   assert.ok(handoff.botTexts().some((x) => x.includes('상담사')), '상담사 연결도 그대로');
 });
 
-test('대화당 상한에 닿으면 그 대화에서만 안내하고, 새 대화는 다시 답한다', async () => {
-  const { store, knowledge } = limited({ llmPerSession: 1 });
+test('대화당 상한에 닿아도 근거가 충분한 질문은 조각을 옮겨 답하고, 새 대화는 다시 모델로 답한다', async () => {
+  const { store, answerer, knowledge } = limited({ llmPerSession: 1 });
   const { app } = await serve(fixture(), store, knowledge);
   const t = await talk(app);
 
   await t.say(DOC_QUESTION);
   await t.say('와이파이 비밀번호 알려 주세요');
-  assert.equal(lastBotText(t), LIMIT_NOTICE.session);
+  assert.ok(lastBotText(t)!.includes('네트워크 이름과 비밀번호'), String(lastBotText(t)));
+  assert.equal(answerer.questions.length, 1, '상한을 넘은 질문에는 모델을 부르지 않는다');
+  const state = (await store.session(t.id))!.state;
+  assert.deepEqual(state.usage, { llm: 1 }, '조각 옮기기는 세지 않는다');
+  assert.ok(state.trace.some((x) => x.text.includes(`${COPIED_NOTE}(대화당 상한`)), JSON.stringify(state.trace.slice(-4)));
 
   const fresh = await talk(app);
   await fresh.say('와이파이 비밀번호 알려 주세요');
   assert.notEqual(lastBotText(fresh), LIMIT_NOTICE.session);
+  assert.equal(answerer.questions.length, 2, '새 대화는 모델로 답한다');
 });
 
 test('대화당 사용량은 대화 상태와 함께 저장된다(서버가 다시 떠도 이어진다)', async () => {
@@ -74,7 +90,7 @@ test('대화당 사용량은 대화 상태와 함께 저장된다(서버가 다�
   assert.deepEqual((await store.session(t.id))!.state.usage, { llm: 1 });
 });
 
-test('시나리오 중간에 상한에 닿으면 안내하고 하던 단계로 돌아온다', async () => {
+test('시나리오 중간에 상한에 닿아도 조각을 옮겨 답하고 하던 단계로 돌아온다', async () => {
   const { store, knowledge } = limited({ llmDaily: 1 });
   const { app } = await serve(fixture(), store, knowledge);
   const used = await talk(app);
@@ -85,7 +101,7 @@ test('시나리오 중간에 상한에 닿으면 안내하고 하던 단계로 �
   const answered = await t.say('주차 되나요?');
 
   const [notice, resume, form] = answered.messages.slice(-3);
-  assert.equal(notice.type === 'bot' && notice.text, LIMIT_NOTICE.daily);
+  assert.ok(notice.type === 'bot' && notice.text.startsWith('건물 지하 주차장을 쓸 수 있고'), JSON.stringify(notice));
   assert.equal(resume.type === 'bot' && resume.text, '이어서 입력해 주세요.');
   assert.equal(form.type, 'form');
 });
@@ -131,10 +147,14 @@ test('하루 집계는 저장소에 있어 다시 떠도 이어지고, 날짜가
   await before.knowledge.knowledgeFor(fixture()).find(DOC_QUESTION);
 
   const restarted = limited({ llmDaily: 1 }, { store, now: () => clock }); // 같은 저장소로 다시 뜬 서버
-  assert.equal((await restarted.knowledge.knowledgeFor(fixture()).find(DOC_QUESTION)).limited, 'daily');
+  const capped = await restarted.knowledge.knowledgeFor(fixture()).find(DOC_QUESTION);
+  assert.ok(capped.notes.some((n) => n.includes(COPIED_NOTE)), '다시 떠도 오늘 상한은 닿은 채다(조각 옮기기로 답함)');
+  assert.equal(restarted.answerer.questions.length, 0);
 
   clock = new Date('2026-11-20T00:01:00+09:00'); // 서울 기준 다음 날
-  assert.equal((await restarted.knowledge.knowledgeFor(fixture()).find(DOC_QUESTION)).limited, undefined);
+  const next = await restarted.knowledge.knowledgeFor(fixture()).find(DOC_QUESTION);
+  assert.ok(!next.notes.some((n) => n.includes('상한')), next.notes.join('\n'));
+  assert.equal(restarted.answerer.questions.length, 1, '날짜가 바뀌면 다시 모델로 답한다');
   assert.equal((await restarted.budget.report()).day, '2026-11-20');
 });
 
@@ -182,4 +202,27 @@ test('모델이 아닌 답 제공자(조각 옮기기)는 상한을 세지도 �
   const t = await talk(app);
   await t.say(DOC_QUESTION);
   assert.notEqual(lastBotText(t), LIMIT_NOTICE.daily, t.raw());
+});
+
+test('상한에 닿았고 모델 없이 옮기기에는 근거가 약하면 그때만 상한 안내로 간다 — 상한 안에서는 지금과 같다', async () => {
+  // 기준을 낮춰, 모델에게는 넘기지만(기준 통과) 그대로 옮기기에는 약한(낱말 근거 없음 · 유사도 여유 못 미침) 말을 만든다
+  const weak = { minScore: 0.1 };
+  const open = limited({ llmDaily: 5 });
+  const inLimit = await open.knowledge.knowledgeFor(fixture()).find('가가가가', weak);
+  assert.equal(inLimit.limited, undefined);
+  assert.equal(open.answerer.questions.length, 1, '상한 안에서는 모델에 묻는다');
+  const grounded = await open.knowledge.knowledgeFor(fixture()).find(DOC_QUESTION);
+  assert.ok(grounded.notes.some((n) => n.startsWith('답을 만듦')) && !grounded.notes.some((n) => n.includes('상한')), grounded.notes.join('\n'));
+
+  const { answerer, budget, knowledge } = limited({ llmDaily: 1 });
+  await budget.takeLlm(); // 오늘 상한을 다 씀
+  const capped = await knowledge.knowledgeFor(fixture()).find('가가가가', weak);
+  assert.deepEqual([capped.reply, capped.limited], [null, 'daily']);
+  assert.ok(capped.notes.at(-1)!.includes('모델 없이 옮기기에는 근거가 약해'), capped.notes.join('\n'));
+  const copied = await knowledge.knowledgeFor(fixture()).find(DOC_QUESTION);
+  assert.equal(copied.limited, undefined);
+  assert.ok(copied.reply!.answer.startsWith(CANCEL_CHUNK), copied.reply!.answer);
+  assert.equal(copied.reply!.source, grounded.reply!.source, '근거(출처)도 함께 준다');
+  assert.equal(answerer.questions.length, 0);
+  assert.equal((await budget.report()).llm.used, 1);
 });

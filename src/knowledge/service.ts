@@ -13,7 +13,7 @@
 // 엔진은 이 결과만 본다(engine/context.ts 의 Knowledge). 모델 · 임베딩 제공자는 server.ts 에서 고른다.
 import { createHash } from 'node:crypto';
 import type { DocLookup, DocReply, Knowledge } from '../engine/context.ts';
-import type { AnswerResult, Answerer } from '../llm/answerer.ts';
+import { ExtractiveAnswerer, type AnswerResult, type Answerer } from '../llm/answerer.ts';
 import type { IntentPicker } from '../llm/intent.ts';
 import type { QueryRewriter } from '../llm/rewrite.ts';
 import type { ListAsker } from '../llm/listask.ts';
@@ -28,6 +28,9 @@ import { KnowledgeIndex, MIN_COVERAGE, lexicallyGrounded, type Hit } from './sea
 import { contentWords, dropSourceLines, maskForModel, predicateWords, wordSource, type WordSource } from './text.ts';
 import { timed } from '../timing.ts';
 import { absentQuestionWords, bestForCopy, COMMON_SYNONYMS, checkAnswer, docWordsFor, missingWords, mostlyAbsent, nounCoverage } from './ground.ts';
+
+/** 언어 모델 상한에 닿았을 때 답을 대신 만드는 제공자 — 근거 조각을 그대로 옮긴다(모델 호출 · 비용 없음) */
+const LIMIT_COPIER: Answerer = new ExtractiveAnswerer();
 
 /** 보기 글 벡터를 붙들어 둘 수 — 보기 하나에 글 몇 개, 봇 여럿의 버튼을 넉넉히 담는다 */
 const CHOICE_VECTOR_CAP = 5000;
@@ -433,7 +436,23 @@ export class KnowledgeService {
     // 근거가 충분할 때만 상한을 쓴다 — 답할 근거가 없는 말에는 모델을 부르지도 세지도 않는다.
     // 모델이 아닌 답 제공자(조각 옮기기)는 세지 않는다 — LLM 을 끈 운영 데모가 하루 300번 뒤 문서 답을 모두 막던 것
     const refused = this.answerer.verifies ? await this.takeLlm(session) : null;
-    if (refused) return { reply: null, notes: [...notes, `언어 모델 ${refused === 'daily' ? '하루' : '대화당'} 상한에 닿아 답을 만들지 않음`], limited: refused };
+    // 모델 없이 조각을 그대로 옮긴다(모델 실패 · 상한) — 모델이 걸러 주지 않으므로 키 없는 모드와 같은 엄한 기준을 넘는 조각만 옮긴다.
+    // 옮길 조각은 융합 1위가 아니라 낱말 근거가 가장 큰 것 — 뜻으로만 가까운 옆 조각(「세탁」을 물었는데 「소재」)을 옮기지 않게
+    const copy = async (copier: Answerer): Promise<{ reply: DocReply; model: string } | null> => {
+      const strong = Math.min(0.99, minScore + UNVERIFIED_MARGIN);
+      const ordered = bestForCopy(hits);
+      const pool = lexicallyGrounded(ordered[0]) ? ordered : queryVector && hits[0].cosine >= strong ? hits : null;
+      if (!pool) return null;
+      const copied = await copier.answer({ question: masked, hits: pool });
+      return copied.kind === 'answered' ? { reply: this.replyOf(copied.text, copied.cited.map((i) => pool[i]), best, basis), model: copied.model } : null;
+    };
+    if (refused) {
+      // 상한에 닿아도 근거가 충분하면 문서 답을 막지 않는다 — 모델을 부르지 않으므로 세지 않고 비용도 없다. 옮길 만큼 근거가 굳지 않을 때만 상한 안내로
+      const which = refused === 'daily' ? '하루' : '대화당';
+      const copied = await copy(this.fallback ?? LIMIT_COPIER);
+      if (copied) return { reply: copied.reply, notes: [...notes, `언어 모델 상한 — 조각 옮기기로 답함(${which} 상한 · ${copied.model})`] };
+      return { reply: null, notes: [...notes, `언어 모델 ${which} 상한에 닿았고, 모델 없이 옮기기에는 근거가 약해 답을 만들지 않음`], limited: refused };
+    }
     // 남은 예산만 준다 — 다 썼으면 부르지 않고 모델 실패와 같은 길(조각 옮기기)로
     const timeoutMs = clock.answer();
     const result: AnswerResult = timeoutMs === null
@@ -441,17 +460,11 @@ export class KnowledgeService {
       : await timed('answer', () => this.answerer.answer({ question: masked, hits, timeoutMs }));
     const spent = `${result.model} · ${result.ms}ms${result.kind === 'answered' && result.usage ? ` · 토큰 ${result.usage.input}+${result.usage.output}` : ''}`;
     if (result.kind === 'failed' && this.fallback) {
-      // 모델이 꺼져 있거나 늦으면 조각 옮기기로 — 모델이 걸러 주지 않으므로 키 없는 모드와 같은 엄한 기준을 넘는 조각만 옮긴다
-      // 옮길 조각은 융합 1위가 아니라 낱말 근거가 가장 큰 것 — 뜻으로만 가까운 옆 조각(「세탁」을 물었는데 「소재」)을 옮기지 않게
-      const strong = Math.min(0.99, minScore + UNVERIFIED_MARGIN);
-      const ordered = bestForCopy(hits);
-      const pool = lexicallyGrounded(ordered[0]) ? ordered : queryVector && hits[0].cosine >= strong ? hits : null;
-      if (pool) {
-        const copied = await this.fallback.answer({ question: masked, hits: pool });
-        if (copied.kind === 'answered') {
-          notes.push(`언어 모델 실패 — ${result.reason} (${spent}) → 조각을 그대로 옮김(${copied.model})`);
-          return { reply: this.replyOf(copied.text, copied.cited.map((i) => pool[i]), best, basis), notes };
-        }
+      // 모델이 꺼져 있거나 늦으면 조각 옮기기로
+      const copied = await copy(this.fallback);
+      if (copied) {
+        notes.push(`언어 모델 실패 — ${result.reason} (${spent}) → 조각을 그대로 옮김(${copied.model})`);
+        return { reply: copied.reply, notes };
       }
       return none(`언어 모델 실패 — ${result.reason} (${spent}). 모델 없이 옮기기에는 근거가 약해 답하지 않음`);
     }
