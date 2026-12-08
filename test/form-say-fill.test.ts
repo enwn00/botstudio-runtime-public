@@ -80,3 +80,36 @@ test('E-4c — 칸 key 와 같은 이름의 슬롯이 시작 인텐트에 없으
   const phoneOnly = { ...order, graph: { ...order.graph, nodes: order.graph.nodes.map((n) => (n.type === 'form' ? { ...n, cfg: { ...n.cfg, fields: [{ key: 'p', label: '휴대폰', type: 'phone_verify', required: true, visible: null }] } } : n)) } } as Flow;
   assert.deepEqual(notes(noSlots, phoneOnly), [], '말로 채우지 않는 칸뿐');
 });
+
+// F-4c — 가림 칸(원본 보관 꺼짐)은 말로 채우지 않고 직접 넣으라고 알린다. 채워 두면 가린 모양만 남아 제출 때 「다시 입력」에 걸린다
+function maskedBot(): Snapshot {
+  const snap = orderBot() as unknown as { flows: { id: string; graph: { nodes: { type: string; cfg: { fields?: Record<string, unknown>[] } }[] } }[] };
+  const form = snap.flows.find((f) => f.id === 'f_order')!.graph.nodes.find((n) => n.type === 'form')!;
+  form.cfg.fields = form.cfg.fields!.map((f) => (f.key === 'emp_no' ? { ...f, mask: 'name' } : f));
+  return snap as unknown as Snapshot;
+}
+
+test('F-4c — 말로 채울 때 가림 칸은 비워 두고 직접 넣으라고 알리며, 다른 칸은 채운다. 그 뒤 [확인]은 다시 입력에 걸리지 않는다', async () => {
+  const { app, store } = await serve(maskedBot());
+  const t = await talk(app);
+  await t.say('발주 요청 현황');
+  await t.say('CC2041 1234');
+  const form = t.last();
+  assert.deepEqual(form.type === 'form' && form.values, { phone4: '1234' }, t.raw());
+  assert.equal(t.botTexts().at(-1), '말씀하신 「1234」를 채웠어요. 사번은 가려서 다루는 칸이라 칸에 직접 넣어 주세요. 확인하고 보내 주세요.');
+  const trace = (await store.session(t.id))!.state.trace;
+  assert.ok(trace.some((x) => x.kind === '나누기' && x.text.includes('emp_no(가림 칸 · 직접 입력)')), JSON.stringify(trace.slice(-3)));
+  await t.send({ type: 'form', values: { emp_no: 'CC2041', phone4: '1234' } });
+  const done = t.view().messages.findLast((m) => m.type === 'form');
+  assert.ok(done && done.type === 'form' && done.done && !Object.keys(done.errors).length, t.raw());
+});
+
+test('F-4c — 가림 칸 값만 말하면 칸을 채우지 않고 직접 넣으라는 안내와 함께 폼을 다시 붙인다', async () => {
+  const { app } = await serve(maskedBot());
+  const t = await talk(app);
+  await t.say('발주 요청 현황');
+  await t.say('CC2041');
+  assert.equal(t.botTexts().at(-1), '말씀하신 사번은 가려서 다루는 칸이라 칸에 직접 넣어 주세요.', t.raw());
+  const form = t.last();
+  assert.ok(form.type === 'form' && !form.done && !form.values.emp_no, t.raw());
+});
