@@ -123,9 +123,13 @@ export const setHashKey = (key: string) => { hashKey = key; };
 export const newResumeToken = (): string => randomBytes(32).toString('base64url');
 export const resumeKey = (token: string): string => createHmac('sha256', hashKey).update(`resume:${token}`).digest('hex');
 /** 받은 토큰이 저장한 값과 맞는가 — 시간 일정 비교 */
-export const resumeMatches = (token: string, expected: string | undefined): boolean => {
-  if (!expected || !token) return false;
-  const given = Buffer.from(resumeKey(token)), want = Buffer.from(expected);
+export const resumeMatches = (token: string, expected: string | undefined): boolean => keyMatches(token ? resumeKey(token) : '', expected);
+/** 브라우저 이어 보기 토큰(CH-1, 봇이 「이 브라우저에서 이어 보기」일 때) — 탭 토큰과 다른 머리말로 HMAC 해 서로 바꿔 쓸 수 없다 */
+export const browserKey = (token: string): string => createHmac('sha256', hashKey).update(`browser:${token}`).digest('hex');
+export const browserMatches = (token: string, expected: string | undefined): boolean => keyMatches(token ? browserKey(token) : '', expected);
+const keyMatches = (key: string, expected: string | undefined): boolean => {
+  if (!expected || !key) return false;
+  const given = Buffer.from(key), want = Buffer.from(expected);
   return given.length === want.length && timingSafeEqual(given, want);
 };
 /**
