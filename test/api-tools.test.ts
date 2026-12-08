@@ -299,7 +299,7 @@ test('말 가림 — 같은 턴 조건은 sys_utterance 원문을 읽고 도구 
   const t = await talk(app);
   await t.say('코트 상품 문의 010-1234-5678 a.b@example.test');
   assert.ok(t.botTexts().includes('같은 턴은 원문'), t.raw());
-  assert.equal(lastQuery, '코트 상품 문의 [휴대폰 번호] [이메일]', '도구 노드 입력은 전처럼 바깥으로 보내기 전에 가린다');
+  assert.equal(lastQuery, '코트 상품 문의 [휴대폰 번호] [이메일]', '도구 노드 입력은 전처럼 바깥으로 보내기 전에 이름표로 가린다');
   const state = (await store.session(t.id))!.state;
   const saved = JSON.stringify({ vars: state.vars, msgs: state.msgs });
   assert.ok(!saved.includes('1234-5678') && !saved.includes('a.b@example'), saved.slice(0, 400));
@@ -330,7 +330,7 @@ test('봇 말풍선이 마지막 말을 보여 주는 턴 — 조건은 원문�
   const t = await talk(app);
   await t.say('코트 상품 문의 010-1234-5678 a.b@example.test');
   assert.ok(t.botTexts().includes('같은 턴은 원문 · 받은 말: 코트 상품 문의 010-****-5678 *.*@*******.test'), t.raw());
-  assert.equal(lastQuery, '코트 상품 문의 [휴대폰 번호] [이메일]', '도구 노드 입력은 전처럼 바깥으로 보내기 전에 가린다');
+  assert.equal(lastQuery, '코트 상품 문의 [휴대폰 번호] [이메일]', '도구 노드 입력은 전처럼 바깥으로 보내기 전에 이름표로 가린다');
   const state = (await store.session(t.id))!.state;
   const saved = JSON.stringify({ vars: state.vars, msgs: state.msgs });
   assert.ok(!saved.includes('1234-5678') && !saved.includes('a.b@example'), saved.slice(0, 400));

@@ -10,12 +10,11 @@ import type { ChartShown } from './engine/chart.ts';
 import { formSpec, inputKeys, multiRange, remoteInputs, stepOfKeys, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { IDV_TEXT, checkCode, choose, exitForm, LEAVE_VIA, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, holdPrivate, privateValues, listFresh, loadOptions, maskBiz, maskPrivate, takeSetKeys, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
+import { IDV_TEXT, checkCode, choose, exitForm, LEAVE_VIA, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, holdPrivate, keepPrivate, privateValues, listFresh, loadOptions, maskBiz, maskPrivate, takeSetKeys, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
 import { IDV_MAX_STARTS, IDV_TTL_MS, idvMock } from './engine/context.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
 import type { Bot, Flow, GNode } from './engine/types.ts';
-import { maskForModel } from './knowledge/text.ts';
 
 export type Input =
   /** values: 열린 폼 칸의 지금 값(form 입력과 같은 모양) — 말로 보내기로 낼 때만 쓴다(E-4b). 없으면 옛 동작 */
@@ -189,6 +188,8 @@ function hideRawValues(s: Session): void {
   const setKeys = takeSetKeys(s);
   const raws = new Map<string, string>();
   for (const v of [s.vars.sys_utterance, ...setKeys.map((k) => s.vars[k])]) if (typeof v === 'string') privateValues(v).forEach(([raw, hidden]) => raws.set(raw, hidden));
+  // 원문은 암호문으로만 다음 턴까지 둔다(F-4h, 「원본 보내기」 도구 입력용). 끝난 대화는 표를 지운다
+  if (s.ended) delete s.vault; else keepPrivate(s, [...raws]);
   if (typeof s.vars.sys_utterance === 'string') s.vars.sys_utterance = maskPrivate(s.vars.sys_utterance);
   s.msgs.forEach((m) => { if (m.who === 'me' && typeof m.text === 'string') m.text = maskPrivate(m.text); });
   // 봇 말풍선이 그 변수를 보여 줬으면({sys_utterance} · 옮긴 변수) 고객이 말한 값만 찾아 가린다(F-4g).
@@ -599,7 +600,7 @@ export function statsOf(records: { state: Session; updatedAt?: number }[], days:
     byOutcome[outcomeOf(record.state)]++;
     for (const line of record.state.trace) {
       const said = line.kind === '나누기' ? MISSED_LINE.exec(line.text)?.[1] : undefined;
-      const text = maskForModel(said ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      const text = maskPrivate(said ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
       if (!text) continue;
       const found = missed.get(text) ?? { text, count: 0, last: 0 };
       found.count++;
