@@ -112,6 +112,7 @@ export function toolPart(t: ApiTool): Part {
     mock: () => Object.fromEntries(t.outputs.map((o) => [o.key, o.type === 'list' ? [] : o.type === 'number' ? 0 : ''])),
     call: (inputs, http) => callTool(t, inputs, http),
     custom: true,
+    ...(t.raw ? { raw: true } : {}),
   };
 }
 
@@ -133,6 +134,8 @@ export interface Part {
   call?: (inputs: Record<string, string>, http: ToolHttp) => Promise<PartCall>;
   /** 관리자가 등록한 도구인지 */
   custom?: boolean;
+  /** 「원본 보내기」를 켠 등록 도구 — 도구 노드가 입력의 개인정보를 가리지 않고(가려 둔 값은 풀어) 보낸다 */
+  raw?: boolean;
   /** 예시 API 도구(SAMPLE_TOOLS)인지 — 실행 서비스가 네트워크로 나가지 않고 흉내 응답으로 부른다 */
   sample?: boolean;
 }

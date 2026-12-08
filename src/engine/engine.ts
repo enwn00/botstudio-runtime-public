@@ -477,8 +477,9 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       };
       // 실제로 부르는 도구(관리자가 등록한 API 도구)는 결과를 그대로 쓴다. 관리자 테스트에서 결과를 골라 두었으면(toolResults) 그것이 먼저다
       if (part.call && !s.toolResults[part.id]) {
-        // 바깥 API 로 보내기 전에 개인정보(휴대폰 번호 · 사업자등록번호 · 이메일)를 이름표로 가린다 — 뒷자리도 보내지 않는다
-        const inputs = Object.fromEntries(part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => [i.label, labelPrivate(String(s.vars[c.inputs[i.label]] ?? ''))]));
+        // 바깥 API 로 보내기 전에 개인정보(휴대폰 번호 · 사업자등록번호 · 이메일)를 이름표로 가린다 — 뒷자리도 보내지 않는다.
+        // 「원본 보내기」를 켠 도구만 원문을 받는다(앞 턴에 가려 둔 값은 보관 표에서 풀어서) — 폼 선택지 · 제출 검증 · 목록 · 주소 찾기와 같은 규칙
+        const inputs = Object.fromEntries(part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => { const v = String(s.vars[c.inputs[i.label]] ?? ''); return [i.label, part.raw ? revealPrivate(s, v) : labelPrivate(v)]; }));
         // 실패한 까닭(허용 호스트 밖 · 시간 초과 · 크기 초과 …)은 실행 기록에만 남긴다 — 고객에게는 「시스템 오류」 출구의 안내가 나간다
         // 예시 API 도구는 흉내 응답으로(네트워크로 나가지 않는다)
         const out: { result: string; vars: Record<string, unknown>; why?: string } = await part.call(inputs, part.sample ? sampleHttp : toolHttp)
