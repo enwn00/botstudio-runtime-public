@@ -10,6 +10,7 @@ import { parseInput } from '../src/app.ts';
 import type { Snapshot } from '../src/snapshot.ts';
 import type { ViewMessage } from '../src/conversation.ts';
 import { SECRET, fixture, serve, talk } from './helpers.ts';
+import { MASK_AGAIN_TEXT } from '../src/engine/engine.ts';
 
 const T = '「회원 확인」';
 const field = (over: Record<string, unknown>) => ({ key: 'name', label: '이름', type: 'text', required: true, visible: null, ...over });
@@ -339,4 +340,50 @@ test('단계 정의 검사 — 저장 · 공개 규칙이 설계 서비스와 �
   assert.deepEqual(spec.steps.map((st) => st.keys), [['company', 'size'], ['memo', 'when']]);
   assert.deepEqual(formSpec(fill({ steps: cases.save[0].cfg.steps })).steps, [], '카드면 단계를 읽지 않음');
   assert.deepEqual([...stepOfKeys({ fields: spec.fields, steps: [{ ...spec.steps[0] }] })], [['company', 0], ['size', 0], ['memo', 0], ['when', 0]], '단계에 없는 항목은 마지막 단계');
+});
+
+// F-4b — 가림 칸(원본 보관 꺼짐)은 대화 상태에 가린 모양만 남는다. 화면이 그 가린 값을 그대로 다시 내면 받지 않고 다시 입력하게 한다
+const MASKED_FORM = [field({ key: 'nm', label: '이름', mask: 'name' }), field({ key: 'memo', label: '메모' })];
+test('가린 값 되돌아옴 — 제출에서 가린 모양 그대로 온 가림 칸은 비우고 「다시 입력해 주세요」, 새로 친 값은 받는다(F-4b)', async () => {
+  const { t, formOf, vars } = await formTalk(MASKED_FORM);
+  await t.send({ type: 'form', values: { nm: '홍길동', memo: '' } });
+  assert.equal(formOf().values.nm, '홍*동', '다른 칸 오류로 다시 열린 폼에는 가린 값만 남는다');
+  await t.send({ type: 'form', values: { nm: '홍*동', memo: '창가 자리' } });
+  assert.ok(!formOf().done, t.raw());
+  assert.equal(formOf().errors.nm, MASK_AGAIN_TEXT);
+  assert.equal(formOf().values.nm, '', '가린 글자를 데이터로 받지 않는다');
+  assert.equal((await vars()).nm, undefined);
+  await t.send({ type: 'form', values: { nm: '김철수', memo: '창가 자리' } });
+  assert.ok(formOf().done, t.raw());
+  assert.equal((await vars()).nm, '김*수');
+});
+
+test('가린 값 되돌아옴 — 원본 보관 칸 · 처음 낸 값은 그대로 받는다(F-4b 하위 호환)', async () => {
+  const kept = await formTalk([field({ key: 'nm', label: '이름', mask: 'name', keepRaw: true }), field({ key: 'memo', label: '메모' })]);
+  await kept.t.send({ type: 'form', values: { nm: '홍길동', memo: '' } });
+  await kept.t.send({ type: 'form', values: { nm: '홍길동', memo: '창가 자리' } });
+  assert.ok(kept.formOf().done, kept.t.raw());
+  assert.equal((await kept.vars()).nm, '홍길동');
+  const first = await formTalk(MASKED_FORM);
+  await first.t.send({ type: 'form', values: { nm: '홍*동', memo: '창가 자리' } });
+  assert.ok(first.formOf().done, '앞서 남은 가린 값이 없으면 견줄 것이 없다');
+});
+
+test('가린 값 되돌아옴 — 단계 제출 · 말로 보내기도 같다(F-4b)', async () => {
+  const steps = await formTalk([field({ key: 'nm', label: '이름', mask: 'name' }), field({ key: 'memo', label: '메모' }), field({ key: 'tel', label: '연락처' })], { display: 'sheet', steps: [{ title: '이름', desc: '', keys: ['nm', 'memo'] }, { title: '연락', desc: '', keys: ['tel'] }] });
+  await steps.t.send({ type: 'form_step', step: 0, values: { nm: '홍길동', memo: '' } });
+  await steps.t.send({ type: 'form_step', step: 0, values: { nm: '홍*동', memo: '창가 자리' } });
+  assert.equal(steps.formOf().errors.nm, MASK_AGAIN_TEXT, steps.t.raw());
+  assert.equal(steps.formOf().step ?? 0, 0);
+
+  const said = await formTalk(MASKED_FORM, { sayToSubmit: true });
+  await said.t.send({ type: 'form', values: { nm: '홍길동', memo: '' } });
+  await said.t.send({ type: 'text', text: '네 보내 주세요', values: { nm: '홍*동', memo: '창가 자리' } });
+  assert.equal(said.formOf().errors.nm, MASK_AGAIN_TEXT, said.t.raw());
+  assert.ok(!said.formOf().done);
+  // 칸 값을 같이 보내지 않는 옛 화면 — 엔진이 아는 값(가린 모양)으로 내므로 같은 오류
+  const old = await formTalk(MASKED_FORM, { sayToSubmit: true });
+  await old.t.send({ type: 'form', values: { nm: '홍길동', memo: '' } });
+  await old.t.send({ type: 'text', text: '네 보내 주세요' });
+  assert.equal(old.formOf().errors.nm, MASK_AGAIN_TEXT, old.t.raw());
 });

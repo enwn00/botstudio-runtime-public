@@ -10,7 +10,7 @@ import type { ChartShown } from './engine/chart.ts';
 import { formSpec, inputKeys, multiRange, remoteInputs, stepOfKeys, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { IDV_TEXT, checkCode, choose, exitForm, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, listFresh, loadOptions, maskBiz, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
+import { IDV_TEXT, checkCode, choose, exitForm, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, listFresh, loadOptions, maskBiz, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
 import { IDV_MAX_STARTS, IDV_TTL_MS, idvMock } from './engine/context.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
@@ -232,8 +232,7 @@ async function applyInput(s: Session, input: Input): Promise<void> {
     }
     case 'form': {
       const { m, mi, fields } = waitingForm();
-      const keys = new Set(inputKeys(fields));
-      m.values = Object.fromEntries(Object.entries(input.values).filter(([k]) => keys.has(k)).map(([k, v]) => [k, String(v)]));
+      takeFormInput(m, fields, input.values);
       await submitForm(s, mi); return;
     }
     case 'form_step': {
@@ -242,8 +241,7 @@ async function applyInput(s: Session, input: Input): Promise<void> {
       if (!steps.length) throw new NotApplicable('이 폼은 단계가 없습니다.');
       if (!Number.isInteger(input.step) || input.step < 0 || input.step >= steps.length) throw new NotApplicable(`${input.step}단계는 이 폼에 없습니다.`);
       if (input.step > (m.step ?? 0)) throw new NotApplicable('앞 단계를 먼저 마쳐 주세요.');
-      const keys = new Set(inputKeys(fields));
-      m.values = Object.fromEntries(Object.entries(input.values).filter(([k]) => keys.has(k)).map(([k, v]) => [k, String(v)]));
+      takeFormInput(m, fields, input.values);
       await stepForm(s, mi, input.step); return;
     }
     case 'form_exit': await exitForm(s, waitingForm().mi); return;
