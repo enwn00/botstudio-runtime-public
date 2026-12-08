@@ -1,6 +1,7 @@
 // 환경 값. 비밀과 DB 접속 정보는 코드에 두지 않고 환경에서 받는다.
 import { NOTIFY_EVENTS, type NotifyEvent } from './notify.ts';
 import type { MysqlConfig } from './store/mysql.ts';
+import { DEFAULT_TYPO, type TypoLimits } from './engine/typo.ts';
 
 export interface Config {
   host: string;
@@ -40,6 +41,11 @@ export interface Config {
   intentEmbedMin: number;
   /** 버튼 보기 유사도 기준(코사인) — 바로 고름 · 되물음 · 1 · 2위 차이(CHOICE_EMBED_OK · ASK · GAP). 임베딩이 Ollama 일 때만 쓴다 */
   choiceEmbed: { ok: number; ask: number; gap: number };
+  /**
+   * 봇 낱말 오타 맞추기(engine/typo.ts) — TYPO_FIX(on · off, 기본 on), TYPO_MIN_LEN(기본 2글자), TYPO_MAX_SHORT(두 · 세 글자의 최대 자모 거리, 기본 1),
+   * TYPO_MAX_LONG(긴 낱말의 최대 자모 거리, 기본 2), TYPO_LONG_FROM(긴 낱말로 보는 글자 수, 기본 4)
+   */
+  typo: TypoLimits;
   /** 비용 상한 — 언어 모델(하루 · 대화당), 고객 말 임베딩(하루). 0 이면 제한 없음 */
   usage: { llmDaily: number; llmPerSession: number; embeddingDaily: number; timeZone: string };
   /** 챗봇 화면 위에 띄우는 안내(공개 데모용). 비어 있으면 띄우지 않는다 */
@@ -223,6 +229,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     knowledgeMinScore: minScore(env),
     intentEmbedMin: unitScore(env, 'INTENT_EMBED_MIN', 0.8),
     choiceEmbed: { ok: unitScore(env, 'CHOICE_EMBED_OK', CHOICE_EMBED.ok), ask: unitScore(env, 'CHOICE_EMBED_ASK', CHOICE_EMBED.ask), gap: unitScore(env, 'CHOICE_EMBED_GAP', CHOICE_EMBED.gap) },
+    typo: {
+      on: choice(env, 'TYPO_FIX', ['on', 'off'], 'on') === 'on',
+      minLen: wholeNumber(env, 'TYPO_MIN_LEN', DEFAULT_TYPO.minLen),
+      maxShort: wholeNumber(env, 'TYPO_MAX_SHORT', DEFAULT_TYPO.maxShort),
+      maxLong: wholeNumber(env, 'TYPO_MAX_LONG', DEFAULT_TYPO.maxLong),
+      longFrom: wholeNumber(env, 'TYPO_LONG_FROM', DEFAULT_TYPO.longFrom),
+    },
     usage: {
       // 공개 데모를 생각한 기본값 — 언어 모델은 하루 300번 · 대화당 20번, 고객 말 임베딩은 하루 3000번
       llmDaily: wholeNumber(env, 'LLM_DAILY_LIMIT', 300),

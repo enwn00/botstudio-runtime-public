@@ -6,6 +6,7 @@
 //   3. 답의 내용 낱말 가운데 인용한 조각에 있는 몫이 기준 이상인가.
 // 어느 제공자에나 걸 수 있다. Claude 는 자체 인용이 있어 기본으로 끄고, Ollama 는 기본으로 켠다(LLM_GROUND_CHECK).
 import type { Hit } from './search.ts';
+import { typoClose, typoLimits } from '../engine/typo.ts';
 import { contentWords, isQuantity, predicateWords, wordIn, wordSource, type WordSource } from './text.ts';
 
 /** 답의 내용 낱말 가운데 인용한 조각에 있어야 하는 몫. 사례 셋(지어낸 답 0.31 · 0.64, 멀쩡한 답 0.8 이상)으로 고른 값 — 실제 모델 답으로 다시 잰다 */
@@ -53,18 +54,14 @@ export const groupOf = (w: string, groups: string[][]): string[] =>
   groups.filter((g) => g.some((m) => m.replace(/\s+/g, '').toLowerCase() === w || contentWords(m).includes(w))).flat();
 
 /**
- * 한 글자만 틀린 오타 — 네 글자 이상 한글 낱말이 첫 글자는 같고 한 글자만 다른 말로 글에 있으면 있다고 본다(비빌번호 ↔ 비밀번호, 3-2).
- * 세 글자 이하는 한 글자 차이로 뜻이 바뀌는 말이 많아(소회의실 ↔ 대회의실은 네 글자지만 첫 글자가 달라 맞지 않는다) 보지 않는다
+ * 오타 — 네 글자 이상(TYPO_LONG_FROM) 한글 낱말이 글에 같은 글자 수의 가까운 말로 있으면 있다고 본다(비빌번호 ↔ 비밀번호, 3-2).
+ * 거리는 대화 엔진의 봇 낱말 오타 맞추기(engine/typo.ts)와 같은 자모 거리다. 문서 글은 낱말이 많아 짧은 말은 우연히 가까운 것이 잡히므로
+ * 세 글자 이하는 보지 않는다(소회의실 ↔ 대회의실은 자모 거리 4 라 맞지 않는다)
  */
 function typoIn(w: string, text: string): boolean {
-  if (w.length < 4 || !/^[가-힣]+$/.test(w)) return false;
+  if (w.length < typoLimits().longFrom || !/^[가-힣]+$/.test(w)) return false;
   for (const run of text.match(/[가-힣]+/g) ?? []) {
-    for (let i = 0; i + w.length <= run.length; i++) {
-      if (run[i] !== w[0]) continue;
-      let diff = 0;
-      for (let j = 1; j < w.length && diff < 2; j++) if (run[i + j] !== w[j]) diff++;
-      if (diff === 1) return true;
-    }
+    for (let i = 0; i + w.length <= run.length; i++) if (typoClose(w, run.slice(i, i + w.length))) return true;
   }
   return false;
 }

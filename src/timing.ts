@@ -14,8 +14,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * tool(API 도구 호출 — 도구 노드 · 폼 검증 · 목록 · 보기 불러오기, 예시 API 포함) · web(웹 콘텐츠 페이지 가져오기) ·
  * other(그 밖 — 엔진이 턴을 돈 시간에서 위 단계를 뺀 나머지: 노드 실행 · 상태 정리) · model_load(위 단계 안의 모델 싣기, 겹쳐 셈)
  */
-export type Stage = 'classify' | 'embed' | 'search' | 'intent_assist' | 'rewrite' | 'answer' | 'ground' | 'tool' | 'web' | 'other' | 'model_load';
-export const STAGES: Stage[] = ['classify', 'embed', 'search', 'intent_assist', 'rewrite', 'answer', 'ground', 'tool', 'web', 'other', 'model_load'];
+export type Stage = 'classify' | 'embed' | 'search' | 'intent_assist' | 'rewrite' | 'list_ask' | 'answer' | 'ground' | 'tool' | 'web' | 'other' | 'model_load';
+export const STAGES: Stage[] = ['classify', 'embed', 'search', 'intent_assist', 'rewrite', 'list_ask', 'answer', 'ground', 'tool', 'web', 'other', 'model_load'];
 /** 재어 넣는 단계 — other(나머지) · model_load(겹쳐 셈)는 따로 정한다 */
 export type TimedStage = Exclude<Stage, 'other' | 'model_load'>;
 
