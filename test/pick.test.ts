@@ -47,6 +47,9 @@ test('짧은 대답 · 물음꼴', () => {
   // 폼을 그만두는 말(시연 요청 21)
   for (const t of ['그냥 안 할래요', '그만할게요', '안 할게요', '취소해 주세요', '나갈게요', '그만']) assert.ok(exitAnswer(t), t);
   for (const t of ['그만두면 어떻게 돼요', '취소 수수료 있어요?', '안 해 본 건데요', '아니요']) assert.ok(!exitAnswer(t), t);
+  // 임자말이 붙은 그만두는 말(x04) — 분명한 그만두는 말만, 「안 해요」 · 물음꼴은 아니다
+  for (const t of ['본인인증은 안 할게요', '인증은 그만할게요', '저는 안 할래요', '아니요 이건 취소할게요']) assert.ok(exitAnswer(t), t);
+  for (const t of ['결제는 안 해요', '본인인증은 안 할게요?', '배달은 안 와요', '포인트는 그만 쓸게요']) assert.ok(!exitAnswer(t), t);
   // 부정만 남는 대답(시연 요청 22)
   for (const t of ['그거 말고요', '그건 아니고요', '이거 말고', '그거 빼고요']) assert.equal(shortAnswer(t), 'no', t);
   for (const t of ['카드 말고 계좌이체요', '그거 말고 다른 거요']) assert.equal(shortAnswer(t), null, t);
@@ -291,4 +294,9 @@ test('순서 말 — 「있는 거」 꼬리 · 맨/제일/가장 · 위에서/�
 test('보내기 말 — 긍정 짧은 대답과 「보내 · 제출해 주세요」', () => {
   for (const x of ['네 보내 주세요', '보내 주세요', '이대로 제출해 주세요', '네', '네 진행해 주세요', '접수해 줘']) assert.equal(submitAnswer(x), true, x);
   for (const x of ['아니요', '보내는 방법 알려 주세요', '문자로 보내 주실 수 있나요']) assert.equal(submitAnswer(x), false, x);
+});
+
+test('네 + 가리키는 말은 네(k10)', () => {
+  for (const t of ['네 그 주문이요', '네 그거요', '네 이거 맞아요', '예 그걸로요', '네, 그 가게요']) assert.equal(shortAnswer(t), 'yes', t);
+  for (const t of ['네 그 주문 취소해 주세요', '그 주문이요', '네 그런데 환불은요?']) assert.notEqual(shortAnswer(t), 'yes', t);
 });
