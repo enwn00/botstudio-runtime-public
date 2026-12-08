@@ -663,7 +663,8 @@ function resumePending(s: Session, quiet = false) {
   w.m = s.msgs.length - 1;
 }
 
-function abandon(s: Session) {
+/** 하던 단계를 접는다 — why 는 실행 기록의 「중단」 줄에 남길 실제 까닭(H-a) */
+function abandon(s: Session, why = '다른 흐름으로 바뀜') {
   s.stack = [];
   delete s.from;
   // 시나리오를 시작한 말 — 첫 목록 전에 멈추면 남아, 나중에 같은 흐름에 다시 들어올 때 옛 말로 도구 조건 · 목록 줄을 고르게 된다
@@ -672,7 +673,7 @@ function abandon(s: Session) {
   const m = s.msgs[w.m];
   if (m && (m.who === 'form' || m.who === 'list')) { m.done = true; m.abandoned = true; if (m.who === 'form') { m.closed = 'abandoned'; delete m.remote; delete m.lists; delete m.idv; } }
   s.wait = null;
-  tr(s, '중단', '다른 흐름으로 바뀜');
+  tr(s, '중단', why);
 }
 
 export async function choose(s: Session, label: string, typed = false) {
@@ -1040,7 +1041,7 @@ async function leaveStep(s: Session, w: StepWait, text: string): Promise<boolean
     s.wait = null; await follow(s, w.flow, w.node, '그만둠'); return true;
   }
   tr(s, w.type === 'list' ? '목록' : '보기', `그만두는 말 「${text}」 → 나가는 길이 없어 하던 단계를 멈춤`);
-  abandon(s);
+  abandon(s, '그만두는 말로 멈춤');
   say(s, 'bot', LEAVE_REPLY, { via: '그만두는 말 · 하던 단계 멈춤' });
   return true;
 }
@@ -1328,6 +1329,8 @@ async function saidText(s: Session, raw: string) {
   delete s.vars.sys_doc_query; // 지난 입력에서 다시 쓴 검색어는 버린다
   const bot = curBot();
   let w = s.wait;
+  // 흐름 전환 확인에 답 대신 한 물음(「○○ 마진 얼마야?」) — 목록 항목 이름이 들어 있어도 고르지 않고 질문으로 본다(E-1c)
+  let askedOverSwitch = false;
   if (w && w.type === 'confirm' && w.pick && w.from) {
     // 보기 되묻기에 대한 답 — 맞다 · 후보 보기 → 그 보기, 아니다 → 보기 전체 다시. 다른 말이면 버튼 대기로 돌아가 처음부터 다시 본다
     const from = w.from, pick = w.pick, first = w.text;
@@ -1357,6 +1360,7 @@ async function saidText(s: Session, raw: string) {
     if (answer === 'no') { tr(s, '되물음', '하던 것을 이어 감'); resumePending(s); return; }
     tr(s, '되물음', '답 대신 다른 말을 함 → 하던 단계에서 다시 봄');
     w = from;
+    askedOverSwitch = from.type === 'list' && isQuestion(text);
   } else if (w && w.type === 'confirm') {
     const answer = confirmAnswer(text);
     if (answer) { await answerConfirm(s, bot, w, answer === 'yes'); return; }
@@ -1364,7 +1368,8 @@ async function saidText(s: Session, raw: string) {
     s.wait = null; w = null;
   }
   // 버튼 · 목록을 기다리는 중이면 먼저 규칙으로 고른다(다듬기 · 정확 일치 · 동의어 · 엔터티 · 대답 말 · 순서 말). 짧은 대답은 문서로 보내지 않는다
-  if (w && await pickByRule(s, bot, w, text)) return;
+  if (w && !askedOverSwitch && await pickByRule(s, bot, w, text)) return;
+  if (askedOverSwitch) tr(s, '목록', '전환 확인 중 물음꼴 → 항목 고르기 대신 질문으로 봄');
   // 제안만(4-9) — 규칙으로 못 고르면 유사도 바로 고르기 구간만 보고(보기 되묻기 없음), 아니면 기다림을 버리고 새 문의로
   if (w && w.type === 'choice' && isSuggest(s, w)) {
     if (!isQuestion(text)) {
@@ -1413,10 +1418,9 @@ async function saidText(s: Session, raw: string) {
   // 같은 시나리오의 인텐트로 나뉜 말이 기다리던 질문의 답(슬롯 값)을 담고 있으면 그 답으로 넘어간다(명세 9-3 · 확신 · 되묻기 구간 모두)
   if (w && c.kind === 'intent' && c.flow && !c.label.includes('언어 모델 보조') && await answerBySlot(s, w, c, text)) return;
   // 거절 · 범위 밖 인텐트(거절 표시 · 흐름 없이 답만 있음) — 「혹시 ○○을 도와드릴까요?」로 되묻지 않고 거절 답을 바로 준다(고칠목록 E-2)
-  if (c.kind === 'intent' && c.band === 'ask' && c.it.refuse && c.it.answer && !c.flow) {
-    tr(s, '나누기', `거절 인텐트 #${c.intent} · 되묻지 않고 바로 답함`);
-    c = { ...c, band: 'ok' };
-  }
+  // 실행 기록은 나누기 줄(되묻기 구간) 다음에 남긴다(H-b)
+  const refused = c.kind === 'intent' && c.band === 'ask' && !!c.it.refuse && !!c.it.answer && !c.flow ? c.intent : '';
+  if (refused && c.kind === 'intent') c = { ...c, band: 'ok' };
   if (c.kind === 'intent') {
     const noWay = !c.flow && !c.it.answer;
     if (noWay || (c.band === 'ask' && midScenario)) {
@@ -1428,6 +1432,7 @@ async function saidText(s: Session, raw: string) {
   }
   (c.notes || []).forEach((note) => tr(s, '검색', note));
   tr(s, '나누기', `「${text}」 → ${c.label}`);
+  if (refused) tr(s, '나누기', `거절 인텐트 #${refused} · 되묻지 않고 바로 답함`);
   if (c.ents.length) tr(s, '엔터티', c.ents.map((g) => `@${entityName(bot.entities, g.entity)}=${hideEntity(g.entity, g.value)}`).join(', '));
   // 「그 외 먼저」 — 버튼에서 못 고른 말이 물음꼴이 아니면 문서 · 인텐트 되묻기 대신 「그 외」 출구로. 상담사 · 다른 시나리오 확신은 가로챈다
   if (w && w.type === 'choice' && c.kind !== 'handoff' && !(c.kind === 'intent' && c.band !== 'ask' && c.flow)) {
@@ -1452,7 +1457,7 @@ async function saidText(s: Session, raw: string) {
   }
   if (c.kind === 'handoff') {
     const hf = flowOfKind(bot, '상담사');
-    if (w) abandon(s);
+    if (w) abandon(s, '상담사 연결로 바뀜');
     if (hf) { await run(s, hf.id, startOfFlow(s, hf)); return; }
     say(s, 'sys', '상담사 연결 흐름이 없어요.', { tone: 'warn' }); return;
   }
