@@ -299,3 +299,69 @@ test('짧은 메일의 가린 모양은 턴이 지나도 같고, 원본 보내�
   await made.t.send({ type: 'form_options', field: 'order', values: {} });
   assert.equal(seen[0], `주문 확인해 주세요 ${MAIL}`);
 });
+
+/* ── 폼으로 받은 개인정보 → 뒤의 도구 노드(같은 턴 · 다음 턴) × 원본 보내기 켬/끔 ── */
+
+const FORM_RAW = { tel: '010-1234-5678', pv: '01099990000', biz: '2208162517', mail: 'kim.lee@shop.co.kr' };
+/** 변수에 들어가는 가린 모양 */
+const FORM_HIDDEN = { tel: '010-****-5678', pv: '010-****-0000', biz: '220-81-*****', mail: 'ki*****@shop.co.kr' };
+const FORM_RAWS = ['1234-5678', '99990000', '62517', 'kim.lee'];
+
+/** 「접수」: 폼(연락처 · 휴대폰 인증 · 사업자등록번호 · 메일) → (nextTurn 이면 보기 하나) → 접수 도구 노드 */
+async function receiptTalk(raw: boolean, nextTurn: boolean) {
+  const snap = fixture() as unknown as Record<string, unknown> & { flows: unknown[]; intro: Record<string, unknown> };
+  const F = { required: true, visible: null };
+  snap.flows = [...(snap.flows as { kind: string }[]).filter((f) => f.kind === '폴백'), {
+    id: 'f_receipt', name: '접수', kind: '일반', active: true, ver: 1,
+    graph: {
+      nodes: [
+        { id: 'r0', type: 'start', title: '시작', cfg: { intent: '접수' } },
+        { id: 'r1', type: 'form', title: '접수 정보', cfg: { title: '접수 정보', desc: '', fields: [
+          { ...F, key: 'tel', label: '연락처', type: 'text', mask: 'phone' },
+          { ...F, key: 'pv', label: '휴대폰 인증', type: 'phone_verify' },
+          { ...F, key: 'biz', label: '사업자등록번호', type: 'bizno' },
+          { ...F, key: 'mail', label: '메일', type: 'text', mask: 'email' },
+        ] } },
+        { id: 'r2', type: 'choice', title: '확인', cfg: { text: '접수할까요?', options: [{ label: '네' }] } },
+        { id: 'r3', type: 'tool', title: '접수', cfg: { part: 'receipt', inputs: { 연락처: 'tel', 인증번호: 'pv', 사업자: 'biz', 메일: 'mail' } } },
+        { id: 'r9', type: 'end', title: '끝', cfg: { text: '접수했어요.' } },
+      ],
+      edges: [e('b1', 'r0', '다음', 'r1'), ...(nextTurn ? [e('b2', 'r1', '완료', 'r2'), e('b3', 'r2', '네', 'r3')] : [e('b2', 'r1', '완료', 'r3')]),
+        e('b4', 'r1', '나가기', 'r9'), e('b5', 'r1', '인증 3회 실패', 'r9'), e('b6', 'r3', '성공', 'r9'), e('b7', 'r3', '대상 없음', 'r9'), e('b8', 'r3', '시스템 오류', 'r9')],
+    },
+  }];
+  snap.intents = [{ name: '접수', examples: ['상담 접수해 주세요', '접수할게요', '상담 접수'], slots: [], answer: '' }];
+  snap.intro = { ...snap.intro, use: false };
+  snap.tools = [{ id: 'receipt', name: '상담 접수', desc: '', method: 'GET', url: `${base}/receipt?q={연락처}~{인증번호}~{사업자}~{메일}`, inputs: ['연락처', '인증번호', '사업자', '메일'].map((label) => ({ label, req: true })), outputs: [], raw }];
+  const store = new MemoryStore();
+  const { app } = await serve(snap as unknown as Snapshot, store);
+  setToolHosts(['127.0.0.1']); setPrivateHosts(['127.0.0.1']);
+  const t = await talk(app);
+  await t.say('상담 접수해 주세요');
+  await t.send({ type: 'send_code', field: 'pv', phone: FORM_RAW.pv });
+  const form = t.view().messages.findLast((m) => m.type === 'form') as unknown as { verify: Record<string, { testCode?: string }> };
+  await t.send({ type: 'check_code', field: 'pv', code: form.verify.pv.testCode! });
+  seen.length = 0;
+  await t.send({ type: 'form', values: { tel: FORM_RAW.tel, pv: FORM_RAW.pv, biz: FORM_RAW.biz, mail: FORM_RAW.mail } });
+  return { t, store };
+}
+
+for (const raw of [true, false]) for (const nextTurn of [false, true]) {
+  test(`폼으로 받은 값 → ${nextTurn ? '다음 턴' : '같은 턴'} 도구 노드: 원본 보내기 ${raw ? '켬 → 원문' : '끔 → 이름표'}, 실행 기록 · 화면 · 저장은 가린 모양`, async () => {
+    const { t, store } = await receiptTalk(raw, nextTurn);
+    const saved = (await store.session(t.id))!.state;
+    assert.deepEqual([saved.vars.tel, saved.vars.pv, saved.vars.biz, saved.vars.mail], Object.values(FORM_HIDDEN), t.raw());
+    if (nextTurn) {
+      assert.equal(seen.length, 0, '아직 도구를 부르지 않았다');
+      assert.deepEqual(saved.vault!.map(([m]) => m), Object.values(FORM_HIDDEN), '보관 표의 모양이 변수의 가린 모양과 같다');
+      await t.send({ type: 'choice', label: '네' });
+    }
+    assert.equal(seen.length, 1, t.raw());
+    assert.equal(seen[0], raw ? Object.values(FORM_RAW).join('~') : '[휴대폰 번호]~[휴대폰 번호]~[사업자등록번호]~[이메일]');
+    const state = (await store.session(t.id))!.state;
+    assert.equal(state.ended, true);
+    assert.equal(state.vault, undefined, '끝난 대화는 표를 지운다');
+    for (const text of [JSON.stringify(state), t.raw()]) for (const r of FORM_RAWS) assert.ok(!text.includes(r), `원문 ${r} 이 남았다: ${text.slice(0, 300)}`);
+    assert.ok(state.trace.some((x) => x.kind === '도구' && x.text.includes('상담 접수(') && x.text.includes('010-****-5678')), '실행 기록에는 가린 모양');
+  });
+}
