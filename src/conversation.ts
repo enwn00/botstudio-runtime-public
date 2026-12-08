@@ -15,7 +15,6 @@ import { IDV_MAX_STARTS, IDV_TTL_MS, idvMock } from './engine/context.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
 import type { Bot, Flow, GNode } from './engine/types.ts';
-import { maskForModel } from './knowledge/text.ts';
 
 export type Input =
   /** values: 열린 폼 칸의 지금 값(form 입력과 같은 모양) — 말로 보내기로 낼 때만 쓴다(E-4b). 없으면 옛 동작 */
@@ -599,7 +598,7 @@ export function statsOf(records: { state: Session; updatedAt?: number }[], days:
     byOutcome[outcomeOf(record.state)]++;
     for (const line of record.state.trace) {
       const said = line.kind === '나누기' ? MISSED_LINE.exec(line.text)?.[1] : undefined;
-      const text = maskForModel(said ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      const text = maskPrivate(said ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
       if (!text) continue;
       const found = missed.get(text) ?? { text, count: 0, last: 0 };
       found.count++;

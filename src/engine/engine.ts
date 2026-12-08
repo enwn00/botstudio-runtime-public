@@ -13,7 +13,7 @@ import { timed } from '../timing.ts';
 import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
-import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
+import { SYSTEM_ENTITIES, entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
 import { fixTypos, typoNote } from './typo.ts';
 import { branchTrue, classify, clearOf, CLEAR_SCOPE_NAMES, refuseOnlyWords, setLines, varsProduced, withDerived, type Branch, type ClearSpec, type Classified } from './rules.ts';
 import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, leaveAnswer, rowsByWords, saidWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
@@ -461,8 +461,8 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
       };
       // 실제로 부르는 도구(관리자가 등록한 API 도구)는 결과를 그대로 쓴다. 관리자 테스트에서 결과를 골라 두었으면(toolResults) 그것이 먼저다
       if (part.call && !s.toolResults[part.id]) {
-        // 바깥 API 로 보내기 전에 개인정보(휴대폰 번호 · 사업자등록번호 · 이메일)를 가린다 — 언어 모델로 보낼 때와 같은 규칙
-        const inputs = Object.fromEntries(part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => [i.label, maskForModel(String(s.vars[c.inputs[i.label]] ?? ''))]));
+        // 바깥 API 로 보내기 전에 개인정보(휴대폰 번호 · 사업자등록번호 · 이메일)를 가린다 — 말풍선 · 변수와 같은 가린 모양(F-4i)
+        const inputs = Object.fromEntries(part.inputs.filter((i) => (c.inputs || {})[i.label]).map((i) => [i.label, maskPrivate(String(s.vars[c.inputs[i.label]] ?? ''))]));
         // 실패한 까닭(허용 호스트 밖 · 시간 초과 · 크기 초과 …)은 실행 기록에만 남긴다 — 고객에게는 「시스템 오류」 출구의 안내가 나간다
         // 예시 API 도구는 흉내 응답으로(네트워크로 나가지 않는다)
         const out: { result: string; vars: Record<string, unknown>; why?: string } = await part.call(inputs, part.sample ? sampleHttp : toolHttp)
@@ -1655,7 +1655,11 @@ export const FORM_ASIDE_REPLY = '입력하던 내용을 먼저 마쳐 주세요.
 // 가리기 규칙은 mask.ts 에 모았다(휴대폰 · 사업자등록번호 · 항목별 마스킹이 같은 규칙)
 export { maskPhone, maskBiz };
 /** 발화에서 뽑은 값 중 개인정보는 가린다 — 휴대폰 번호 · 사업자등록번호는 입력 폼과 같은 모양으로 */
-const hideEntity = (entity: string, value: string) => (entity === 'sys.phone' ? maskPhone(value) : entity === 'sys.bizno' ? maskBiz(value) : isMasked(entity) ? maskValue(value) : value);
+const hideEntity = (entity: string, value: string) => {
+  const out = entity === 'sys.phone' ? maskPhone(value) : entity === 'sys.bizno' ? maskBiz(value) : isMasked(entity) ? maskValue(value) : value;
+  // 뒤 4글자를 남기는 가림은 짧은 값(「a@b.co」)을 하나도 못 가린다 — 그때는 글자를 모두 가린다
+  return out === value && isMasked(entity) ? value.replace(/\w/g, '*') : out;
+};
 
 export function formNodeOf(s: Session, m: Msg): GNode | undefined {
   const f = flowById(m.flow!); return f ? gOf(s, f).nodes.find((x) => x.id === m.node) : undefined;
@@ -1804,9 +1808,12 @@ const PRIVATE_ENTITIES = new Set(['sys.phone', 'sys.bizno', 'sys.email']);
 
 /** 글 안의 기본 가림 엔터티(휴대폰 · 사업자등록번호 · 이메일) 값을 슬롯과 같은 가린 모양으로 바꾼다. 봇 엔터티 · 말풍선 가림은 건드리지 않는다 */
 export function maskPrivate(text: string): string {
-  return extractEntities(text, []).filter((g) => PRIVATE_ENTITIES.has(g.entity)).sort((a, b) => b.s - a.s)
+  const once = extractEntities(text, []).filter((g) => PRIVATE_ENTITIES.has(g.entity)).sort((a, b) => b.s - a.s)
     .reduce((t, g) => t.slice(0, g.s) + hideEntity(g.entity, t.slice(g.s, g.e)) + t.slice(g.e), text);
+  // 띄어쓰기를 뺀 글에서 뽑으면 앞 값과 붙어 놓치는 것(「010-1234-5678 a@b.co」의 메일)이 있다 — 언어 모델용 가림과 같은 정규식으로 한 번 더
+  return PRIVATE_PATTERNS.reduce((t, [id, re]) => t.replace(re, (m) => hideEntity(id, m)), once);
 }
+const PRIVATE_PATTERNS: [string, RegExp][] = SYSTEM_ENTITIES.filter((e) => PRIVATE_ENTITIES.has(e.id)).map((e) => [e.id, new RegExp(e.re.source, 'g')]);
 
 /** 글 안의 기본 가림 엔터티 값마다 [원문, 가린 모양] — 그 값을 옮겨 적은 다른 글(봇 말풍선)에서 찾아 가릴 때 쓴다(F-4g) */
 export function privateValues(text: string): [string, string][] {
@@ -2187,7 +2194,7 @@ const shownOf = (src: ChoiceSource, rows: RemoteRow[], date = false): Pick<Remot
 async function fetchOptions(offline: boolean, src: ChoiceSource, inputs: Record<string, string>, date = false): Promise<{ name: string; res?: { status: number; data: unknown } } & ({ ok: true; rows: RemoteRow[]; cut: boolean } | { ok: false; why: string })> {
   const found = apiToolOf(src.tool), tool = found?.tool;
   if (!found || !tool) return { ok: false, name: src.tool, why: `도구 「${src.tool}」가 없음` };
-  const sent = tool.raw ? inputs : Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, maskForModel(v)]));
+  const sent = tool.raw ? inputs : Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, maskPrivate(v)]));
   let res: { status: number; data: unknown };
   try { res = await requestTool(tool, sent, httpOf({ offline }, found.sample)); } catch (error) { return { ok: false, name: tool.name, why: error instanceof Error ? error.message : String(error) }; }
   if (res.status < 200 || res.status >= 300) return { ok: false, name: tool.name, res, why: String(res.status) };
@@ -2332,7 +2339,7 @@ async function fetchAddress(offline: boolean, k: AddressSearch, query: string): 
   const found = apiToolOf(k.tool), tool = found?.tool;
   if (!found || !tool) return { ok: false, name: k.tool, why: `도구 「${k.tool}」가 없음` };
   let res: { status: number; data: unknown };
-  try { res = await requestTool(tool, { [k.input]: tool.raw ? query : maskForModel(query) }, httpOf({ offline }, found.sample)); } catch (error) { return { ok: false, name: tool.name, why: error instanceof Error ? error.message : String(error) }; }
+  try { res = await requestTool(tool, { [k.input]: tool.raw ? query : maskPrivate(query) }, httpOf({ offline }, found.sample)); } catch (error) { return { ok: false, name: tool.name, why: error instanceof Error ? error.message : String(error) }; }
   if (res.status < 200 || res.status >= 300) return { ok: false, name: tool.name, res, why: String(res.status) };
   const mismatch = okMismatch(k, res.data);
   if (mismatch) return { ok: false, name: tool.name, res, why: `${res.status} · ${mismatch}` };
@@ -2458,7 +2465,7 @@ async function runCheck(s: Session, st: CheckState, k: FormCheck, own: Set<strin
   st.calls += 1;
   const inputs = Object.fromEntries(Object.entries(k.inputs).map(([label, src]) => {
     const value = own.has(src) ? String((tool.raw ? raw[src] : stored[src]) ?? '') : String(s.vars[src] ?? '');
-    return [label, tool.raw ? value : maskForModel(value)];
+    return [label, tool.raw ? value : maskPrivate(value)];
   }));
   let res: { status: number; data: unknown };
   try { res = await requestTool(tool, inputs, httpOf(s, found.sample)); } catch (error) { return fail('system', CHECK_SYSTEM_TEXT, error instanceof Error ? error.message : String(error)); }
@@ -2669,7 +2676,7 @@ function listInputs(s: Session, f: FormField, fields: FormField[], values: Recor
 async function fetchListData(offline: boolean, src: ChoiceSource, inputs: Record<string, string>): Promise<{ name: string } & ({ ok: true; list: unknown[] } | { ok: false; why: string })> {
   const found = apiToolOf(src.tool), tool = found?.tool;
   if (!found || !tool) return { ok: false, name: src.tool, why: `도구 「${src.tool}」가 없음` };
-  const sent = tool.raw ? inputs : Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, maskForModel(v)]));
+  const sent = tool.raw ? inputs : Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, maskPrivate(v)]));
   let res: { status: number; data: unknown };
   try { res = await requestTool(tool, sent, httpOf({ offline }, found.sample)); } catch (error) { return { ok: false, name: tool.name, why: error instanceof Error ? error.message : String(error) }; }
   if (res.status < 200 || res.status >= 300) return { ok: false, name: tool.name, why: String(res.status) };
