@@ -10,7 +10,7 @@ import type { ChartShown } from './engine/chart.ts';
 import { formSpec, inputKeys, multiRange, remoteInputs, stepOfKeys, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { IDV_TEXT, checkCode, choose, exitForm, LEAVE_VIA, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, holdPrivate, listFresh, loadOptions, maskBiz, maskPrivate, takeSetKeys, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
+import { IDV_TEXT, checkCode, choose, exitForm, LEAVE_VIA, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, holdPrivate, privateValues, listFresh, loadOptions, maskBiz, maskPrivate, takeSetKeys, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
 import { IDV_MAX_STARTS, IDV_TTL_MS, idvMock } from './engine/context.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
@@ -185,13 +185,23 @@ export function previewNode(bot: Bot, node: GNode, vars: Record<string, unknown>
  */
 function hideRawValues(s: Session): void {
   // 마지막 말 · 고객 말풍선의 휴대폰 · 사업자등록번호 · 이메일(F-4d ④) — 이번 턴의 나누기 · 검색 · 도구는 원문으로 끝났고, 저장 전에 가린다
+  // 이번 턴에 원문을 든 변수 — 마지막 말과, 값 설정 노드가 넣은 변수(마지막 말을 옮긴 것일 수 있다)
+  const setKeys = takeSetKeys(s);
+  const raws = new Map<string, string>();
+  for (const v of [s.vars.sys_utterance, ...setKeys.map((k) => s.vars[k])]) if (typeof v === 'string') privateValues(v).forEach(([raw, hidden]) => raws.set(raw, hidden));
   if (typeof s.vars.sys_utterance === 'string') s.vars.sys_utterance = maskPrivate(s.vars.sys_utterance);
   s.msgs.forEach((m) => { if (m.who === 'me' && typeof m.text === 'string') m.text = maskPrivate(m.text); });
+  // 봇 말풍선이 그 변수를 보여 줬으면({sys_utterance} · 옮긴 변수) 고객이 말한 값만 찾아 가린다(F-4g).
+  // 봇 글에 원래 적힌 번호 · 메일(고객센터 연락처 등)은 건드리지 않는다. 같은 턴의 도구 · 검색 · 폼은 이미 원문으로 끝났다
+  if (raws.size) {
+    const found = [...raws].sort((a, b) => b[0].length - a[0].length);
+    s.msgs.forEach((m) => { if (m.who !== 'me' && typeof m.text === 'string') m.text = found.reduce((t, [raw, hidden]) => t.split(raw).join(hidden), m.text); });
+  }
   // 실행 기록 · 다음 턴에 다시 쓰는 말 · 이번 턴 값 설정 노드가 넣은 변수(F-4e)
   s.trace.forEach((t) => { t.text = maskPrivate(t.text); });
   if (s.wait?.type === 'confirm') Object.assign(s.wait, holdPrivate(s.wait.text, s.wait.held));
   if (s.opener) Object.assign(s.opener, holdPrivate(s.opener.text, s.opener.held));
-  takeSetKeys(s).forEach((k) => { if (typeof s.vars[k] === 'string') s.vars[k] = maskPrivate(s.vars[k]); });
+  setKeys.forEach((k) => { if (typeof s.vars[k] === 'string') s.vars[k] = maskPrivate(s.vars[k]); });
   s.msgs.forEach((m) => {
     if (m.who !== 'form' || !m.values) return;
     const fields = formSpec(formNodeOf(s, m)?.cfg ?? {}).fields;

@@ -45,6 +45,43 @@ test('값 설정 노드가 마지막 말을 옮긴 변수도 가려 저장하고
   assert.ok(!JSON.stringify(state).includes('1234-5678'), JSON.stringify(state.trace.slice(-4)));
 });
 
+// F-4g — 같은 턴의 봇 말풍선이 마지막 말(또는 그것을 옮긴 변수)을 보여 줘도 저장 · 응답되는 글에는 가린 모양만 남는다
+const echoBot = (): Snapshot => {
+  const snap = fixture() as unknown as { flows: unknown[]; intents: unknown[]; intro: { use: boolean } };
+  snap.flows = [...(snap.flows as { kind: string }[]).filter((f) => f.kind === '폴백'), {
+    id: 'f_memo', name: '문의 남기기', kind: '일반', active: true, ver: 1,
+    graph: {
+      nodes: [{ id: 'm0', type: 'start', title: '시작', cfg: { intent: '문의 남기기' } }, { id: 'm1', type: 'set', title: '처음 한 말 남기기', cfg: { key: 'memo', value: '{sys_utterance}' } },
+        { id: 'm2', type: 'message', title: '되짚기', cfg: { text: '말씀하신 내용: {sys_utterance}' } }, { id: 'm3', type: 'message', title: '옮긴 값', cfg: { text: '남긴 메모: {memo} · 급하면 010-9999-0000, help@botstudio.test 로 연락 주세요.' } },
+        { id: 'm4', type: 'choice', title: '확인', cfg: { text: '「{memo}」 남길까요?', options: [{ label: '네' }] } }, { id: 'm9', type: 'end', title: '끝', cfg: { text: '' } }],
+      edges: [e('a1', 'm0', '다음', 'm1'), e('a2', 'm1', '다음', 'm2'), e('a3', 'm2', '다음', 'm3'), e('a4', 'm3', '다음', 'm4'), e('a5', 'm4', '네', 'm9')],
+    },
+  }];
+  snap.intents = [{ name: '문의 남기기', examples: ['문의 남기기', '문의 남길게요'], slots: [], answer: '' }];
+  snap.intro = { ...snap.intro, use: false };
+  return snap as unknown as Snapshot;
+};
+
+test('봇 말풍선이 마지막 말 · 옮긴 변수를 보여 줘도 고객이 말한 번호 · 메일 · 사업자번호는 가려 저장 · 응답한다 — 봇 글의 연락처는 그대로(F-4g)', async () => {
+  const { app, store } = await serve(echoBot());
+  const t = await talk(app);
+  await t.say('문의 남길게요 010-1234-5678 a.b@example.test 123-45-67890');
+  const texts = t.botTexts();
+  assert.ok(texts.some((x) => x.startsWith('말씀하신 내용: 문의 남길게요 010-****-5678')), t.raw());
+  assert.ok(texts.some((x) => x.startsWith('남긴 메모: 문의 남길게요 010-****-5678') && x.endsWith('급하면 010-9999-0000, help@botstudio.test 로 연락 주세요.')), t.raw());
+  assert.ok(texts.some((x) => x.startsWith('「문의 남길게요 010-****-5678')), t.raw());
+  const shown = JSON.stringify(t.view().messages), saved = JSON.stringify((await store.session(t.id))!.state);
+  for (const raw of ['1234-5678', 'a.b@example', '123-45-67890']) assert.ok(!shown.includes(raw) && !saved.includes(raw), `${raw} 원문이 남음: ${shown.slice(0, 600)}`);
+});
+
+test('번호가 없는 말을 보여 주는 봇 말풍선은 그대로다(F-4g)', async () => {
+  const { app } = await serve(echoBot());
+  const t = await talk(app);
+  await t.say('문의 남길게요 부탁드려요');
+  assert.ok(t.botTexts().includes('말씀하신 내용: 문의 남길게요 부탁드려요'), t.raw());
+  assert.ok(t.botTexts().includes('남긴 메모: 문의 남길게요 부탁드려요 · 급하면 010-9999-0000, help@botstudio.test 로 연락 주세요.'), t.raw());
+});
+
 // F-4f — 개인 정보만 든 말은 문서로 답하지 않고 할 일을 묻는다. 내용이 있는 말 · 기다리는 단계 · 확신으로 시작하는 시나리오는 지금처럼
 test('개인 정보만 든 말 — 문서 답 대신 할 일을 묻고, 내용 낱말이 있으면 지금처럼 나눈다(F-4f)', async () => {
   const { app } = await serve();

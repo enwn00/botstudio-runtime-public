@@ -1796,6 +1796,11 @@ export function maskPrivate(text: string): string {
     .reduce((t, g) => t.slice(0, g.s) + hideEntity(g.entity, t.slice(g.s, g.e)) + t.slice(g.e), text);
 }
 
+/** 글 안의 기본 가림 엔터티 값마다 [원문, 가린 모양] — 그 값을 옮겨 적은 다른 글(봇 말풍선)에서 찾아 가릴 때 쓴다(F-4g) */
+export function privateValues(text: string): [string, string][] {
+  return extractEntities(text, []).filter((g) => PRIVATE_ENTITIES.has(g.entity)).map((g) => [text.slice(g.s, g.e), hideEntity(g.entity, text.slice(g.s, g.e))]);
+}
+
 type HeldFound = Found & { held?: true };
 /** 말에서 뽑은 엔터티 + 저장 전에 가린 말에서 미리 꺼내 둔 기본 가림 엔터티(가린 값) — 다음 턴에 그 말로 슬롯을 채울 때 */
 // 봇 낱말의 오타는 고친 말에서 뽑는다(글자 수가 같아 자리는 원문과 같다) — 되묻기 뒤 「네」로 시작한 시나리오도 처음 말의 「킨치」를 치킨으로 채운다
