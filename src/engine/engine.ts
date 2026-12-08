@@ -144,7 +144,7 @@ export interface Session {
    */
   /** confirm 의 pick 은 보기 되묻기(유사도 · 여러 보기)의 후보 보기 이름 — 그때 from 은 버튼 선택 대기, intent 는 비어 있다 */
   /** confirm 의 restart 는 같은 시나리오를 새 조건으로 처음부터 다시 볼지 물은 것 — 넘어가면 그 인텐트의 슬롯을 비우고 새 값으로 채운다 */
-  wait: StepWait | { type: 'confirm'; intent: string; text: string; m: number; from?: StepWait; go?: string; pick?: string[]; restart?: boolean } | null;
+  wait: StepWait | { type: 'confirm'; intent: string; text: string; m: number; from?: StepWait; go?: string; pick?: string[]; restart?: boolean; held?: Found[] } | null;
   at: { flow: string; node: string } | null;
   /** 모듈을 부른 자리들 — 모듈이 끝나면 맨 위 자리로 돌아간다 */
   stack: { flow: string; node: string }[];
@@ -175,7 +175,7 @@ export interface Session {
    * 시나리오(또는 「못 알아들었을 때」 흐름)를 시작하게 한 고객의 말. 그 흐름의 첫 목록에서 말에 든 항목을 미리 고르고,
    * 「못 알아들었을 때」 흐름에서 시나리오로 넘어갈 때 슬롯을 채우는 데 쓴다
    */
-  opener?: { text: string; flow: string; narrowed?: string[] };
+  opener?: { text: string; flow: string; narrowed?: string[]; held?: Found[] };
 }
 
 export function newSession(id: Session['id'], version: Session['version'], toolResults: Record<string, string>): Session {
@@ -332,8 +332,8 @@ async function run(s: Session, flowId: string, nodeId: string) {
       // 「못 알아들었을 때」 흐름에서 시나리오로 넘어가면, 그 흐름을 시작한 말로 시나리오 시작 인텐트의 슬롯을 채운다(이미 값이 있는 변수는 그대로)
       if (flow.kind === '폴백' && f2.kind === '일반' && s.opener?.flow === flow.id) {
         const it = curBot().intents.find((i) => i.name === startIntent(f2));
-        if (it) fillSlots(s, it, extractEntities(s.opener.text, curBot().entities), true);
-        s.opener = { text: s.opener.text, flow: f2.id };
+        if (it) fillSlots(s, it, entsOf(s.opener.text, curBot(), s.opener.held), true);
+        s.opener = { text: s.opener.text, flow: f2.id, ...(s.opener.held ? { held: s.opener.held } : {}) };
       }
       flow = f2; g = gOf(s, flow); node = startOf(g); continue;
     }
@@ -601,7 +601,7 @@ async function step(s: Session, flow: Flow, n: GNode): Promise<StepResult> {
     case 'set':
       // 줄을 위에서 아래로 — 아래 줄의 {이름}은 위 줄에서 넣은 값을 읽는다. 옛 모양 { key, value } 는 값 넣기 한 줄이다
       for (const l of setLines(c)) {
-        if (l.op === 'set') { s.vars[l.key] = fill(s, l.value, ''); tr(s, '값', `${l.key} = ${s.vars[l.key]}`); }
+        if (l.op === 'set') { s.vars[l.key] = fill(s, l.value, ''); setKeys(s).add(l.key); tr(s, '값', `${l.key} = ${s.vars[l.key]}`); }
         else tr(s, '비움', clearNote(l, clearVars(s, flow, l)));
       }
       return { port: '다음' };
@@ -717,7 +717,8 @@ function fillSlots(s: Session, it: Intent, ents: Found[], keep = false): number 
     if (keep && String(s.vars[slot.name] ?? '').trim()) return;
     // 폼의 가림 칸(원본 보관 꺼짐)과 같은 이름이면 폼을 낸 뒤와 같게 가려 넣는다 — 폼을 그만둬도 대화 상태에 원문이 남지 않게(F-4d)
     const masked = maskedFieldOf(s, slot.name);
-    s.vars[slot.name] = masked ? maskAs(masked, g.value) : hideEntity(g.entity, g.value);
+    // held — 저장 전에 가려 둔 말에서 미리 꺼내 둔 값(이미 가린 모양, F-4e)
+    s.vars[slot.name] = (g as HeldFound).held ? g.value : masked ? maskAs(masked, g.value) : hideEntity(g.entity, g.value);
     got.push(`${slot.name}=${s.vars[slot.name]}`);
     // 기간(4-10) — 표시 글과 함께 시작 · 끝 날짜(YYYY-MM-DD, 끝 포함)를 도구 입력에 쓸 수 있게 넣는다
     const p = g.entity === 'sys.period' ? readPeriod(g.text) : null;
@@ -739,26 +740,26 @@ export function confirmAnswer(text: string): 'yes' | 'no' | null {
 }
 
 /** 되물음에 답했을 때 — 맞다고 하면 처음 한 말로 그 인텐트를 시작하고, 아니라고 하면 처음 한 말을 못 알아들은 것으로 처리한다. */
-async function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: string }, yes: boolean) {
+async function answerConfirm(s: Session, bot: Bot, w: { intent: string; text: string; held?: Found[] }, yes: boolean) {
   s.wait = null;
   s.vars.sys_utterance = w.text;
   if (yes) {
     const it = bot.intents.find((i) => i.name === w.intent);
     const fl = it && bot.flows.find((f) => f.kind === '일반' && f.active && startIntent(f) === it.name);
-    if (fl) s.opener = { text: w.text, flow: fl.id };
+    if (fl) s.opener = { text: w.text, flow: fl.id, ...(w.held ? { held: w.held } : {}) };
     tr(s, '되물음', `맞다고 답함 → #${w.intent}`);
     // 바로 시작했을 때와 같게, 처음 한 말에서 뽑은 값으로 슬롯을 채운다
-    if (it) fillSlots(s, it, extractEntities(w.text, bot.entities));
+    if (it) fillSlots(s, it, entsOf(w.text, bot, w.held));
     if (fl) { await run(s, fl.id, startOfFlow(s, fl)); return; }
     if (it && it.answer) { say(s, 'bot', it.answer, { via: `간편 답변 · #${it.name}` }); return; }
   } else tr(s, '되물음', '아니라고 답함');
   const fb = flowOfKind(bot, '폴백');
-  if (fb) { s.opener = { text: w.text, flow: fb.id }; await run(s, fb.id, startOfFlow(s, fb)); return; }
+  if (fb) { s.opener = { text: w.text, flow: fb.id, ...(w.held ? { held: w.held } : {}) }; await run(s, fb.id, startOfFlow(s, fb)); return; }
   say(s, 'bot', '다시 한번 말씀해 주세요.');
 }
 
 /** 넘어가기로 답함 — 하던 단계(s.wait 에 되돌려 둔 것)를 접고, 물을 때 들었던 말로 새 시나리오를 시작한다 */
-async function switchFlow(s: Session, bot: Bot, w: { intent: string; text: string; go?: string; restart?: boolean }) {
+async function switchFlow(s: Session, bot: Bot, w: { intent: string; text: string; go?: string; restart?: boolean; held?: Found[] }) {
   const it = bot.intents.find((i) => i.name === w.intent);
   const fl = w.go ? flowById(w.go) : undefined;
   tr(s, '되물음', w.restart ? `새 조건으로 다시 보기로 답함 → #${w.intent}` : `넘어가기로 답함 → #${w.intent}`);
@@ -767,8 +768,8 @@ async function switchFlow(s: Session, bot: Bot, w: { intent: string; text: strin
   if (!it || !fl) { say(s, 'bot', '다시 한번 말씀해 주세요.'); return; }
   // 새 조건 — 지난 조건(슬롯 값)을 비운 뒤 이번 말의 값만 채운다(말하지 않은 조건은 다시 묻는다)
   if (w.restart) it.slots.forEach((slot) => { delete s.vars[slot.name]; delete s.vars[`${slot.name}_from_iso`]; delete s.vars[`${slot.name}_to_iso`]; });
-  fillSlots(s, it, extractEntities(w.text, bot.entities));
-  s.opener = { text: w.text, flow: fl.id };
+  fillSlots(s, it, entsOf(w.text, bot, w.held));
+  s.opener = { text: w.text, flow: fl.id, ...(w.held ? { held: w.held } : {}) };
   await run(s, fl.id, startOfFlow(s, fl));
 }
 
@@ -1735,6 +1736,27 @@ export function maskPrivate(text: string): string {
   return extractEntities(text, []).filter((g) => PRIVATE_ENTITIES.has(g.entity)).sort((a, b) => b.s - a.s)
     .reduce((t, g) => t.slice(0, g.s) + hideEntity(g.entity, t.slice(g.s, g.e)) + t.slice(g.e), text);
 }
+
+type HeldFound = Found & { held?: true };
+/** 말에서 뽑은 엔터티 + 저장 전에 가린 말에서 미리 꺼내 둔 기본 가림 엔터티(가린 값) — 다음 턴에 그 말로 슬롯을 채울 때 */
+const entsOf = (text: string, bot: Bot, held?: Found[]): Found[] => [...extractEntities(text, bot.entities), ...(held ?? [])];
+
+/**
+ * 다음 턴에 다시 쓰는 말(되묻기 대기 · 시나리오를 시작한 말)을 가린다(F-4e). 그 말로 슬롯을 다시 채우므로, 기본 가림 엔터티는
+ * 슬롯에 넣을 가린 값으로 미리 꺼내 held 로 둔다 — 원문 없이도 「네」 뒤 슬롯 값이 전과 같다
+ */
+export function holdPrivate(text: string, held: Found[] = []): { text: string; held?: Found[] } {
+  const masked = maskPrivate(text);
+  if (masked === text) return { text };
+  const found = extractEntities(text, []).filter((g) => PRIVATE_ENTITIES.has(g.entity)).map((g): HeldFound => ({ ...g, value: hideEntity(g.entity, g.value), text: hideEntity(g.entity, g.text), held: true }));
+  return { text: masked, held: [...held, ...found] };
+}
+
+// 이번 턴에 값 설정 노드가 넣은 변수 — 저장 전에 기본 가림 엔터티를 가린다(F-4e). 대화 상태에는 넣지 않는다
+const setKeyMap = new WeakMap<Session, Set<string>>();
+const setKeys = (s: Session) => { let k = setKeyMap.get(s); if (!k) setKeyMap.set(s, (k = new Set())); return k; };
+/** 이번 턴에 값 설정 노드가 넣은 변수 이름을 꺼낸다(꺼내면 비운다) */
+export function takeSetKeys(s: Session): string[] { const k = [...(setKeyMap.get(s) ?? [])]; setKeyMap.delete(s); return k; }
 
 /** 화면(디버그 변수 표 · 실행 기록)에 보일 변수 사본 — 마지막 발화의 가림 엔터티 값만 ●●●● 로. 변수 자체와 도구에 넘기는 값은 그대로 */
 export function shownVars(vars: Record<string, unknown>, entities: Entity[]): Record<string, unknown> {

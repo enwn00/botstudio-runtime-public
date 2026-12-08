@@ -1,0 +1,46 @@
+// F-4e — 다음 턴에 다시 쓰는 말(되묻기 대기 · 시나리오를 시작한 말), 실행 기록, 값 설정 노드가 넣은 변수에 남던
+// 휴대폰 번호 · 사업자등록번호 · 이메일 원문을 저장 전에 가린다. 「네」 뒤 슬롯 값은 전과 같다(가린 값)
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { fixture, serve, talk } from './helpers.ts';
+import type { Snapshot } from '../src/snapshot.ts';
+
+const e = (id: string, from: string, port: string, to: string) => ({ id, from, port, to });
+
+test('되묻기 대기 말 · 실행 기록은 가려 저장하고, 「네」 뒤 슬롯은 전과 같은 가린 값으로 채운다(F-4e)', async () => {
+  const snap = fixture();
+  // 흐름 없이 답만 있는 인텐트 — 같은 말이 되묻기 구간에 든다(refuse-intent 시험과 같은 모양)
+  snap.intents = snap.intents.map((it) => (it.name === '예약 변경' ? { ...it, name: '답하지 않는 말', answer: '그 내용은 안내해 드릴 수 없어요.', slots: [...it.slots, { name: 'tel', entity: 'sys.phone' }] } : it));
+  (snap as unknown as { knowledge: unknown }).knowledge = { docs: [], chunks: [] }; // 문서 답으로 빠지지 않게
+  const { app, store } = await serve(snap);
+  const t = await talk(app);
+  await t.say('시간 좀 바꿀 수 있을까요 010-1234-5678');
+  let state = (await store.session(t.id))!.state;
+  assert.equal(state.wait?.type, 'confirm', t.raw());
+  assert.ok(!JSON.stringify(state).includes('1234-5678'), JSON.stringify(state.wait));
+  await t.say('네');
+  state = (await store.session(t.id))!.state;
+  assert.equal(state.vars.tel, '010-****-5678', JSON.stringify(state.vars));
+  assert.ok(!JSON.stringify(state).includes('1234-5678'));
+});
+
+test('값 설정 노드가 마지막 말을 옮긴 변수도 가려 저장하고, 같은 턴 메시지는 그 값을 쓴다(F-4e)', async () => {
+  const snap = fixture() as unknown as { flows: unknown[]; intents: unknown[]; intro: { use: boolean } };
+  snap.flows = [...(snap.flows as { kind: string }[]).filter((f) => f.kind === '폴백'), {
+    id: 'f_memo', name: '문의 남기기', kind: '일반', active: true, ver: 1,
+    graph: {
+      nodes: [{ id: 'm0', type: 'start', title: '시작', cfg: { intent: '문의 남기기' } }, { id: 'm1', type: 'set', title: '처음 한 말 남기기', cfg: { key: 'memo', value: '{sys_utterance}' } },
+        { id: 'm2', type: 'choice', title: '확인', cfg: { text: '남길까요?', options: [{ label: '네' }] } }, { id: 'm9', type: 'end', title: '끝', cfg: { text: '' } }],
+      edges: [e('a1', 'm0', '다음', 'm1'), e('a2', 'm1', '다음', 'm2'), e('a3', 'm2', '네', 'm9')],
+    },
+  }];
+  snap.intents = [{ name: '문의 남기기', examples: ['문의 남기기', '문의 남길게요'], slots: [], answer: '' }];
+  snap.intro = { ...snap.intro, use: false };
+  const { app, store } = await serve(snap as unknown as Snapshot);
+  const t = await talk(app);
+  await t.say('문의 남길게요 010-1234-5678');
+  const state = (await store.session(t.id))!.state;
+  assert.equal(state.vars.memo, '문의 남길게요 010-****-5678', JSON.stringify(state.vars));
+  assert.equal(state.opener?.text, '문의 남길게요 010-****-5678', '시나리오를 시작한 말도 가려 저장한다');
+  assert.ok(!JSON.stringify(state).includes('1234-5678'), JSON.stringify(state.trace.slice(-4)));
+});

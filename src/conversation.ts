@@ -10,7 +10,7 @@ import type { ChartShown } from './engine/chart.ts';
 import { formSpec, inputKeys, multiRange, remoteInputs, stepOfKeys, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { IDV_TEXT, checkCode, choose, exitForm, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, listFresh, loadOptions, maskBiz, maskPrivate, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
+import { IDV_TEXT, checkCode, choose, exitForm, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, holdPrivate, listFresh, loadOptions, maskBiz, maskPrivate, takeSetKeys, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
 import { IDV_MAX_STARTS, IDV_TTL_MS, idvMock } from './engine/context.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
@@ -187,6 +187,11 @@ function hideRawValues(s: Session): void {
   // 마지막 말 · 고객 말풍선의 휴대폰 · 사업자등록번호 · 이메일(F-4d ④) — 이번 턴의 나누기 · 검색 · 도구는 원문으로 끝났고, 저장 전에 가린다
   if (typeof s.vars.sys_utterance === 'string') s.vars.sys_utterance = maskPrivate(s.vars.sys_utterance);
   s.msgs.forEach((m) => { if (m.who === 'me' && typeof m.text === 'string') m.text = maskPrivate(m.text); });
+  // 실행 기록 · 다음 턴에 다시 쓰는 말 · 이번 턴 값 설정 노드가 넣은 변수(F-4e)
+  s.trace.forEach((t) => { t.text = maskPrivate(t.text); });
+  if (s.wait?.type === 'confirm') Object.assign(s.wait, holdPrivate(s.wait.text, s.wait.held));
+  if (s.opener) Object.assign(s.opener, holdPrivate(s.opener.text, s.opener.held));
+  takeSetKeys(s).forEach((k) => { if (typeof s.vars[k] === 'string') s.vars[k] = maskPrivate(s.vars[k]); });
   s.msgs.forEach((m) => {
     if (m.who !== 'form' || !m.values) return;
     const fields = formSpec(formNodeOf(s, m)?.cfg ?? {}).fields;

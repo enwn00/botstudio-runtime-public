@@ -263,7 +263,8 @@ test('대화 통계: 최근 대화를 결과별로 세고, 못 알아들은 말�
   assert.deepEqual(stats.missed.map((m: { text: string; count: number }) => [m.text, m.count]).slice(0, 1), [['오늘 점심 뭐 먹지?', 2]], '같은 말은 한 줄로 세고 많이 나온 것이 앞에 온다');
   const texts = stats.missed.map((m: { text: string }) => m.text);
   assert.ok(texts.includes('근처 맛집 추천해 주세요'), '나중에 다른 답을 받은 대화의 못 알아들은 말도 모은다');
-  assert.ok(texts.includes('[휴대폰 번호] 로 문자 좀 보내 줘'), texts.join(' / '));
+  // 실행 기록이 저장 전에 가린 모양(F-4e)이라 그 모양 그대로 모인다. 예전 대화(원문이 남은 기록)는 「[휴대폰 번호]」로 가려 낸다
+  assert.ok(texts.includes('010-****-5678 로 문자 좀 보내 줘'), texts.join(' / '));
   assert.doesNotMatch(response.body, /1234-5678/, '고객이 친 번호는 가려서 낸다');
   assert.ok(!texts.includes('취소 수수료 있어요?'), '문서로 답한 말은 못 알아들은 말이 아니다');
 });
