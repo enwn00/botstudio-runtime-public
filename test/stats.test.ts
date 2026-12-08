@@ -1,6 +1,7 @@
 // 봇 운영 통계(4-ST) — 엔진이 남기는 흐름 사건, 저장소의 요약 · 모으기, 기간 · 정의대로의 집계, 응답 계약 · 개인 정보.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import mysql from 'mysql2/promise';
 import { Ajv2020 } from 'ajv/dist/2020.js';
@@ -9,7 +10,9 @@ import { MAX_FLOW_EVENTS, newSession, type FlowEvent, type Session } from '../sr
 import { buildStats, botStatsSchema, kstDayIndex, parseRange, STATS_IDLE_MIN } from '../src/stats.ts';
 import { MemoryStore } from '../src/store/memory.ts';
 import { MysqlStore } from '../src/store/mysql.ts';
+import type { Snapshot } from '../src/snapshot.ts';
 import type { Store } from '../src/store/store.ts';
+import { outcomeOf } from '../src/conversation.ts';
 import { SECRET, serve, talk } from './helpers.ts';
 
 const MIN = 60_000;
@@ -54,6 +57,22 @@ test('흐름 사건: 상담사 연결 노드가 연결됨으로 나가면 handof
   assert.deepEqual(events.slice(0, 2), [{ flow: 'f_handoff', kind: 'in' }, { flow: 'f_handoff', kind: 'handoff', node: 'n52' }]);
 });
 
+test('결과: 그만두는 말로 단계를 멈춘 채 끝난 대화는 못 알아들음이 아니라 그만둠 — 그 뒤 못 알아들은 말을 하면 못 알아들음', async () => {
+  const { app, store } = await serve(JSON.parse(readFileSync(new URL('./fixtures/snapshot-from-design-service.json', import.meta.url), 'utf8')) as Snapshot);
+  const t = await talk(app);
+  await t.say('지점 둘러보고 싶어요');
+  assert.equal((await store.session(t.id))!.state.wait?.type, 'list');
+  await t.say('그만할게요');
+
+  const stopped = (await store.session(t.id))!.state;
+  assert.equal(stopped.wait, null);
+  assert.equal(outcomeOf(stopped), 'stopped');
+  assert.deepEqual((await eventsOf(store, t.id)).at(-1), { flow: stopped.events![0].flow, kind: 'stop', node: stopped.events!.at(-1)!.node, why: 'leave' });
+
+  await t.say('ㅁㄴㅇㄹ 쿠쿠루삥뽕');
+  assert.equal(outcomeOf((await store.session(t.id))!.state), 'missed');
+});
+
 test('흐름 사건: 대화당 50줄까지만 남기고 넘는 것은 버린다', async () => {
   const { app, store } = await serve();
   const t = await talk(app);
@@ -81,13 +100,14 @@ test('미리보기(관리자 테스트 창) 대화는 통계에 남지 않는다
 /* ── 저장소 모으기 + 정의대로의 집계 ── */
 
 /** 결과가 정해진 대화 상태를 만든다 — 고객 입력 turns 번 */
-function stateOf(outcome: 'done' | 'doc' | 'answered' | 'handoff' | 'waiting' | 'missed' | 'limited', turns = 1, events: FlowEvent[] = [], wait?: { flow: string; node: string; module?: string }): Session {
+function stateOf(outcome: 'done' | 'doc' | 'answered' | 'handoff' | 'waiting' | 'stopped' | 'missed' | 'limited', turns = 1, events: FlowEvent[] = [], wait?: { flow: string; node: string; module?: string }): Session {
   const s = newSession('phone', 'live', {});
   for (let i = 0; i < turns; i++) s.msgs.push({ who: 'me', text: '010-1234-5678 고객 말' });
   if (outcome === 'done') Object.assign(s, { ended: true, endedIn: '일반' });
   if (outcome === 'handoff') Object.assign(s, { ended: true, handedOff: true });
   if (outcome === 'doc') s.msgs.push({ who: 'bot', text: '문서 답', srcs: ['안내.md'] });
   if (outcome === 'answered') s.msgs.push({ who: 'bot', text: '간편', via: '간편 답변 · 영업시간' });
+  if (outcome === 'stopped') s.msgs.push({ who: 'bot', text: '멈췄어요', via: '그만두는 말 · 하던 단계 멈춤' });
   if (outcome === 'limited') s.msgs.push({ who: 'bot', text: '상한', via: '문서 · 언어 모델 상한' });
   if (outcome === 'waiting') {
     const at = wait ?? { flow: 'f1', node: 'n1' };
@@ -140,13 +160,29 @@ if (process.env.RUNTIME_DB_HOST) {
     // 4-ST 전의 DB 처럼 — 요약 · 사건을 비우고 채우기 단계를 다시 돌린다
     await pool.query(`DELETE FROM ${PREFIX}session_facts`);
     await pool.query(`DELETE FROM ${PREFIX}session_flow_events`);
-    await pool.query(`DELETE FROM ${PREFIX}schema_migrations WHERE version = 11`);
+    await pool.query(`DELETE FROM ${PREFIX}schema_migrations WHERE version >= 11`);
     await (await MysqlStore.open(config(), PREFIX)).close();
 
     const [facts] = await pool.query<mysql.RowDataPacket[]>(`SELECT bot_id, turns, outcome, wait_flow, wait_node, wait_module FROM ${PREFIX}session_facts WHERE session_id = ?`, [id]);
     const [events] = await pool.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS n FROM ${PREFIX}session_flow_events WHERE session_id = ?`, [id]);
     assert.deepEqual({ ...facts[0] }, { bot_id: botId, turns: 2, outcome: 'waiting', wait_flow: 'f1', wait_node: 'n9', wait_module: null });
     assert.equal(Number(events[0].n), 0);
+  });
+
+  test('MySQL: 다시 적기 단계가 「못 알아들음」으로 적힌 요약 중 그만두는 말로 멈춘 대화만 「그만둠」으로 고친다', async (t) => {
+    const store = await MysqlStore.open(config(), PREFIX);
+    t.after(() => store.close());
+    const botId = 'rs' + randomUUID().slice(0, 8);
+    const ids = { stopped: randomUUID().replaceAll('-', ''), missed: randomUUID().replaceAll('-', '') };
+    await store.createSession({ id: ids.stopped, botId, release: 1, rev: 0, state: stateOf('stopped') });
+    await store.createSession({ id: ids.missed, botId, release: 1, rev: 0, state: stateOf('missed') });
+    // 고치기 전의 DB 처럼 — 둘 다 못 알아들음으로 적혀 있고 다시 적기 단계는 아직
+    await pool.query(`UPDATE ${PREFIX}session_facts SET outcome = 'missed' WHERE bot_id = ?`, [botId]);
+    await pool.query(`DELETE FROM ${PREFIX}schema_migrations WHERE version = 12`);
+    await (await MysqlStore.open(config(), PREFIX)).close();
+
+    const [facts] = await pool.query<mysql.RowDataPacket[]>(`SELECT session_id, outcome FROM ${PREFIX}session_facts WHERE bot_id = ?`, [botId]);
+    assert.deepEqual(Object.fromEntries(facts.map((r) => [r.session_id, r.outcome])), { [ids.stopped]: 'stopped', [ids.missed]: 'missed' });
   });
 }
 
@@ -177,7 +213,7 @@ for (const { name, open, age } of subjects) {
     const range = parseRange('2026-12-01', '2026-12-03', Date.parse('2026-12-03T05:00:00Z')) as Exclude<ReturnType<typeof parseRange>, string>;
     const stats = buildStats(botId, range, await store.statsRows(botId, range.fromMs, range.toMs, now - STATS_IDLE_MIN * MIN), null, now);
 
-    assert.deepEqual(stats.totals, { sessions: 8, inProgress: 1, done: 1, doc: 1, answered: 1, handoff: 1, waiting: 1, missed: 1, limited: 1, stops: 1 });
+    assert.deepEqual(stats.totals, { sessions: 8, inProgress: 1, done: 1, doc: 1, answered: 1, handoff: 1, waiting: 1, stopped: 0, missed: 1, limited: 1, stops: 1 });
     // 분모 = 8 − 진행 중 1 = 7
     assert.deepEqual(stats.rates, { solved: 0.4286, handoff: 0.1429, dropped: 0.1429, missed: 0.1429 });
     assert.deepEqual(stats.daily, [
@@ -222,6 +258,24 @@ for (const { name, open, age } of subjects) {
 
     assert.equal(stats.totals.waiting, 3);
     assert.deepEqual(stats.flows.find((f) => f.flowId === 'fA'), { flowId: 'fA', entered: 1, done: 0, handoff: 0, dropped: 1, stops: 0, nodes: [{ nodeId: 'form1', moduleId: null, dropped: 1, stops: 0 }] });
+  });
+
+  test(`${name}: 그만두는 말로 멈춘 채 끝난 대화는 stopped 로 세고 못 알아들음에서 뺀다(날짜별로는 그 밖)`, async (t) => {
+    const clock = DEC2;
+    const store = await open(() => clock);
+    t.after(() => store.close());
+    const botId = 'st' + randomUUID().replaceAll('-', '').slice(0, 10);
+    const put = async (state: Session) => { await store.createSession({ id: randomUUID().replaceAll('-', ''), botId, release: 1, rev: 0, state }); };
+    await put(stateOf('stopped', 2, [{ flow: 'fA', kind: 'in' }, { flow: 'fA', kind: 'stop', node: 'list1', why: 'leave' }]));
+    await put(stateOf('missed'));
+    const now = clock + MIN;
+    const range = parseRange('2026-12-02', '2026-12-02', DEC2 + 86_400_000) as Exclude<ReturnType<typeof parseRange>, string>;
+
+    const stats = buildStats(botId, range, await store.statsRows(botId, range.fromMs, range.toMs, now - STATS_IDLE_MIN * MIN), null, now);
+
+    assert.deepEqual(stats.totals, { sessions: 2, inProgress: 0, done: 0, doc: 0, answered: 0, handoff: 0, waiting: 0, stopped: 1, missed: 1, limited: 0, stops: 1 });
+    assert.deepEqual(stats.rates, { solved: 0, handoff: 0, dropped: 0, missed: 0.5 });
+    assert.deepEqual(stats.daily, [{ date: '2026-12-02', sessions: 2, solved: 0, handoff: 0, dropped: 0, missed: 1, other: 1 }]);
   });
 
   test(`${name}: 마지막 입력 때는 고객 입력 수가 바뀔 때만 옮기고, 오래된 대화를 지워도 요약은 남는다`, async (t) => {

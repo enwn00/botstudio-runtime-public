@@ -10,7 +10,7 @@ import type { ChartShown } from './engine/chart.ts';
 import { formSpec, inputKeys, multiRange, remoteInputs, stepOfKeys, type FormField } from './engine/form.ts';
 import { maskAs } from './engine/mask.ts';
 import { withBot, type Knowledge } from './engine/context.ts';
-import { IDV_TEXT, checkCode, choose, exitForm, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, holdPrivate, listFresh, loadOptions, maskBiz, maskPrivate, takeSetKeys, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
+import { IDV_TEXT, checkCode, choose, exitForm, LEAVE_VIA, fieldVisible, formNodeOf, idvStart, idvStatus, idvUrl, holdPrivate, listFresh, loadOptions, maskBiz, maskPrivate, takeSetKeys, multiKeys, pickFormRow, searchAddress, maskPhone, newSession, pickItem, resetSession, runOneNode, sendCode, sessStart, shownVars, startCodeFlow, stepForm, submitForm, takeFormInput, userText, type FormClosedBy, type Msg, type Session } from './engine/engine.ts';
 import { IDV_MAX_STARTS, IDV_TTL_MS, idvMock } from './engine/context.ts';
 import { bandOf, entityName, scoreIntents } from './engine/nlu.ts';
 import { classify } from './engine/rules.ts';
@@ -493,7 +493,7 @@ export function classifyTexts(bot: Bot, texts: string[], knowledge: Knowledge): 
  * done 은 시나리오를 끝까지 마친 것, handoff 는 상담사 연결로 끝난 것,
  * doc 은 문서로 답한 것, answered 는 간편 답변, missed 는 못 알아들었다고 한 것, limited 는 비용 상한 안내로 끝난 것이다.
  */
-export type SessionOutcome = 'waiting' | 'done' | 'handoff' | 'doc' | 'answered' | 'missed' | 'limited';
+export type SessionOutcome = 'waiting' | 'done' | 'handoff' | 'doc' | 'answered' | 'stopped' | 'missed' | 'limited';
 
 export interface SessionSummary {
   id: string;
@@ -534,6 +534,8 @@ export function outcomeOf(s: Session): SessionOutcome {
   if (handedOff(s)) return 'handoff';
   if (s.ended && s.endedIn && s.endedIn !== '폴백') return 'done';
   const last = [...s.msgs].reverse().find((m) => m.who === 'bot');
+  // 그만두는 말로 하던 단계를 멈춘 채 끝남 — 말을 알아듣고 처리한 것이라 못 알아들음이 아니다(engine.ts 의 LEAVE_VIA)
+  if (last?.via?.startsWith(LEAVE_VIA)) return 'stopped';
   if (last?.srcs?.length || last?.src) return 'doc';
   if (last?.via?.includes('언어 모델 상한')) return 'limited';
   if (last?.via?.startsWith('간편 답변')) return 'answered';
@@ -571,7 +573,7 @@ export interface SessionStats {
   truncated: boolean;
 }
 
-const OUTCOMES: SessionOutcome[] = ['done', 'doc', 'answered', 'waiting', 'missed', 'limited', 'handoff'];
+const OUTCOMES: SessionOutcome[] = ['done', 'doc', 'answered', 'waiting', 'stopped', 'missed', 'limited', 'handoff'];
 /** 실행 기록의 「나누기」 줄 — `「고객의 말」 → 근거 없음 …` 이면 인텐트로도 문서로도 답하지 못한 말이다 */
 const MISSED_LINE = /^「([\s\S]*)」 → 근거 없음/;
 const MAX_MISSED = 30;

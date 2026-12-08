@@ -1078,6 +1078,8 @@ function leaveWordOption(text: string, labels: string[]): number {
   return hits.length === 1 ? hits[0] : -1;
 }
 
+/** 그만두는 말로 단계를 멈췄다는 안내의 표시(via) 앞머리 — 대화 결과 판정(conversation.ts outcomeOf)이 이것으로 「그만둠」을 가린다 */
+export const LEAVE_VIA = '그만두는 말';
 const LEAVE_REPLY = '진행하던 단계를 멈췄어요. 다른 문의를 말씀해 주시거나, 처음부터 하시려면 [처음으로]를 눌러 주세요.';
 
 /** 버튼 · 목록 대기에서 그만두는 말 — 나가는 보기(「아니요 · 그만 · 처음으로」 꼴의 보기)가 있으면 그 보기, 없으면 기다림을 버리고 안내 */
@@ -1099,7 +1101,7 @@ async function leaveStep(s: Session, w: StepWait, text: string): Promise<boolean
   }
   tr(s, w.type === 'list' ? '목록' : '보기', `그만두는 말 「${text}」 → 나가는 길이 없어 하던 단계를 멈춤`);
   abandon(s, '그만두는 말로 멈춤');
-  say(s, 'bot', LEAVE_REPLY, { via: '그만두는 말 · 하던 단계 멈춤' });
+  say(s, 'bot', LEAVE_REPLY, { via: `${LEAVE_VIA} · 하던 단계 멈춤` });
   return true;
 }
 

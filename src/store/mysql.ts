@@ -94,6 +94,8 @@ const schemaSteps = (t: Tables): Step[] => [
   )`,
   // 이미 있는 대화로 요약을 채운다 — 흐름 사건은 채우지 않는다(옛 실행 기록에는 노드가 없다). 그래서 시나리오별 표는 이 단계 뒤의 대화부터
   (connection) => backfillFacts(connection, t),
+  // 그만두는 말로 단계를 멈춘 채 끝난 대화는 「못 알아들음」이 아니라 「그만둠」 — 이미 적힌 요약을 대화 상태로 다시 가린다
+  (connection) => restampMissed(connection, t),
 ];
 
 /** 흐름 사건 표를 만든 단계(1부터) — 그 단계를 실행한 때부터 사건이 남는다 */
@@ -102,6 +104,23 @@ const EVENTS_STEP = 10;
 const READ_BATCH = 200;
 /** 요약을 채울 때 한 번에 읽는 대화 수 */
 const BACKFILL_BATCH = 200;
+
+/** 요약이 「못 알아들음」인 대화의 결과를 지금 판정으로 다시 적는다. 정렬은 요약 표의 id 로만 하고 대화 상태는 고른 id 로 읽는다 */
+async function restampMissed(connection: PoolConnection, t: Tables): Promise<void> {
+  let after = '';
+  for (;;) {
+    const [picked] = await connection.query<RowDataPacket[]>(
+      `SELECT session_id FROM ${t.facts} WHERE outcome = 'missed' AND session_id > ? ORDER BY session_id LIMIT ${BACKFILL_BATCH}`,
+      [after],
+    );
+    if (!picked.length) return;
+    const ids = picked.map((row) => String(row.session_id));
+    const [rows] = await connection.query<RowDataPacket[]>(`SELECT id, state FROM ${t.sessions} WHERE id IN (?)`, [ids]);
+    const changed = rows.filter((row) => factsOf(row.state as SessionRecord['state']).outcome === 'stopped').map((row) => String(row.id));
+    if (changed.length) await connection.query(`UPDATE ${t.facts} SET outcome = 'stopped' WHERE session_id IN (?)`, [changed]);
+    after = ids.at(-1)!;
+  }
+}
 
 async function backfillFacts(connection: PoolConnection, t: Tables): Promise<void> {
   let after = '';
