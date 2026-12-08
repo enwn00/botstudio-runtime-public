@@ -37,6 +37,8 @@ export interface ListSpec {
   failExit: boolean;
   /** 목록에 이은 엔터티의 다른 값(목록에 없는 값)을 말하면 「그 외」 출구로 간다. 고르는 목록에서만 */
   elseExit: boolean;
+  /** 고르기를 기다리다 그만두는 말을 하면 「그만둠」 출구로 간다. 거짓이면 옛 동작처럼 하던 단계를 멈추고 안내. 고르는 목록에서만 */
+  leaveExit: boolean;
   pick: ListPick;
   saveTo: string;
   /** 누른 항목의 값을 {as}_{칸} 변수로 넘긴다. 비어 있으면 넘기지 않는다(옛 설정) */
@@ -140,7 +142,7 @@ export function listSpec(c: Cfg, columnsOf: (source: string) => [string, string]
     const html = legacyTemplate(seen);
     return {
       legacy, from, source, fields, rows: [], maps: [], layout: 'vertical', cols: 2, max: 0, html, css: LEGACY_CSS,
-      title: str(c.title), emptyText: '', failText: '', failExit: false, elseExit: false, pick: 'next', saveTo: str(c.saveTo), as: '', map: [], linkField: '',
+      title: str(c.title), emptyText: '', failText: '', failExit: false, elseExit: false, leaveExit: false, pick: 'next', saveTo: str(c.saveTo), as: '', map: [], linkField: '',
       echo: true, echoField: seen[0]?.key ?? '',
     };
   }
@@ -165,6 +167,7 @@ export function listSpec(c: Cfg, columnsOf: (source: string) => [string, string]
     css: str(c.css),
     title: str(c.title), emptyText: str(c.emptyText), failText: str(c.failText), failExit: c.failExit === true,
     elseExit: pick === 'next' && c.elseExit === true,
+    leaveExit: pick === 'next' && c.leaveExit === true,
     pick, saveTo: str(c.saveTo), as: str(c.as),
     map: (Array.isArray(c.map) ? c.map : []).filter((m: unknown) => m && typeof m === 'object').map((m: Record<string, unknown>) => ({ field: str(m.field), to: str(m.to) })),
     linkField: str(c.linkField),
@@ -175,11 +178,12 @@ export function listSpec(c: Cfg, columnsOf: (source: string) => [string, string]
 
 /**
  * 노드의 출구 — 고르면 「고름」, 보여 주기만 하면 「다음」. 비었으면 「0건」, 원본이 배열이 아니면(failExit 일 때) 「불러오지 못함」,
- * 목록에 없는 값을 말하면(elseExit 일 때, 고르는 목록만) 「그 외」
+ * 목록에 없는 값을 말하면(elseExit 일 때, 고르는 목록만) 「그 외」, 고르기를 기다리다 그만두는 말을 하면(leaveExit 일 때, 고르는 목록만) 「그만둠」
  */
 export function listPorts(c: Cfg): string[] {
   const pick = typeof c.html === 'string' && (c.pick === 'none' || c.pick === 'link') ? '다음' : '고름';
-  const other = typeof c.html === 'string' && pick === '고름' && c.elseExit === true ? ['그 외'] : [];
+  const picks = typeof c.html === 'string' && pick === '고름';
+  const other = [...(picks && c.elseExit === true ? ['그 외'] : []), ...(picks && c.leaveExit === true ? ['그만둠'] : [])];
   // 직접 입력은 항목이 늘 1~20개라(저장 규칙) 비거나 불러오지 못할 수 없다 — 그 출구를 두지 않는다
   if (typeof c.html === 'string' && c.from === 'manual') return [pick, ...other];
   return [pick, '0건', ...(typeof c.html === 'string' && c.failExit === true ? ['불러오지 못함'] : []), ...other];

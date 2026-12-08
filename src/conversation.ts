@@ -18,7 +18,8 @@ import type { Bot, Flow, GNode } from './engine/types.ts';
 import { maskForModel } from './knowledge/text.ts';
 
 export type Input =
-  | { type: 'text'; text: string }
+  /** values: 열린 폼 칸의 지금 값(form 입력과 같은 모양) — 말로 보내기로 낼 때만 쓴다(E-4b). 없으면 옛 동작 */
+  | { type: 'text'; text: string; values?: Record<string, string> }
   | { type: 'choice'; label: string }
   | { type: 'form'; values: Record<string, string> }
   | { type: 'form_exit' }
@@ -223,7 +224,7 @@ async function applyInput(s: Session, input: Input): Promise<void> {
   switch (input.type) {
     case 'text':
       if (!input.text.trim()) throw new NotApplicable('보낼 말이 비어 있습니다.');
-      await userText(s, input.text); return;
+      await userText(s, input.text, input.values); return;
     case 'choice': {
       if (!w || (w.type !== 'choice' && w.type !== 'confirm')) throw new NotApplicable('지금은 고를 보기가 없습니다.');
       if (!(s.msgs[w.m].replies || []).includes(input.label)) throw new NotApplicable(`「${input.label}」는 지금 보기에 없습니다.`);

@@ -137,7 +137,9 @@ export function parseInput(body: unknown): Input | string[] {
       const text = textOf('text');
       if (text === null) return ['text 에 보낼 말을 넣어 주세요.'];
       if (text.length > MAX_TEXT_LENGTH) return tooLong(`한 번에 ${MAX_TEXT_LENGTH}자까지 보낼 수 있습니다.`);
-      return { type: 'text', text };
+      if (fields.values === undefined) return { type: 'text', text };
+      const values = formValuesOf(fields.values);
+      return Array.isArray(values) ? values : { type: 'text', text, values };
     }
     case 'choice': {
       const label = textOf('label');

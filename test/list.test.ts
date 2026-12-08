@@ -615,6 +615,10 @@ function brands(withElse: boolean): Snapshot {
 test('목록 대기 — 목록에 이은 엔터티의 다른 값(담당 밖 브랜드)은 「그 외」 출구로, 출구가 없으면 지금처럼(QA 18)', async () => {
   assert.deepEqual(listPorts({ ...BRANCHES, html: '', elseExit: true }), ['고름', '그 외']);
   assert.deepEqual(listPorts({ ...BRANCHES, html: '', from: 'var', failExit: false, elseExit: true, pick: 'link' }), ['다음', '0건'], '고르지 않는 목록은 그 외 출구가 없다');
+  assert.deepEqual(listPorts({ ...BRANCHES, html: '', elseExit: true, leaveExit: true }), ['고름', '그 외', '그만둠']);
+  assert.deepEqual(listPorts({ ...BRANCHES, html: '', from: 'var', failExit: false, leaveExit: true }), ['고름', '0건', '그만둠']);
+  assert.deepEqual(listPorts({ ...BRANCHES, html: '', from: 'var', failExit: false, leaveExit: true, pick: 'link' }), ['다음', '0건'], '고르지 않는 목록은 그만둠 출구가 없다');
+  assert.deepEqual(listPorts({ ...BRANCHES, html: undefined, leaveExit: true }), ['고름', '0건'], '옛 목록은 그만둠 출구가 없다');
   const out = await talk((await serve(brands(true))).app);
   await out.say('클린하우스요');
   assert.equal(out.botTexts().at(-1), '담당 밖 브랜드예요. 담당자에게 넘길게요.', out.raw());

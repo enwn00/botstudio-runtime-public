@@ -170,7 +170,7 @@ export const openapi = {
       Input: {
         description: 'type 으로 종류를 가른다',
         oneOf: [
-          { type: 'object', required: ['type', 'text'], properties: { type: { const: 'text' }, text: { ...text, maxLength: 500 } } },
+          { type: 'object', required: ['type', 'text'], properties: { type: { const: 'text' }, text: { ...text, maxLength: 500 }, values: { type: 'object', additionalProperties: text, description: '열린 폼 칸에 친 지금 값(form 입력과 같은 모양). 「말로 보내기」가 켜진 폼을 「네 보내 주세요」 같은 말로 낼 때만 [확인]처럼 이 값으로 검사 · 제출하고, 그 밖에는 버린다. 없으면 서버가 아는 값으로 낸다' } } },
           { type: 'object', required: ['type', 'label'], properties: { type: { const: 'choice' }, label: text } },
           { type: 'object', required: ['type', 'values'], properties: { type: { const: 'form' }, values: { type: 'object', additionalProperties: text } } },
           { type: 'object', required: ['type'], properties: { type: { const: 'form_exit' } } },

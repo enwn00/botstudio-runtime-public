@@ -666,6 +666,8 @@ function resumePending(s: Session, quiet = false) {
 function abandon(s: Session) {
   s.stack = [];
   delete s.from;
+  // 시나리오를 시작한 말 — 첫 목록 전에 멈추면 남아, 나중에 같은 흐름에 다시 들어올 때 옛 말로 도구 조건 · 목록 줄을 고르게 된다
+  delete s.opener;
   const w = s.wait; if (!w) return;
   const m = s.msgs[w.m];
   if (m && (m.who === 'form' || m.who === 'list')) { m.done = true; m.abandoned = true; if (m.who === 'form') { m.closed = 'abandoned'; delete m.remote; delete m.lists; delete m.idv; } }
@@ -983,7 +985,13 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
   if (w.type === 'form' && submitAnswer(text)) {
     const m = s.msgs[w.m], n = m && !m.done ? formNodeOf(s, m) : undefined;
     if (n && formSpec(n.cfg).sayToSubmit) {
-      tr(s, '폼', `보내기 말 「${text}」 → 제출`);
+      const typed = typedForm.get(s);
+      if (typed) {
+        // 화면 칸의 지금 값 — [확인]을 누른 것과 같게 이 값으로 바꾼 뒤 검사한다
+        const keys = new Set(inputKeys(formSpec(n.cfg).fields));
+        m.values = Object.fromEntries(Object.entries(typed).filter(([k]) => keys.has(k)).map(([k, v]) => [k, String(v)]));
+      }
+      tr(s, '폼', `보내기 말 「${text}」 → 제출${typed ? ' · 화면 칸 값과 함께' : ''}`);
       await submitForm(s, w.m);
       if (s.wait?.type === 'form' && s.wait.m === w.m && !s.msgs[w.m].done) {
         say(s, 'bot', '아직 채우지 않았거나 확인이 필요한 칸이 있어요. 확인하고 보내 주세요.', { via: '말로 보내기 · 다시 확인' });
@@ -1023,6 +1031,13 @@ async function leaveStep(s: Session, w: StepWait, text: string): Promise<boolean
     // 「아니오」처럼 대답 표시 없이 거절을 뜻하는 보기 — 짧은 거절이면 그 보기를 고른다
     const out = options.find((o) => leaveAnswer(o.label) || closingLabel(o.label) || (shortAnswer(text) === 'no' && /^아니|^아뇨/.test(flat(o.label))));
     if (out) { tr(s, '보기', `그만두는 말 「${text}」 → 나가는 보기 ${out.label}`); await choose(s, out.label, true); return true; }
+  }
+  if (w.type === 'list' && edgeFrom(gOf(s, flowById(w.flow)!), w.node, '그만둠')) {
+    // 봇이 둔 「그만둠」 출구 — 하던 흐름 안에서 이어 간다(봇이 그 출구에서 자기 변수를 비운다). 모듈 자리(stack)는 그대로 둔다
+    tr(s, '목록', `그만두는 말 「${text}」 → 그만둠`);
+    const m = s.msgs[w.m];
+    if (m && m.who === 'list') { m.done = true; m.abandoned = true; }
+    s.wait = null; await follow(s, w.flow, w.node, '그만둠'); return true;
   }
   tr(s, w.type === 'list' ? '목록' : '보기', `그만두는 말 「${text}」 → 나가는 길이 없어 하던 단계를 멈춤`);
   abandon(s);
@@ -1293,7 +1308,20 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
   return true;
 }
 
-export async function userText(s: Session, raw: string) {
+// 말과 함께 온 화면 폼 칸의 지금 값(E-4b) — 「말로 보내기」로 낼 때만 쓴다. 대화 상태에는 넣지 않고 이번 말 동안만 든다
+const typedForm = new WeakMap<Session, Record<string, string>>();
+
+/**
+ * 고객의 말. formValues 는 열린 폼 칸에 친 지금 값(form 입력과 같은 모양)이다 — 말로 보내기가 켜진 폼을 「네 보내 주세요」로 낼 때
+ * [확인]처럼 이 값으로 검사 · 제출한다. 그 밖에는 버린다. 없으면(옛 화면) 엔진이 아는 값으로 낸다
+ */
+export async function userText(s: Session, raw: string, formValues?: Record<string, string>) {
+  if (!formValues) { await saidText(s, raw); return; }
+  typedForm.set(s, formValues);
+  try { await saidText(s, raw); } finally { typedForm.delete(s); }
+}
+
+async function saidText(s: Session, raw: string) {
   const text = String(raw).trim(); if (!text) return;
   say(s, 'me', echoMasked(text, curBot().entities));
   s.vars.sys_utterance = text;
@@ -2361,7 +2389,7 @@ const cellOf = (v: unknown): string => (typeof v === 'string' || typeof v === 'n
 function formListSpec(k: FormList): ListSpec {
   return {
     legacy: false, from: 'var', source: '', fields: k.fields.map((f) => ({ key: f.key, label: f.label, type: f.type })), rows: [], maps: k.maps,
-    layout: k.layout, cols: k.cols, max: k.max, html: k.html, css: k.css, title: '', emptyText: '', failText: '', failExit: false, elseExit: false,
+    layout: k.layout, cols: k.cols, max: k.max, html: k.html, css: k.css, title: '', emptyText: '', failText: '', failExit: false, elseExit: false, leaveExit: false,
     pick: 'next', saveTo: '', as: '', map: [], linkField: '', echo: false, echoField: k.label || k.value,
   };
 }

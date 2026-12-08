@@ -288,3 +288,49 @@ test('말로 보내기 — 켜 두면 칸이 다 찼을 때 「네 보내 주세
   await off.say('네 보내 주세요');
   assert.ok(!off.view().messages.some((m) => m.type === 'form' && m.done), '꺼져 있으면 보내지 않는다');
 });
+
+test('말로 보내기 — 말과 함께 온 화면 칸의 지금 값으로 검사 · 제출하고, 값이 없거나 꺼져 있으면 지금처럼(E-4b)', async () => {
+  const on = (sayToSubmit: boolean): Snapshot => {
+    const snap = formBot() as unknown as { flows: { id: string; graph: { nodes: { id: string; cfg: Record<string, unknown> }[] } }[] };
+    const form = snap.flows.find((f) => f.id === 'f_consult')!.graph.nodes.find((n) => n.id === 'mc')!;
+    form.cfg.fields = (form.cfg.fields as { key: string }[]).filter((f) => f.key !== 'phone');
+    form.cfg.sayToSubmit = sayToSubmit;
+    return snap as unknown as Snapshot;
+  };
+  const go = async (snap: Snapshot) => {
+    const { app, store } = await serve(snap);
+    const t = await talk(app);
+    await t.say('광고 대행 상담'); await t.choose('국내'); await t.choose('매출(구매)');
+    return Object.assign(t, { vars: async () => (await store.session(t.id))!.state.vars });
+  };
+  // 화면에서 월 예산 칸에 친 값(아직 [확인] 전)을 말과 함께 보낸다
+  const typed = await go(on(true));
+  await typed.send({ type: 'text', text: '네 보내 주세요', values: { industry: 'beauty', budget: '월 500만 원', nope: 'x' } });
+  const done = typed.view().messages.find((m) => m.type === 'form');
+  assert.ok(done?.type === 'form' && done.done, typed.raw());
+  const vars = await typed.vars();
+  assert.deepEqual([vars.industry, vars.budget, vars.nope], ['beauty', '월 500만 원', undefined], '화면 값으로 저장하고, 폼에 없는 칸은 버린다');
+  // 화면 값으로도 빈 칸이 있으면 지금처럼 다시 붙인다
+  const half = await go(on(true));
+  await half.send({ type: 'text', text: '네 보내 주세요', values: { industry: 'beauty', budget: '' } });
+  assert.ok(half.last().type === 'form' && !(half.last() as { done: boolean }).done, half.raw());
+  assert.ok(half.botTexts().includes('아직 채우지 않았거나 확인이 필요한 칸이 있어요. 확인하고 보내 주세요.'));
+  // 말로 보내기가 꺼져 있으면 값을 버리고 내지 않는다
+  const off = await go(on(false));
+  await off.send({ type: 'text', text: '네 보내 주세요', values: { industry: 'beauty', budget: '월 500만 원' } });
+  const kept = off.view().messages.find((m) => m.type === 'form');
+  assert.ok(kept?.type === 'form' && !kept.done, off.raw());
+  assert.deepEqual(kept.type === 'form' && kept.values, {}, '꺼져 있으면 화면 값을 저장하지 않는다');
+  // 보내기 말이 아니면 값을 버린다
+  const other = await go(on(true));
+  await other.send({ type: 'text', text: '뷰티 광고 대행 맡기고 싶어요', values: { industry: 'food', budget: '월 500만 원' } });
+  const f2 = other.view().messages.find((m) => m.type === 'form');
+  assert.deepEqual(f2?.type === 'form' && f2.values, { industry: 'beauty' }, other.raw());
+});
+
+test('말 입력의 values — 글자 값 묶음이 아니면 422', async () => {
+  const { app } = await serve(formBot());
+  const t = await talk(app);
+  const bad = await app.inject({ method: 'POST', url: `/v1/sessions/${t.id}/input`, payload: { type: 'text', text: '네', values: { a: 1 } } });
+  assert.equal(bad.statusCode, 422, bad.body);
+});
