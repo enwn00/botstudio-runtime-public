@@ -13,6 +13,7 @@ import { curBot, curKnowledge, type DocReply } from './context.ts';
 import { COMMON_SYNONYMS, nounIn, questionNouns } from '../knowledge/ground.ts';
 import { predicateWords, wordSource, type WordSource } from '../knowledge/text.ts';
 import type { Bot, Flow, GNode, Intent, Problem, VarInfo } from './types.ts';
+import { timed } from '../timing.ts';
 
 export const SYS_VARS: Omit<VarInfo, 'from'>[] = [
   { key: 'sys_utterance', label: '마지막 발화', type: 'text' },
@@ -638,7 +639,11 @@ const vocabs = new WeakMap<Bot, { source: WordSource; groups: string[][] }>();
 /** 슬롯으로 올리기 — 2위 인텐트와 이만큼 벌어져야 한다 */
 export const LIFT_GAP = 0.1;
 
-export async function classify(text: string, bot: Bot, { assist = false, docQuery, lift = false, docs = true }: { assist?: boolean; docQuery?: string; lift?: boolean; docs?: boolean } = {}): Promise<Classified> {
+type ClassifyOptions = { assist?: boolean; docQuery?: string; lift?: boolean; docs?: boolean };
+/** 발화 나누기 — 턴 단계 시간(timing.ts)에 classify 로 잰다(안에서 부른 임베딩 · 문서 찾기 · 인텐트 보조는 그 단계로) */
+export const classify = (text: string, bot: Bot, options: ClassifyOptions = {}): Promise<Classified> => timed('classify', () => classifyNow(text, bot, options));
+
+async function classifyNow(text: string, bot: Bot, { assist = false, docQuery, lift = false, docs = true }: ClassifyOptions): Promise<Classified> {
   const t = String(text).trim();
   if (!t) return { kind: 'none', conf: 0, near: '', label: '빈 발화', ents: [] };
   const ents = extractEntities(t, bot.entities);
