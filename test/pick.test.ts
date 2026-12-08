@@ -172,6 +172,15 @@ test('인사 메뉴에서 바로 기다리는 것은 지금처럼 새 문의다(
   assert.equal(t.botTexts().at(-1), '혹시 「예약 변경」을 도와드릴까요?', t.raw());
 });
 
+test('되묻기는 관리용 인텐트 이름 대신 시나리오의 고객용 이름을 보여 준다', async () => {
+  const snap = snapWith({ options: OPTS });
+  const named = { ...snap, flows: snap.flows.map((f: any) => f.graph.nodes.some((n: any) => n.type === 'start' && n.cfg.intent === '예약 변경') ? { ...f, customerName: '예약 바꾸기' } : f) } as unknown as Snapshot;
+  const { app } = await serve(named);
+  const t = await talk(app);
+  await t.say('시간 좀 바꿀 수 있을까요');
+  assert.equal(t.botTexts().at(-1), '혹시 「예약 바꾸기」를 도와드릴까요?', t.raw());
+});
+
 test('보기 칸 검사 — 동의어 개수 · 글자 수 · 겹침, 없는 엔터티 값 · 같은 값 두 번, 설명 길이, 대답 표시', async () => {
   const { choiceCfgErrors } = await import('../src/engine/rules.ts');
   const ents = fixture().entities;

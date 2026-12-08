@@ -1551,7 +1551,9 @@ async function saidText(s: Session, raw: string) {
     }
   }
   if (c.kind === 'intent' && c.band === 'ask') {
-    say(s, 'bot', `혹시 「${c.intent}」${eulreul(c.intent)} 도와드릴까요?`, { via: `되물음 · 확신도 ${c.conf.toFixed(2)}`, replies: CONFIRM_REPLIES });
+    // 고객에게는 관리용 인텐트 이름 대신 시나리오의 고객용 이름을 보여 준다(「주문 문제 도움」을 도와드릴까요 → 「주문 확인」을 도와드릴까요)
+    const asked = c.flow ? shownName(c.flow) : c.intent;
+    say(s, 'bot', `혹시 「${asked}」${eulreul(asked)} 도와드릴까요?`, { via: `되물음 · 확신도 ${c.conf.toFixed(2)}`, replies: CONFIRM_REPLIES });
     s.wait = { type: 'confirm', intent: c.intent, text, m: s.msgs.length - 1 }; return;
   }
   // 하던 시나리오와 같은 시나리오의 말이면 슬롯은 아래(같은 시나리오 처리)에서 채운다 — 하던 조건을 말없이 덮어쓰지 않게
