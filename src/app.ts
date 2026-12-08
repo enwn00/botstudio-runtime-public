@@ -1,7 +1,7 @@
 // HTTP 경로. 바깥(챗봇 페이지)에 여는 대화 API 와, 설계 서비스만 부르는 내부 API 를 한 앱에 둔다.
 // 계약은 botstudio-docker/docs/설계_MSA_전환.md 의 계약 1(공개 스냅샷) · 계약 2(대화 API)다.
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { verifyCustomerToken } from './customer-token.ts';
 import { setToolSecretKey } from './engine/tool-secret.ts';
 import { apply, classifyTexts, handedOff, idvTxOf, NotApplicable, previewNode, start, startPreview, statsOf, summarize, view, type Input } from './conversation.ts';
@@ -9,7 +9,9 @@ import { sampleHttp, withBot, toolHttp } from './engine/context.ts';
 import { apiToolOf, mapOutputs, partById, requestTool } from './engine/catalog.ts';
 import { FORM_LIMITS, formSpec } from './engine/form.ts';
 import type { GNode } from './engine/types.ts';
-import { newResumeToken, resumeKey, resumeMatches } from './engine/context.ts';
+import { browserKey, newResumeToken, resumeKey } from './engine/context.ts';
+import { idvUrl } from './engine/engine.ts';
+import { REAUTH, addTabToken, browserOpen, browserUntil, dropBrowser, finished, reauthCheck, reauthIdvStart, reauthIdvStatus, reauthSend, resumeSettingOf, tabMatches, type ResumeSetting } from './resume-browser.ts';
 import { CODE_DELIVERY, CODE_TTL_MS, IDV_TTL_MS, idvMock, setHashKey, setIdvProvider, setToolHosts } from './engine/context.ts';
 import { IDV_PAGE_TEXT, IdvTxTable, idvPage, idvPageHeaders, newNonce } from './idv-mock.ts';
 import type { Bot } from './engine/types.ts';
@@ -27,7 +29,7 @@ import { buildStats, parseRange, STATS_IDLE_MIN } from './stats.ts';
 import { botTestSeed, contextOf, turnOf } from './bot-test.ts';
 import { RateLimiter, type RateLimitOptions } from './rate-limit.ts';
 import { knowledgeOf as snapshotKnowledge, snapshotErrors, toBot, type Snapshot } from './snapshot.ts';
-import { Conflict, type Store } from './store/store.ts';
+import { Conflict, type SessionRecord, type Store } from './store/store.ts';
 import { readTurn, statusOf, turnRoute, TurnMetrics, type TurnLog } from './turn-log.ts';
 import { StageTimer, withTimer } from './timing.ts';
 import { IMPORT_LIMITS, ImportError, importPdf, importUrl } from './knowledge/import.ts';
@@ -101,6 +103,14 @@ const MAX_STATS_DAYS = 90;
 /** 릴리스 · 미리보기 스냅샷의 최대 크기 — 지식 문서 조각이 실린다 */
 const RELEASE_BODY_LIMIT = 20 * 1024 * 1024;
 const INPUT_TYPES = 'text · choice · form · form_step · form_exit · form_options · form_address · send_code · check_code · pick · form_pick · idv_start · idv_status';
+
+/** 브라우저 이어 보기 토큰을 새로 만든다(CH-1) — 원문은 응답에만, 상태에는 HMAC 과 지금을 마지막 입력 시각으로 */
+function newBrowserToken(state: Session): string {
+  const token = newResumeToken();
+  state.resumeB = browserKey(token);
+  state.inputAt = Date.now();
+  return token;
+}
 
 const fail = (reply: FastifyReply, status: number, message: string, errors?: string[]) => reply.code(status).send({ message, ...(errors ? { errors } : {}) });
 
@@ -810,22 +820,75 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       // 이어 보기 토큰 — 원문은 이 응답에만 싣고, 대화 상태에는 HMAC 만 둔다
       const resumeToken = newResumeToken();
       record.state.resume = resumeKey(resumeToken);
+      // 「이 브라우저에서 이어 보기」 봇이면 브라우저 토큰도(CH-1) — 탭 토큰과 따로, 상태에는 HMAC 만
+      const setting = resumeSettingOf(snapshot.skin);
+      const browserToken = setting.scope === 'browser' ? newBrowserToken(record.state) : '';
       await store.createSession(record);
       const shown = view(bot, record.state);
       noteTurn(request, snapshot.botId, record.state, 0, 0, shown, null, { session: record.id, release: record.release });
       // 알림은 기다리지 않는다(notify.ts) — 고객 주소는 같은 사람의 다시 시작을 가려내는 데만 쓴다
       notifier.sessionStarted({ botId: snapshot.botId, botName: snapshot.name, sessionId: record.id, visitor: request.ip });
       if (shown.handoff) notifier.handedOff({ botId: snapshot.botId, botName: snapshot.name, sessionId: record.id });
-      return reply.code(201).send({ sessionId: record.id, release: record.release, resumeToken, ...shown });
+      return reply.code(201).send({ sessionId: record.id, release: record.release, resumeToken, ...(browserToken ? { browserToken, browserUntil: browserUntil(record.state, setting, resumeHours) } : {}), ...shown });
     });
 
+    /* ── 브라우저 이어 보기(CH-1): 봇이 「이 브라우저에서 이어 보기」일 때 localStorage 의 브라우저 토큰(X-Browser-Token)으로 연다 ── */
+    const GONE = '대화를 찾을 수 없어요. 새로 시작해 주세요.';
+    const headerOf = (request: FastifyRequest, name: string) => { const h = request.headers[name]; return typeof h === 'string' && h.length <= 100 ? h : ''; };
+    // 고객 식별값(⑤) — 대화에 있으면 같은 고객의 토큰이어야 하고, 대화에 없는데 토큰이 오면 다른 고객으로 본다. 서명 비밀이 없으면 대화에도 없으므로 보지 않는다
+    const sameCustomer = (request: FastifyRequest, state: Session, botId: string) => {
+      if (!customerTokenSecret) return true;
+      const header = request.headers['x-customer-token'];
+      const had = typeof state.vars.sys_customer_id === 'string' ? state.vars.sys_customer_id : '';
+      if (header === undefined) return !had;
+      const checked = verifyCustomerToken(header, customerTokenSecret, botId);
+      return checked.ok && !!had && checked.id === had;
+    };
+    type Opened = { record: SessionRecord; setting: ResumeSetting; snapshot: Snapshot };
+    // 브라우저 토큰 확인 ①~⑤ — 하나라도 어긋나면 null(화면에는 어느 것인지 알리지 않고 같은 404)
+    const openBrowser = async (request: FastifyRequest<{ Params: { sessionId: string } }>): Promise<Opened | null> => {
+      const token = headerOf(request, 'x-browser-token');
+      const record = token ? await store.session(request.params.sessionId) : null;
+      if (!record) return null;
+      const current = await store.currentRelease(record.botId);
+      const setting = current ? resumeSettingOf(current.skin) : null;
+      if (!browserOpen(record.state, token, setting, resumeHours, record.updatedAt ?? record.createdAt ?? 0, handedOff(record.state))) return null;
+      if (!sameCustomer(request, record.state, record.botId)) return null;
+      const snapshot = await store.release(record.botId, record.release);
+      return snapshot ? { record, setting: setting!, snapshot } : null;
+    };
+    // 열린 대화를 바꾸고 저장한다 — 같은 대화의 입력과 겹치면 새로 읽어 다시(세 번까지). change 가 undefined 를 돌려주면 저장하지 않는다
+    const changeBrowser = async <T>(request: FastifyRequest<{ Params: { sessionId: string } }>, change: (o: Opened) => T | undefined): Promise<{ opened: Opened; out: T | undefined } | null | 'busy'> => {
+      for (let i = 0; i < 3; i++) {
+        const opened = await openBrowser(request);
+        if (!opened) return null;
+        const out = change(opened);
+        if (out === undefined) return { opened, out };
+        try { await store.saveSession(opened.record); return { opened, out }; } catch (error) { if (!(error instanceof Conflict)) throw error; }
+      }
+      return 'busy';
+    };
+    const BUSY = '앞의 입력을 아직 처리하고 있어요. 잠시 뒤 다시 해 주세요.';
+    // 이어 받은 대화 — 지난 말(탭 토큰 길과 같은 모양) + 이 탭의 새 탭 토큰 + 만료 시각
+    const resumedInBrowser = ({ record, setting, snapshot }: Opened, resumeToken: string) => ({
+      sessionId: record.id, release: record.release, resumeToken, browserUntil: browserUntil(record.state, setting, resumeHours), ...view(botOf(snapshot), record.state, { history: true }),
+    });
+    const reauthOf = (state: Session) => ({ kind: state.verified!.kind, ...(state.verified!.kind === 'phone' && state.verified!.hint ? { hint: state.verified!.hint } : {}) });
+
     // 새로 고쳐도 대화 이어짐 — 이어 보기 토큰(X-Resume-Token)이 맞을 때만 지난 말을 돌려준다. 틀림 · 없음 · 오래됨은 모두 같은 404
+    // 탭 토큰 없이 브라우저 토큰(X-Browser-Token)만 오면 브라우저 이어 보기 — 인증한 대화면 지난 말 대신 다시 인증 요청(⑦)
     v1.get<{ Params: { sessionId: string } }>('/sessions/:sessionId', async (request, reply) => {
-      const gone = () => fail(reply, 404, '대화를 찾을 수 없어요. 새로 시작해 주세요.');
-      const header = request.headers['x-resume-token'];
-      const token = typeof header === 'string' && header.length <= 100 ? header : '';
+      const gone = () => fail(reply, 404, GONE);
+      if (request.headers['x-resume-token'] === undefined && request.headers['x-browser-token'] !== undefined) {
+        const done = await changeBrowser(request, ({ record }) => (record.state.verified ? undefined : addTabToken(record.state)));
+        if (done === 'busy') return fail(reply, 409, BUSY);
+        if (!done) return gone();
+        if (done.out === undefined) return { sessionId: done.opened.record.id, reauth: reauthOf(done.opened.record.state) };
+        return resumedInBrowser(done.opened, done.out);
+      }
+      const token = headerOf(request, 'x-resume-token');
       const record = await store.session(request.params.sessionId);
-      if (!record || !resumeMatches(token, record.state.resume)) return gone();
+      if (!record || !tabMatches(token, record.state)) return gone();
       const at = record.updatedAt ?? record.createdAt ?? 0;
       if (Date.now() - at > resumeHours * 3_600_000) return gone();
       const snapshot = await store.release(record.botId, record.release);
@@ -846,6 +909,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const traceFrom = record.state.trace.length, msgsFrom = view(bot, record.state).messages.length;
       const answered = record.state.wait?.type ?? null;
       takeRanNodes(record.state); // 앞 턴이 실패(409)로 끝나 남은 것이 있으면 버린다
+      if (record.state.resumeB) record.state.inputAt = Date.now(); // 브라우저 이어 보기의 N시간은 마지막 입력부터
       try {
         await timedTurn(request, () => apply(bot, record.state, input, knowledgeOf(snapshot, record.state)));
         await store.saveSession(record);
@@ -857,7 +921,65 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       const shown = view(bot, record.state);
       noteTurn(request, record.botId, record.state, traceFrom, msgsFrom, shown, answered);
       if (shown.handoff && !wasHandedOff) notifier.handedOff({ botId: record.botId, botName: snapshot.name, sessionId: record.id });
+      // 브라우저 이어 보기 — 새 만료 시각. 봇이 「탭마다」로 바뀌었거나 대화가 끝났으면 싣지 않는다(화면은 기록을 지운다)
+      if (record.state.resumeB && !finished(record.state, shown.handoff)) {
+        const current = await store.currentRelease(record.botId);
+        const setting = current ? resumeSettingOf(current.skin) : null;
+        if (setting?.scope === 'browser') return { ...shown, browserUntil: browserUntil(record.state, setting, resumeHours) };
+      }
       return shown;
+    });
+
+    // 다시 인증(API-11) — 인증한 대화를 브라우저 토큰으로 열 때. 휴대폰은 처음 인증한 번호로만, 본인인증은 흉내 창을 한 번 더
+    v1.post<{ Params: { sessionId: string } }>('/sessions/:sessionId/reauth', async (request, reply) => {
+      const body = (typeof request.body === 'object' && request.body !== null ? request.body : {}) as Record<string, unknown>;
+      const type = body.type;
+      if (type !== 'send' && type !== 'check' && type !== 'idv' && type !== 'idv_status') return fail(reply, 422, 'type 은 send · check · idv · idv_status 가운데 하나여야 합니다.');
+      const code = typeof body.code === 'string' && body.code.length <= 10 ? body.code : null;
+      if (type === 'check' && code === null) return fail(reply, 422, 'code 에 받은 인증번호를 넣어 주세요.');
+      if (type === 'idv' && !idvMock()) return fail(reply, 409, '지금은 본인인증을 다시 할 수 없어요. 새 대화를 시작해 주세요.');
+      type Out = ReturnType<typeof reauthSend> | ReturnType<typeof reauthIdvStatus> | ReturnType<typeof reauthIdvStart> | 'none';
+      const done = await changeBrowser<Out>(request, ({ record }) => {
+        const state = record.state;
+        if (!state.verified) return 'none';
+        if (type === 'send') return reauthSend(state);
+        if (type === 'check') return reauthCheck(state, code!);
+        if (type === 'idv') return reauthIdvStart(state);
+        return reauthIdvStatus(state, body.closed === true);
+      });
+      if (done === 'busy') return fail(reply, 409, BUSY);
+      if (!done) return fail(reply, 404, GONE);
+      const { opened } = done, out = done.out!, state = opened.record.state;
+      if (out === 'none') return fail(reply, 409, '다시 인증할 대화가 아니에요. 대화를 다시 불러와 주세요.');
+      const left = Math.max(0, REAUTH.tries - (state.reauth?.tries ?? 0));
+      if ('tx' in out && out.ok) {
+        idvTxs.put(out.tx, 'live', opened.record.id);
+        return { sessionId: opened.record.id, reauth: { kind: 'idv', state: 'open', url: idvUrl(out.tx), left } };
+      }
+      if (!out.ok && out.status === 200) return { sessionId: opened.record.id, reauth: { kind: 'idv', state: out.state, ...(out.tx ? { url: idvUrl(out.tx) } : {}), left } };
+      if (!out.ok) return reply.code(out.status).send({ message: out.error, ...('left' in out && out.left !== undefined ? { left: out.left } : {}) });
+      if (type === 'send') {
+        const r = state.reauth!;
+        return { sessionId: opened.record.id, reauth: { ...reauthOf(state), sent: true, until: new Date(r.until!).toISOString(), left, ...(r.shown ? { testCode: r.shown } : {}) } };
+      }
+      // 통과 — 이 탭에 새 탭 토큰을 주고 지난 말을 돌려준다(새 토큰은 저장해야 하므로 한 번 더 저장)
+      const again = await changeBrowser(request, ({ record }) => addTabToken(record.state));
+      if (again === 'busy') return fail(reply, 409, BUSY);
+      if (!again) return fail(reply, 404, GONE);
+      return resumedInBrowser(again.opened, again.out!);
+    });
+
+    // 이 브라우저 이어 보기 끊기(API-12) — 「새 대화 시작」 · 「처음으로」로 떠날 때. 대화 자체는 지우지 않는다(대화 기록 · 통계에 남음)
+    v1.delete<{ Params: { sessionId: string } }>('/sessions/:sessionId/browser', async (request, reply) => {
+      const token = headerOf(request, 'x-resume-token');
+      for (let i = 0; i < 3; i++) {
+        const record = token ? await store.session(request.params.sessionId) : null;
+        if (!record || !tabMatches(token, record.state)) return fail(reply, 404, GONE);
+        if (!record.state.resumeB && !record.state.reauth) return reply.code(204).send();
+        dropBrowser(record.state);
+        try { await store.saveSession(record); return reply.code(204).send(); } catch (error) { if (!(error instanceof Conflict)) throw error; }
+      }
+      return fail(reply, 409, BUSY);
     });
   }, { prefix: '/v1' });
 

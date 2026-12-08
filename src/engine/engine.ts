@@ -143,6 +143,16 @@ export interface Session {
    * 도구 입력을 만들 때만 푼다. 대화당 VAULT_MAX 개, 오래된 것부터 버린다. 대화가 끝나면 지운다. 화면 · 실행 기록 · 로그에는 싣지 않는다
    */
   vault?: [string, string][];
+  /** 브라우저 토큰으로 이어 받은 탭에 새로 준 탭 토큰의 HMAC(오래된 것부터 버림, CH-1) — 처음 탭의 resume 은 그대로 둔다 */
+  resumeTabs?: string[];
+  /** 브라우저 이어 보기 토큰의 HMAC(CH-1) — 봇이 「이 브라우저에서 이어 보기」일 때만. 지우면 그 브라우저 토큰은 못 쓴다 */
+  resumeB?: string;
+  /** 마지막 고객 입력 시각(ms) — 브라우저 이어 보기의 N시간을 이것으로 센다(이어 받기 · 다시 인증은 세지 않음). resumeB 가 있는 대화에만 */
+  inputAt?: number;
+  /** 인증한 대화(ENG-74) — 마지막 인증의 종류 · 항목 · 시각, 번호의 대조 값(to)과 가린 번호(hint)만. 브라우저 토큰으로 열면 다시 인증한다 */
+  verified?: { at: number; kind: 'phone' | 'idv'; key: string; to?: string; hint?: string };
+  /** 다시 인증 중(API-11) — 틀린 횟수 · 받은 횟수, 인증번호의 대조 값 · 만료 · 화면용 원문(시험 방식), 흉내 본인인증 거래 */
+  reauth?: { tries: number; sends?: number; code?: string; until?: number; at?: number; shown?: string; idv?: IdvState };
   id: 'test' | 'phone';
   msgs: Msg[];
   vars: Record<string, unknown>;
@@ -2582,7 +2592,9 @@ export async function checkCode(s: Session, mi: number, key: string, code: strin
     m.errors![key] = '인증번호가 만료됐어요. 다시 받아 주세요.'; tr(s, '인증', '만료'); return;
   }
   if (codeMatches(vs.to, String(code).trim(), vs.code)) {
-    vs.ok = true; delete vs.code; delete vs.shown; delete vs.until; delete m.errors![key]; tr(s, '인증', '확인 완료'); return;
+    vs.ok = true; delete vs.code; delete vs.shown; delete vs.until; delete m.errors![key]; tr(s, '인증', '확인 완료');
+    s.verified = { at: Date.now(), kind: 'phone', key, to: vs.to, hint: maskPhone(m.values?.[key] ?? '') };
+    return;
   }
   vs.tries = (vs.tries || 0) + 1;
   if (vs.tries >= f.verify.tries) { delete vs.code; delete vs.shown; delete vs.until; closeForm(m, 'verify_fail'); s.wait = null; tr(s, '인증', `${f.verify.tries}회 실패`); await follow(s, m.flow!, m.node!, '인증 3회 실패'); }
@@ -2855,6 +2867,7 @@ export const idvUrl = (tx: string): string => `/v1/idv/mock/${tx}?t=${idvUrlToke
 
 /** 흉내 창의 거래가 이 대화에서 기다리는 폼의 것인지 — 기다리는 폼(되묻는 중이면 그 앞의 폼)의 본인인증 항목만 본다 */
 function idvOf(s: Session, tx: string): IdvState | undefined {
+  if (s.reauth?.idv?.tx === tx) return s.reauth.idv;
   const w = s.wait?.type === 'confirm' ? s.wait.from : s.wait;
   if (!w || w.type !== 'form') return undefined;
   return Object.values(s.msgs[w.m]?.idv ?? {}).find((e) => e.tx === tx);
@@ -2879,8 +2892,13 @@ export function idvFinish(s: Session, tx: string, token: string, pick: number | 
   if (c !== 'ok') return c;
   const e = idvOf(s, tx)!;
   const p = pick === null ? undefined : IDV_PEOPLE[pick];
+  // 다시 인증(API-11) — 처음 인증한 사람(번호의 대조 값)과 같아야 완료. 결과 값은 남기지 않는다
+  // 실행 기록 한 줄은 흉내 창 경로가 상태를 저장하는 신호이기도 하다(app.ts withIdv)
+  if (s.reauth?.idv === e) { e.state = p && phoneKey(digitsOf(p.phone)) === s.verified?.to ? 'done' : 'fail'; tr(s, '다시 인증', '본인인증 창 결과 받음'); return 'ok'; }
   if (!p) { e.state = 'fail'; tr(s, '본인인증', '실패'); return 'ok'; }
   e.state = 'done';
+  const key = Object.entries(s.msgs.find((m) => Object.values(m.idv ?? {}).includes(e))?.idv ?? {}).find(([, v]) => v === e)?.[0] ?? '';
+  s.verified = { at: Date.now(), kind: 'idv', key, to: phoneKey(digitsOf(p.phone)) };
   e.result = { name: maskAs('name', p.name), phone: maskPhone(p.phone), birth: maskAs('birth', p.birth) };
   tr(s, '본인인증', '완료');
   return 'ok';
