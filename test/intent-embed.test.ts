@@ -139,3 +139,38 @@ test('분류 — 봇이 모르는 낱말이 대부분인 말(영화 예매 취�
   const known = await withBot(bot, () => classify('결제한 거 좀 취소해야 될 것 같아요', bot, { assist: true }), knowledge);
   assert.ok(known.kind === 'intent' && known.band === 'ok', '아는 낱말이면 예전처럼 임베딩 확신');
 });
+
+/* ── 슬롯 낱말을 말한 평서문 — 문서보다 시나리오가 먼저 ── */
+import { asksInfo, slotStatementIntent } from '../src/engine/rules.ts';
+import { extractEntities } from '../src/engine/nlu.ts';
+
+test('묻는 말 가리기 — 물음꼴 · 알려 달라는 낱말은 묻는 말, 「안 돼요」로 끝나면 알리는 말', () => {
+  for (const q of ['환불 규정이 어떻게 돼요?', '취소 방법 알려 주세요', '환불은 며칠 걸려요', '현장결제도 취소되나요', '쿠폰 있어요']) assert.equal(asksInfo(q), true, q);
+  for (const s of ['카드 결제가 두 번 찍혔어요', '쿠폰 적용이 안 돼요', '콜라를 안 줬어요.', '면이 다 불어서 왔어요']) assert.equal(asksInfo(s), false, s);
+});
+
+test('슬롯 낱말을 말한 평서문 — 그 슬롯을 받는 시나리오 인텐트가 하나뿐이면 문서 찾기 전에 바로 시작한다', async () => {
+  const snapshot = fixture();
+  const bot = toBot(snapshot);
+  // 회의실 종류(room_type)는 「회의실 예약」만 슬롯으로 받고, 지점(branch)은 두 시나리오가 함께 받는다
+  const it = bot.intents.find((x) => x.name === '회의실 예약')!;
+  const word = bot.entities.find((e) => e.id === 'room_type')!.values[0].value;
+  const branch = bot.entities.find((e) => e.id === 'branch')!.values[0].value;
+  // 슬롯을 받는 시나리오가 둘이면 고르지 않는다
+  assert.equal(slotStatementIntent(`${branch} 쪽이 영 엉망이었습니다`, bot, extractEntities(`${branch} 쪽이 영 엉망이었습니다`, bot.entities)), undefined);
+  const said = `${word} 쪽이 영 엉망이었습니다`;
+  assert.equal(slotStatementIntent(said, bot, extractEntities(said, bot.entities))?.name, it.name);
+  // 묻는 말이면 올리지 않는다
+  const asked = `${word} 규정이 어떻게 돼요?`;
+  assert.equal(slotStatementIntent(asked, bot, extractEntities(asked, bot.entities)), undefined);
+  // 문서가 답할 수 있어도 평서문은 인텐트로 — find 가 불리지 않는다
+  let finds = 0;
+  const knowledge: Knowledge = { find: async () => { finds++; return { reply: { label: '문서', source: '문서', answer: '답', score: 0.9 } as never, notes: [], limited: undefined, covered: true }; } } as unknown as Knowledge;
+  const c = await withBot(bot, () => classify(said, bot, { lift: true }), knowledge);
+  assert.equal(c.kind, 'intent', c.label);
+  assert.match(c.label, /슬롯 낱말을 말한 평서문/);
+  assert.equal(finds, 0);
+  // 시나리오 중간(lift 없음)에는 예전 순서 그대로 — 문서가 먼저
+  const mid = await withBot(bot, () => classify(said, bot, {}), knowledge);
+  assert.equal(mid.kind, 'doc', mid.label);
+});
