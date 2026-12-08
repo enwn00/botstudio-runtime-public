@@ -1328,6 +1328,8 @@ async function saidText(s: Session, raw: string) {
   delete s.vars.sys_doc_query; // 지난 입력에서 다시 쓴 검색어는 버린다
   const bot = curBot();
   let w = s.wait;
+  // 흐름 전환 확인에 답 대신 한 물음(「○○ 마진 얼마야?」) — 목록 항목 이름이 들어 있어도 고르지 않고 질문으로 본다(E-1c)
+  let askedOverSwitch = false;
   if (w && w.type === 'confirm' && w.pick && w.from) {
     // 보기 되묻기에 대한 답 — 맞다 · 후보 보기 → 그 보기, 아니다 → 보기 전체 다시. 다른 말이면 버튼 대기로 돌아가 처음부터 다시 본다
     const from = w.from, pick = w.pick, first = w.text;
@@ -1357,6 +1359,7 @@ async function saidText(s: Session, raw: string) {
     if (answer === 'no') { tr(s, '되물음', '하던 것을 이어 감'); resumePending(s); return; }
     tr(s, '되물음', '답 대신 다른 말을 함 → 하던 단계에서 다시 봄');
     w = from;
+    askedOverSwitch = from.type === 'list' && isQuestion(text);
   } else if (w && w.type === 'confirm') {
     const answer = confirmAnswer(text);
     if (answer) { await answerConfirm(s, bot, w, answer === 'yes'); return; }
@@ -1364,7 +1367,8 @@ async function saidText(s: Session, raw: string) {
     s.wait = null; w = null;
   }
   // 버튼 · 목록을 기다리는 중이면 먼저 규칙으로 고른다(다듬기 · 정확 일치 · 동의어 · 엔터티 · 대답 말 · 순서 말). 짧은 대답은 문서로 보내지 않는다
-  if (w && await pickByRule(s, bot, w, text)) return;
+  if (w && !askedOverSwitch && await pickByRule(s, bot, w, text)) return;
+  if (askedOverSwitch) tr(s, '목록', '전환 확인 중 물음꼴 → 항목 고르기 대신 질문으로 봄');
   // 제안만(4-9) — 규칙으로 못 고르면 유사도 바로 고르기 구간만 보고(보기 되묻기 없음), 아니면 기다림을 버리고 새 문의로
   if (w && w.type === 'choice' && isSuggest(s, w)) {
     if (!isQuestion(text)) {

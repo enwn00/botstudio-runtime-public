@@ -112,3 +112,34 @@ test('고객용 이름이 있으면 넘어갈지 묻는 말에 그 이름을, �
   await t.say('회의실 예약하고 싶어요');
   assert.deepEqual(ASK.exec(t.botTexts().at(-1)!)?.slice(1, 3), ['예약 변경', '회의실 잡기'], '빈 고객용 이름은 시나리오 이름으로');
 });
+
+/** 「회의실 예약」 첫 단계를 지점 목록으로 바꾼 봇 — 목록 대기 중 다른 시나리오의 말로 전환 확인을 띄운다 */
+function listFirst() {
+  const snap = fixture() as unknown as { flows: { name: string; graph: { nodes: { id: string; type: string }[]; edges: { id: string; from: string; port: string; to: string }[] } }[] };
+  const g = snap.flows.find((f) => f.name === '회의실 예약')!.graph;
+  const start = g.nodes.find((n) => n.type === 'start')!;
+  const first = g.edges.find((x) => x.from === start.id)!;
+  g.nodes.push({ id: 'zl', type: 'list', title: '지점', cfg: { from: 'manual', fields: [{ key: 'name', label: '지점', type: 'text' }], rows: [{ name: '강남점' }, { name: '판교점' }], layout: 'vertical', cols: 2, max: 0, html: '<b>{name}</b>', css: '', title: '지점을 골라 주세요', pick: 'next' } } as never);
+  g.edges.push({ id: 'zl1', from: 'zl', port: '고름', to: first.to });
+  first.to = 'zl';
+  return snap as unknown as ReturnType<typeof fixture>;
+}
+
+test('전환 확인 중 물음꼴은 목록 항목 이름이 들어 있어도 고르지 않고 질문으로 본다(E-1c)', async () => {
+  const { app } = await serve(listFirst());
+  const t = await talk(app);
+  await t.say('회의실 예약하고 싶어요');
+  assert.equal(t.view().wait?.type, 'list', t.raw());
+  await t.say('예약 변경할게요');
+  assert.equal(t.view().wait?.type, 'confirm', t.raw());
+  await t.say('강남점 회의실 요금은 얼마예요?');
+  const list = t.view().messages.find((m) => m.type === 'list') as { chosen?: number | null } | undefined;
+  assert.equal(list?.chosen ?? null, null, `물음꼴로는 고르지 않는다 ${t.raw()}`);
+  // 물음꼴이 아니면 지금처럼 항목 이름으로 고른다
+  const p = await talk(app);
+  await p.say('회의실 예약하고 싶어요');
+  await p.say('예약 변경할게요');
+  await p.say('강남점이요');
+  const picked = p.view().messages.find((m) => m.type === 'list') as { chosen?: number | null } | undefined;
+  assert.equal(picked?.chosen, 0, p.raw());
+});
