@@ -98,6 +98,8 @@ const schemaSteps = (t: Tables): Step[] => [
 
 /** 흐름 사건 표를 만든 단계(1부터) — 그 단계를 실행한 때부터 사건이 남는다 */
 const EVENTS_STEP = 10;
+/** 고른 id 로 대화를 읽을 때 한 번에 읽는 수 */
+const READ_BATCH = 200;
 /** 요약을 채울 때 한 번에 읽는 대화 수 */
 const BACKFILL_BATCH = 200;
 
@@ -173,7 +175,11 @@ export class MysqlStore implements Store {
   }
 
   async currentRelease(botId: string): Promise<Snapshot | null> {
-    const [rows] = await this.pool.execute<RowDataPacket[]>(`SELECT snapshot FROM ${this.t.releases} WHERE bot_id = ? ORDER BY release_no DESC LIMIT 1`, [botId]);
+    // 번호만으로 가장 큰 것을 찾고 그 한 줄의 스냅샷만 읽는다 — 큰 스냅샷(JSON)을 든 채 정렬하는 일이 없게(아래 currentReleases 와 같은 까닭)
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT snapshot FROM ${this.t.releases} WHERE bot_id = ? AND release_no = (SELECT MAX(release_no) FROM ${this.t.releases} WHERE bot_id = ?)`,
+      [botId, botId],
+    );
     return rows.length ? (rows[0].snapshot as Snapshot) : null;
   }
 
@@ -327,13 +333,23 @@ export class MysqlStore implements Store {
   async recentSessions(botId: string, limit: number, sinceMs = 0): Promise<SessionRecord[]> {
     // 채팅창을 열기만 하고 아무 말도 하지 않은 세션(메시지 0개)은 뺀다.
     // 그린 결과(rich)는 읽지 않는다 — 목록 · 통계는 메시지의 종류 · 글과 실행 기록만 본다(대화마다 수십 KB 가 될 수 있다)
-    const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT ${SESSION_COLUMNS} FROM ${this.t.sessions}
-       WHERE bot_id = ? AND JSON_LENGTH(state, '$.msgs') > 0 AND updated_at >= FROM_UNIXTIME(?)
-       ORDER BY updated_at DESC, id LIMIT ?`,
+    // 정렬은 id · 시각만 들고 한다 — 대화 상태(JSON)는 조건에만 써도 정렬에 딸려 들어가 「Out of sort memory」가 난다.
+    // 그래서 조건은 안쪽에서 먼저 거르고(NO_MERGE 로 합치지 않게), 상태는 고른 id 로 따로 읽어 순서를 다시 맞춘다
+    const [picked] = await this.pool.query<RowDataPacket[]>(
+      `SELECT /*+ NO_MERGE(x) */ x.id FROM (
+         SELECT id, updated_at FROM ${this.t.sessions}
+         WHERE bot_id = ? AND JSON_LENGTH(state, '$.msgs') > 0 AND updated_at >= FROM_UNIXTIME(?)
+       ) x ORDER BY x.updated_at DESC, x.id LIMIT ?`,
       [botId, Math.max(0, Math.floor(sinceMs / 1000)), Math.max(1, Math.floor(limit))],
     );
-    return rows.map(toSessionRecord);
+    const ids = picked.map((row) => String(row.id));
+    const byId = new Map<string, SessionRecord>();
+    for (let i = 0; i < ids.length; i += READ_BATCH) {
+      const [rows] = await this.pool.query<RowDataPacket[]>(`SELECT ${SESSION_COLUMNS} FROM ${this.t.sessions} WHERE id IN (?)`, [ids.slice(i, i + READ_BATCH)]);
+      for (const row of rows) byId.set(String(row.id), toSessionRecord(row));
+    }
+    // 그 사이 지워진 대화는 건너뛴다
+    return ids.flatMap((id) => byId.get(id) ?? []);
   }
 
   async saveSession(record: SessionRecord): Promise<void> {
@@ -422,10 +438,13 @@ export class MysqlStore implements Store {
     const [rows] = await this.pool.query<RowDataPacket[]>(
       `SELECT id, bot_id, status, JSON_UNQUOTE(JSON_EXTRACT(state, '$.prompt')) AS prompt, JSON_UNQUOTE(JSON_EXTRACT(state, '$.waitingFor')) AS waiting_for,
          JSON_UNQUOTE(JSON_EXTRACT(state, '$.phase')) AS phase, JSON_TYPE(JSON_EXTRACT(state, '$.report')) = 'OBJECT' AS has_report,
-         UNIX_TIMESTAMP(created_at) AS created, UNIX_TIMESTAMP(updated_at) AS updated FROM ${this.t.aiRuns}
-       WHERE bot_id = ? ORDER BY updated_at DESC, id LIMIT ?`,
+         UNIX_TIMESTAMP(created_at) AS created, UNIX_TIMESTAMP(updated_at) AS updated
+       FROM (SELECT id AS picked FROM ${this.t.aiRuns} WHERE bot_id = ? ORDER BY updated_at DESC, id LIMIT ?) p
+       JOIN ${this.t.aiRuns} r ON r.id = p.picked`,
       [botId, Math.max(1, Math.floor(limit))],
     );
+    // 정렬은 안쪽에서 id 만 들고 한다(실행 상태 JSON 을 든 채 정렬하지 않게) — 합친 뒤의 순서는 정해져 있지 않아 여기서 다시 맞춘다
+    rows.sort((a, b) => Number(b.updated) - Number(a.updated) || (String(a.id) < String(b.id) ? -1 : 1));
     // phase · report(있는지만)는 옛 기록 읽기(settledRun)가 본다
     return rows.map((row) => toAiRun(row, { prompt: row.prompt ?? '', waitingFor: row.waiting_for === 'confirm' || row.waiting_for === 'reply' ? row.waiting_for : null, phase: row.phase ?? null, report: row.has_report ? true : null }));
   }

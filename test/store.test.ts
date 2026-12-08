@@ -174,6 +174,24 @@ for (const { name, open, age, ageVectors } of subjects) {
     await store.close();
   });
 
+  test(`${name} 저장소: 큰 릴리스 · 큰 대화 · 큰 만들기 기록도 최신 것 · 최근 목록을 읽는다(본문을 든 채 정렬하지 않음)`, async (t) => {
+    const store = await open();
+    t.after(() => store.close());
+    // MySQL 의 정렬 버퍼 기본값(256KB)보다 큰 한 줄 — 본문째 정렬하면 「Out of sort memory」로 실패한다
+    const big = '가'.repeat(400_000);
+    const first = snapshotOf(1);
+    for (const release of [1, 2, 3]) await store.putRelease({ ...first, release, name: `릴리스 ${release}`, intro: { ...first.intro, greeting: big } });
+    assert.equal((await store.currentRelease(first.botId))!.name, '릴리스 3');
+
+    const records = [newRecord(first.botId), newRecord(first.botId), newRecord(first.botId)];
+    for (const record of records) { record.state.msgs.push({ who: 'me', text: big }); await store.createSession(record); }
+    assert.equal((await store.recentSessions(first.botId, 2)).length, 2);
+
+    for (const n of [1, 2, 3]) await store.createAiRun({ id: randomUUID().replaceAll('-', ''), botId: first.botId, status: 'ended', state: { prompt: `봇 ${n}`, waitingFor: null, log: big } });
+    assert.equal((await store.recentAiRuns(first.botId, 2)).length, 2);
+    await store.removeBot(first.botId);
+  });
+
   test(`${name} 저장소: 최근 대화는 고객이 말한 것만, 최근에 바뀐 순으로, 시각과 함께 준다`, async () => {
     const store = await open();
     const botId = 't' + randomUUID().replaceAll('-', '').slice(0, 12);
