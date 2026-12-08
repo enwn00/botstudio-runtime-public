@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { openPrivate, sealPrivate, setHashKey, setToolHosts } from '../src/engine/context.ts';
-import { VAULT_MAX, keepPrivate, revealPrivate, type Session } from '../src/engine/engine.ts';
+import { VAULT_MAX, keepPrivate, labelPrivate, revealPrivate, type Session } from '../src/engine/engine.ts';
 import { setPrivateHosts } from '../src/fetch/safe-fetch.ts';
 import type { ApiTool } from '../src/engine/types.ts';
 import type { Snapshot } from '../src/snapshot.ts';
@@ -74,13 +74,17 @@ test('다음 턴 폼 선택지 — 원본 보내기를 켠 도구는 담아 둔 
   assert.ok(String((await store.session(t.id))!.state.vars.q).includes('010-****-5678'));
 });
 
-test('다음 턴 폼 선택지 — 원본 보내기가 꺼진 도구는 말풍선과 같은 가린 모양을 받는다(F-4i)', async () => {
-  const { t } = await orderTalk(false);
+test('가림 경계 — 원본 보내기가 꺼진 도구는 이름표(뒷자리 없음), 화면 말풍선 · 변수는 010-****-5678(F-4i)', async () => {
+  const { t, store } = await orderTalk(false);
   await t.say(SAID);
+  const bubble = t.view().messages.findLast((m) => m.type === 'user') as { text: string };
+  assert.ok(bubble.text.includes('010-****-5678'), bubble.text);
+  assert.equal((await store.session(t.id))!.state.vars.q, SAID.replace('1234-5678', '****-5678'));
   seen.length = 0;
   await t.send({ type: 'choice', label: '네' });
   await t.send({ type: 'form_options', field: 'order', values: {} });
-  assert.equal(seen.at(-1), '주문 확인해 주세요 홍길동 010-****-5678');
+  assert.equal(seen.at(-1), '주문 확인해 주세요 홍길동 [휴대폰 번호]');
+  assert.ok(!/5678/.test(seen.at(-1)!), '뒷자리가 나갔다');
 });
 
 test('원문 보관 표 — 응답 · 로그 · 실행 기록 · 관리자 대화 보기 · 통계에 나오지 않고, 대화가 끝나면 지운다(F-4h)', async () => {
@@ -108,12 +112,12 @@ test('원문 보관 표 — 응답 · 로그 · 실행 기록 · 관리자 대�
   assert.equal(done.vault, undefined, '끝난 대화는 표를 지운다');
 });
 
-test('도구 노드는 원본 보내기를 켜도 지금처럼 가린 값을 보낸다', async () => {
+test('도구 노드는 원본 보내기를 켜도 지금처럼 이름표로 가려 보낸다', async () => {
   const { t } = await orderTalk(true, { toolNode: true });
   await t.say(SAID);
   seen.length = 0;
   await t.send({ type: 'choice', label: '네' });
-  assert.equal(seen.at(-1), '주문 확인해 주세요 홍길동 010-****-5678');
+  assert.equal(seen.at(-1), '주문 확인해 주세요 홍길동 [휴대폰 번호]');
 });
 
 test('풀지 못하는 암호문(깨짐 · 다른 칸으로 옮김)이면 가린 값을 그대로 보낸다', async () => {
@@ -146,4 +150,10 @@ test('암호 보관 — 항목마다 새 nonce, 가린 모양에 묶임, 키가 
   const none = { vars: {} } as unknown as Session;
   keepPrivate(none, [['010-1234-5678', '010-****-5678']]);
   assert.equal(none.vault, undefined);
+});
+
+test('바깥 입력 가림 — 원문 · 가린 모양 모두 이름표로', () => {
+  assert.equal(labelPrivate('010-1234-5678 a@b.co 123-45-67890'), '[휴대폰 번호] [이메일] [사업자등록번호]');
+  assert.equal(labelPrivate('번호 010-****-5678 · 메일 *.*@*******.test · ***@****r.com · 123-45-*****'), '번호 [휴대폰 번호] · 메일 [이메일] · [이메일] · [사업자등록번호]');
+  assert.equal(labelPrivate('주문 2026120300101 M2612070001'), '주문 2026120300101 M2612070001');
 });

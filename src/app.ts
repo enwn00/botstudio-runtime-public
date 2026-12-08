@@ -15,7 +15,7 @@ import { IDV_PAGE_TEXT, IdvTxTable, idvPage, idvPageHeaders, newNonce } from './
 import type { Bot } from './engine/types.ts';
 import { EmbeddingError } from './knowledge/embedder.ts';
 import type { KnowledgeService } from './knowledge/service.ts';
-import { bodyShown, idvCheck, idvFinish, type IdvAnswer, maskPrivate, probeAddress, probeOptions, takeRanNodes, takeWalked, type Session } from './engine/engine.ts';
+import { bodyShown, idvCheck, idvFinish, type IdvAnswer, labelPrivate, probeAddress, probeOptions, takeRanNodes, takeWalked, type Session } from './engine/engine.ts';
 import { START_CODE_RE } from './engine/graph.ts';
 import { mediaTarget, openMedia, setMediaKey } from './fetch/media.ts';
 import { FetchError, setPrivateHosts } from './fetch/safe-fetch.ts';
@@ -554,7 +554,7 @@ export function buildApp({ store, internalSecret, logger = false, rateLimit, tru
       return withBot(toBot(body.snapshot as Snapshot), async () => {
         const part = partById(String(body.tool ?? ''));
         if (!part || !part.call) return fail(reply, 422, `등록된 API 도구 「${String(body.tool ?? '')}」가 없습니다.`);
-        const given = Object.fromEntries(part.inputs.map((i) => [i.label, maskPrivate(String(inputs[i.label] ?? ''))]));
+        const given = Object.fromEntries(part.inputs.map((i) => [i.label, labelPrivate(String(inputs[i.label] ?? ''))]));
         const miss = part.inputs.find((i) => i.req && !given[i.label]);
         if (miss) return fail(reply, 422, `필수 입력 「${miss.label}」에 시험 값을 넣어 주세요.`);
         try {
