@@ -127,7 +127,8 @@ test('못 알아들었을 때 흐름에서 시나리오로 넘어가면 첫 말�
     },
   };
   snap.flows = [...snap.flows.filter((f) => f.kind !== '폴백'), fallback];
-  const { t, trace } = await run(snap as unknown as Snapshot, ['외투를 블루 라지로 맞추려는데요']);
+  // 묻는 말로 둔다 — 슬롯 낱말을 말한 평서문은 이제 폴백을 거치지 않고 바로 시나리오로 간다(slotStatementIntent)
+  const { t, trace } = await run(snap as unknown as Snapshot, ['외투를 블루 라지로 맞출 수 있을까요']);
   assert.ok(trace.some((x) => x.kind === '이동'), t.raw());
   assert.ok(t.botTexts().includes('「파랑」으로 진행할게요.') && t.botTexts().includes('「L」로 진행할게요.'), t.raw());
   assert.equal(t.botTexts().at(-1), DONE);

@@ -15,6 +15,7 @@ import { predicateWords, wordSource, type WordSource } from '../knowledge/text.t
 import type { Bot, Flow, GNode, Intent, Problem, VarInfo } from './types.ts';
 import { timed } from '../timing.ts';
 import { fixTypos, typoNote } from './typo.ts';
+import { isQuestion } from './pick.ts';
 
 export const SYS_VARS: Omit<VarInfo, 'from'>[] = [
   { key: 'sys_utterance', label: '마지막 발화', type: 'text' },
@@ -637,6 +638,31 @@ export function foreignWords(text: string, bot: Bot): { foreign: string[]; nouns
 }
 const vocabs = new WeakMap<Bot, { source: WordSource; groups: string[][] }>();
 
+/** 무엇을 알려 달라는 말에 흔한 낱말 — 물음표가 없어도 묻는 말로 본다(「환불 규정 알려 주세요」 · 「취소 방법이 궁금해요」) */
+const INFO_WORD = /어떻게|어떡|무엇|무슨|뭐|뭔|뭘|언제|어디|얼마|몇|며칠|왜|어느|어떤|궁금|알려|알고\s*싶|설명|방법|규정|기준|조건|정책|약관|가능/;
+/** 묻는 말인가 — 물음꼴(pick.ts)이거나 알려 달라는 낱말이 있다. 「안 돼요 · 못 돼요」로 끝나는 말은 안 된 일을 알리는 말이라 묻는 말이 아니다 */
+export const asksInfo = (text: string): boolean => {
+  const t = String(text).trim().replace(/[.!~\s]+$/, '');
+  if (INFO_WORD.test(t)) return true;
+  if (/(안|못)\s*(돼요|되요)$/.test(t)) return false;
+  return isQuestion(t);
+};
+
+/**
+ * 슬롯 낱말을 말한 평서문이 갈 인텐트 — 고객이 말한 봇 목록 엔터티를 슬롯으로 받는, 시나리오가 켜진 인텐트가 하나뿐일 때 그 인텐트.
+ * 「카드 결제가 두 번 찍혔어요」처럼 예시와 말투가 달라 낱말 · 임베딩이 확신하지 못한 말도, 문제 낱말(슬롯)을 말했고 묻는 말이 아니면
+ * 겪은 일을 알리는 말이다 — 문서(약관 요약)로 답하지 않고 그 일을 처리하는 시나리오를 시작한다.
+ * 묻는 말(「환불 규정이 어떻게 돼요?」)은 건드리지 않는다 — 예전 순서(문서 → 되묻기 → 근거 없음) 그대로
+ */
+export function slotStatementIntent(text: string, bot: Bot, ents: Found[]): Intent | undefined {
+  if (asksInfo(text)) return undefined;
+  const own = new Set(bot.entities.filter((e) => e.type === 'list').map((e) => e.id));
+  const said = new Set(ents.filter((g) => own.has(g.entity)).map((g) => g.entity));
+  if (!said.size) return undefined;
+  const owners = bot.intents.filter((it) => it.slots.some((slot) => said.has(slot.entity)) && bot.flows.some((f) => f.kind === '일반' && f.active && startIntent(f) === it.name));
+  return owners.length === 1 ? owners[0] : undefined;
+}
+
 /** 슬롯으로 올리기 — 2위 인텐트와 이만큼 벌어져야 한다 */
 export const LIFT_GAP = 0.1;
 
@@ -709,6 +735,17 @@ async function classifyNow(text: string, bot: Bot, { assist = false, docQuery, l
         kind: 'intent', intent: it.name, it, conf: m.score, band: 'ok', example: m.example, ents, notes: embedNotes,
         flow: bot.flows.find((f) => f.kind === '일반' && f.active && startIntent(f) === it.name),
         label: `인텐트 · ${it.name} (임베딩 ${m.score.toFixed(2)})`,
+      };
+    }
+  }
+  // 슬롯 낱말을 말한 평서문(시나리오 밖만) — 문서보다 시나리오가 먼저. 다른 인텐트가 되묻기 구간이면 그쪽을 따르고, 모르는 낱말이 대부분인 말 · 지시 주입은 올리지 않는다
+  if (lift && docs && !unknown.mostly && !looksLikeInjection(raw ?? t)) {
+    const it = slotStatementIntent(t, bot, ents);
+    if (it && !(top && band === 'ask' && top.intent.name !== it.name)) {
+      return {
+        kind: 'intent', intent: it.name, it, conf, band: 'ok', example: '', ents, notes: embedNotes,
+        flow: bot.flows.find((f) => f.kind === '일반' && f.active && startIntent(f) === it.name),
+        label: `인텐트 · ${it.name} (슬롯 낱말을 말한 평서문 → 문서보다 먼저 시작)`,
       };
     }
   }
