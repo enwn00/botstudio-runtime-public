@@ -1273,7 +1273,7 @@ const SAY_FILL_TYPES: readonly string[] = [...PICK_TYPES, 'text', 'number', 'dat
  * 보이는 항목 · 지금 단계부터의 항목만, API 로 불러오는 항목은 빼고, 값 검사는 미리 채움(prefilled)과 같다. 제출은 고객이 한다.
  * 채운 칸이 없으면 거짓 — 지금처럼(문서 답 → 「이어서 입력해 주세요」) 처리한다
  */
-function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<Classified, { kind: 'intent' }>, text: string): boolean {
+function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<Classified, { kind: 'intent' }>, text: string, via = `같은 시나리오 #${c.intent}`): boolean {
   const m = s.msgs[w.m], n = m && formNodeOf(s, m);
   if (!m || m.who !== 'form' || m.done || !n) return false;
   const spec = formSpec(n.cfg), at = stepOfKeys(spec), step = m.step ?? 0;
@@ -1291,7 +1291,7 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
   if (!keys.length) return false;
   keys.forEach((k) => { values[k] = got[k]; });
   const hid = (k: string) => { const f = open.find((x) => x.key === k); return !!(f?.echoHide || f?.mask); };
-  tr(s, '나누기', `「${text}」 → 같은 시나리오 #${c.intent} → 폼 칸 ${keys.map((k) => `${k}=${hid(k) ? ECHO_HIDDEN : got[k]}`).join(', ')}`);
+  tr(s, '나누기', `「${text}」 → ${via} → 폼 칸 ${keys.map((k) => `${k}=${hid(k) ? ECHO_HIDDEN : got[k]}`).join(', ')}`);
   fillSlots(s, c.it, c.ents, true);
   // 고르는 항목은 저장값 대신 보기 표시명으로 말한다. 말풍선에서 가림 · 마스킹 칸은 값 대신 칸 이름만(「휴대폰 뒤 4자리」)
   const parts = keys.map((k) => {
@@ -1307,6 +1307,21 @@ function fillFormBySlot(s: Session, w: NonNullable<Session['wait']>, c: Extract<
   s.msgs.push(m);
   w.m = s.msgs.length - 1;
   return true;
+}
+
+/**
+ * 폼 대기 중 다른 흐름의 인텐트로 나뉜 말(E-1d) — 열린 폼이 있는 흐름(모듈이면 부른 바깥 흐름까지)의 시작 인텐트 슬롯으로 다시 읽어
+ * 빈 칸을 채운다. 엔터티를 뺀 나머지 말에 다른 내용이 없고 물음꼴이 아닐 때만(「CC2041 1234」). 같은 시나리오 인텐트는 answerBySlot 이 맡는다
+ */
+function fillFormByOwnSlots(s: Session, bot: Bot, w: NonNullable<Session['wait']>, c: Extract<Classified, { kind: 'intent' }>, text: string): boolean {
+  if (!c.ents.length || isQuestion(text) || tokens(text, bot.entities).length) return false;
+  const own = [...new Set([w.flow, s.stack[0]?.flow].filter((id): id is string => !!id))];
+  if (own.includes(c.flow?.id ?? '')) return false;
+  for (const id of own) {
+    const f = flowById(id), it = f && bot.intents.find((x) => x.name === startIntent(f));
+    if (it?.slots.length && fillFormBySlot(s, w, { ...c, intent: it.name, it }, text, `#${c.intent}(다른 흐름) · 칸 값만 → 하던 폼 「${f!.name}」`)) return true;
+  }
+  return false;
 }
 
 // 말과 함께 온 화면 폼 칸의 지금 값(E-4b) — 「말로 보내기」로 낼 때만 쓴다. 대화 상태에는 넣지 않고 이번 말 동안만 든다
@@ -1417,6 +1432,8 @@ async function saidText(s: Session, raw: string) {
   let c = await classify(text, bot, { assist: !midScenario, docQuery, lift: !midScenario });
   // 같은 시나리오의 인텐트로 나뉜 말이 기다리던 질문의 답(슬롯 값)을 담고 있으면 그 답으로 넘어간다(명세 9-3 · 확신 · 되묻기 구간 모두)
   if (w && c.kind === 'intent' && c.flow && !c.label.includes('언어 모델 보조') && await answerBySlot(s, w, c, text)) return;
+  // 폼 대기 중 칸 값만 든 말이 같은 슬롯을 가진 다른 흐름 인텐트로 나뉨 — 흐름 전환을 묻지 않고 하던 폼 칸을 채운다(E-1d)
+  if (w && w.type === 'form' && c.kind === 'intent' && c.flow && fillFormByOwnSlots(s, bot, w, c, text)) return;
   // 거절 · 범위 밖 인텐트(거절 표시 · 흐름 없이 답만 있음) — 「혹시 ○○을 도와드릴까요?」로 되묻지 않고 거절 답을 바로 준다(고칠목록 E-2)
   // 실행 기록은 나누기 줄(되묻기 구간) 다음에 남긴다(H-b)
   const refused = c.kind === 'intent' && c.band === 'ask' && !!c.it.refuse && !!c.it.answer && !c.flow ? c.intent : '';
