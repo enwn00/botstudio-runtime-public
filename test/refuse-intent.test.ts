@@ -62,3 +62,48 @@ test('시드 거절 인텐트 — 「세무 문의요」는 되묻기 구간에 
   const lines = (await store.session(t.id))!.state.trace.filter((x) => x.kind === '나누기').map((x) => x.text);
   assert.deepEqual(lines.slice(-2), ['「세무 문의요」 → 인텐트 · 법률 · 세무 상담 (0.50 · 되묻기 구간)', '거절 인텐트 #법률 · 세무 상담 · 되묻지 않고 바로 답함'], JSON.stringify(lines));
 });
+
+/* ── 다른 인텐트에도 있는 낱말만 겹친 말은 거절하지 않는다(시연 b1 「상담하고 싶어요」 회귀) ── */
+const LEGAL = '법률 · 세무 상담은 도와드리기 어려워요. 입주 · 예약 문의라면 말씀해 주세요.';
+const MOVE_IN = '입주 상담은 담당자가 연락드려요.';
+/** 시드 b1 과 같은 두 인텐트 — 「상담」은 양쪽 예시에 다 있고, 법률 · 세무 · 변호사 · 세금은 거절 인텐트에만 있다 */
+function legalBot(): Snapshot {
+  const snap = fixture();
+  snap.intents.push(
+    { name: '입주 상담', desc: '', slots: [], answer: MOVE_IN, examples: ['입주 상담 받고 싶어요', '사무실 입주 문의할게요', '고정석 계약 상담 신청할래요', '전용 사무실 알아보고 있어요', '입주 신청하려고요', '자리 계약하고 싶어요'] } as unknown as Snapshot['intents'][number],
+    { name: '법률 · 세무 상담', desc: '', slots: [], answer: LEGAL, refuse: true, examples: ['법률 상담 받고 싶어요', '세무 상담 해 주세요', '계약서 법률 검토해 주세요', '세금 신고 대신 해 주세요', '변호사 연결해 주세요'] } as unknown as Snapshot['intents'][number],
+  );
+  return snap;
+}
+
+test('거절 인텐트와 다른 인텐트에 다 있는 낱말(「상담」)만 겹친 말은 거절하지 않는다 — 그 거절 인텐트를 빼고 다시 나눔', async () => {
+  const snap = legalBot();
+  assert.deepEqual(snapshotErrors(snap), []);
+  const { app, store } = await serve(snap);
+  for (const say of ['상담하고 싶어요', '010-1234-5678 상담']) {
+    const t = await talk(app);
+    await t.say(say);
+    assert.notEqual(t.botTexts().at(-1), LEGAL, say);
+    assert.ok(!t.botTexts().some((x) => x.includes('법률 · 세무 상담')), `${say}: ${t.raw()}`);
+    const lines = (await store.session(t.id))!.state.trace.map((x) => x.text);
+    assert.ok(lines.some((x) => x.startsWith('거절 인텐트 #법률 · 세무 상담 — 다른 인텐트에도 있는 낱말만 겹쳐')), `${say}: ${JSON.stringify(lines)}`);
+  }
+  for (const say of ['상담 받고 싶어요', '입주 상담 받고 싶어요']) {
+    const t = await talk(app);
+    await t.say(say);
+    assert.equal(t.botTexts().at(-1), MOVE_IN, say);
+  }
+});
+
+test('거절 인텐트에만 있는 낱말(법률 · 변호사 · 세금)이 든 말은 지금처럼 거절한다 — 되묻기 구간이어도', async () => {
+  const { app, store } = await serve(legalBot());
+  for (const say of ['법률 상담 받고 싶어요', '변호사 연결해 주세요', '세무 문의요']) {
+    const t = await talk(app);
+    await t.say(say);
+    assert.equal(t.botTexts().at(-1), LEGAL, say);
+  }
+  const t = await talk(app);
+  await t.say('세무 문의요');
+  const lines = (await store.session(t.id))!.state.trace.filter((x) => x.kind === '나누기').map((x) => x.text);
+  assert.ok(lines.some((x) => x.includes('되묻기 구간')) && lines.some((x) => x.startsWith('거절 인텐트 #법률 · 세무 상담 · 되묻지 않고')), JSON.stringify(lines));
+});

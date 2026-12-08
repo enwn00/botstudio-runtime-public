@@ -14,7 +14,7 @@ import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
-import { branchTrue, classify, clearOf, CLEAR_SCOPE_NAMES, setLines, varsProduced, withDerived, type Branch, type ClearSpec, type Classified } from './rules.ts';
+import { branchTrue, classify, clearOf, CLEAR_SCOPE_NAMES, refuseOnlyWords, setLines, varsProduced, withDerived, type Branch, type ClearSpec, type Classified } from './rules.ts';
 import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, leaveAnswer, rowsByWords, saidWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
 import { CHOICE_TYPES, DATE_EMPTY_TEXT, EMPTY_TEXT, FORM_LIMITS, MULTI_SEP, NO as FORM_NO, PICK_TYPES, SAY_FILL_TYPES, multiKeysOf, multiPicked, multiRange, STEP_ADJUST_TYPES, YES as FORM_YES, choicesFor, derivedKeys, formSpec, inputKeys, keepVars, remoteInputs, stepOfKeys, type AddressSearch, type ChoiceSource, type FormCheck, type FormField, type FormList, type FormSpec } from './form.ts';
@@ -1491,7 +1491,16 @@ async function saidText(s: Session, raw: string) {
   if (w && w.type === 'form' && c.kind === 'intent' && c.flow && fillFormByOwnSlots(s, bot, w, c, text)) return;
   // 거절 · 범위 밖 인텐트(거절 표시 · 흐름 없이 답만 있음) — 「혹시 ○○을 도와드릴까요?」로 되묻지 않고 거절 답을 바로 준다(고칠목록 E-2)
   // 실행 기록은 나누기 줄(되묻기 구간) 다음에 남긴다(H-b)
-  const refused = c.kind === 'intent' && c.band === 'ask' && !!c.it.refuse && !!c.it.answer && !c.flow ? c.intent : '';
+  // 단, 그 거절 인텐트에만 있는 낱말(법률 · 세무 · 변호사 …)이 말에 있을 때만 — 다른 인텐트에도 있는 낱말(「상담」)만 겹친 말은
+  // 그 거절 인텐트를 빼고 다시 나눈다(되묻기 후보로도 앞세우지 않는다)
+  const refuseOnly = (it: Intent) => !!it.refuse && !!it.answer && !bot.flows.some((f) => f.kind === '일반' && f.active && startIntent(f) === it.name);
+  if (c.kind === 'intent' && c.band === 'ask' && refuseOnly(c.it) && !refuseOnlyWords(text, bot, c.it).length) {
+    const skipped = bot.intents.filter((it) => refuseOnly(it) && !refuseOnlyWords(text, bot, it).length);
+    const note = `거절 인텐트 ${skipped.map((it) => `#${it.name}`).join(' · ')} — 다른 인텐트에도 있는 낱말만 겹쳐 빼고 다시 나눔`;
+    const again = await classify(text, { ...bot, intents: bot.intents.filter((it) => !skipped.includes(it)) }, { assist: !midScenario, docQuery, lift: !midScenario });
+    c = { ...again, notes: [note, ...(again.notes ?? [])] };
+  }
+  const refused = c.kind === 'intent' && c.band === 'ask' && refuseOnly(c.it) && !c.flow ? c.intent : '';
   if (refused && c.kind === 'intent') c = { ...c, band: 'ok' };
   if (c.kind === 'intent') {
     const noWay = !c.flow && !c.it.answer;
