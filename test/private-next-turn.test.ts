@@ -34,7 +34,7 @@ const e = (id: string, from: string, port: string, to: string) => ({ id, from, p
 const tool = (raw: boolean): ApiTool => ({ id: 'order_find', name: '주문 찾기', desc: '', method: 'GET', url: `${base}/orders?q={검색어}`, inputs: [{ label: '검색어', req: true }], outputs: [], raw });
 
 /** 「주문 확인」: 처음 한 말을 q 에 담고 → 보기 하나(턴이 바뀜) → 주문 고르기 폼(선택지를 도구로) */
-async function orderTalk(raw: boolean, { toolNode = false, options = {}, form }: { toolNode?: boolean; options?: Record<string, unknown>; form?: Record<string, unknown> } = {}) {
+async function orderTalk(raw: boolean, { toolNode = false, sameTurn = false, options = {}, form }: { toolNode?: boolean; sameTurn?: boolean; options?: Record<string, unknown>; form?: Record<string, unknown> } = {}) {
   const snap = fixture() as unknown as Record<string, unknown> & { flows: unknown[]; intro: Record<string, unknown> };
   snap.flows = [...(snap.flows as { kind: string }[]).filter((f) => f.kind === '폴백'), {
     id: 'f_order', name: '주문 확인', kind: '일반', active: true, ver: 1,
@@ -46,7 +46,8 @@ async function orderTalk(raw: boolean, { toolNode = false, options = {}, form }:
         toolNode ? { id: 'o3', type: 'tool', title: '주문 찾기', cfg: { part: 'order_find', inputs: { 검색어: 'q' } } } : { id: 'o3', type: 'form', title: '주문 고르기', cfg: form ?? { title: '주문 고르기', desc: '', fields: [{ key: 'order', label: '주문', type: 'select', required: true, visible: null, source: { tool: 'order_find', inputs: { 검색어: 'q' }, list: 'items', value: 'id', label: 'name' } }] } },
         { id: 'o9', type: 'end', title: '끝', cfg: { text: '{order_label}' } },
       ],
-      edges: [e('a1', 'o0', '다음', 'o1'), e('a2', 'o1', '다음', 'o2'), e('a3', 'o2', '네', 'o3'),
+      // sameTurn 이면 보기를 건너뛰고 말한 턴에 바로 도구 노드로 간다
+      edges: [e('a1', 'o0', '다음', 'o1'), ...(sameTurn ? [e('a2', 'o1', '다음', 'o3')] : [e('a2', 'o1', '다음', 'o2'), e('a3', 'o2', '네', 'o3')]),
         ...(toolNode ? [e('a4', 'o3', '성공', 'o9'), e('a5', 'o3', '대상 없음', 'o9'), e('a6', 'o3', '시스템 오류', 'o9')] : [e('a4', 'o3', '완료', 'o9'), e('a5', 'o3', '나가기', 'o9'), e('a7', 'o3', '검증 실패', 'o9')])],
     },
   }];
@@ -61,6 +62,14 @@ async function orderTalk(raw: boolean, { toolNode = false, options = {}, form }:
 }
 
 const SAID = '주문 확인해 주세요 홍길동 010-1234-5678';
+const PHONE = '010-1234-5678', BIZ = '220-81-62517', MAIL = 'kim@x.co';
+const SAID3 = `주문 확인해 주세요 ${PHONE} ${BIZ} ${MAIL}`;
+/** 화면 · 저장에 남는 가린 모양 */
+const HIDDEN3 = '주문 확인해 주세요 010-****-5678 220-81-***** ***@*.**';
+/** 원본 보내기가 꺼진 도구가 받는 이름표 */
+const LABEL3 = '주문 확인해 주세요 [휴대폰 번호] [사업자등록번호] [이메일]';
+const RAWS = ['1234-5678', '62517', MAIL];
+const noRaw = (text: string, where: string) => { for (const r of RAWS) assert.ok(!text.includes(r), `${where}에 원문 ${r} 이 있다: ${text.slice(0, 300)}`); };
 
 test('다음 턴 폼 선택지 — 원본 보내기를 켠 도구는 담아 둔 말의 번호 원문을 받는다(F-4h)', async () => {
   const { t, store } = await orderTalk(true);
@@ -115,13 +124,36 @@ test('원문 보관 표 — 응답 · 로그 · 실행 기록 · 관리자 대�
   assert.equal(done.vault, undefined, '끝난 대화는 표를 지운다');
 });
 
-test('도구 노드는 원본 보내기를 켜도 지금처럼 이름표로 가려 보낸다', async () => {
-  const { t } = await orderTalk(true, { toolNode: true });
-  await t.say(SAID);
-  seen.length = 0;
-  await t.send({ type: 'choice', label: '네' });
-  assert.equal(seen.at(-1), '주문 확인해 주세요 홍길동 [휴대폰 번호]');
-});
+for (const raw of [true, false]) {
+  const mode = raw ? '켬 → 원문' : '끔 → 이름표';
+
+  test(`도구 노드(다음 턴) — 세 유형: 원본 보내기 ${mode}, 실행 기록 · 화면 · 저장은 가린 모양`, async () => {
+    const made = await orderTalk(raw, { toolNode: true });
+    await made.t.say(SAID3);
+    seen.length = 0;
+    await made.t.send({ type: 'choice', label: '네' });
+    assert.equal(seen.length, 1, made.t.raw());
+    assert.equal(seen[0], raw ? SAID3 : LABEL3);
+    const state = (await made.store.session(made.t.id))!.state;
+    assert.ok(state.trace.some((x) => x.kind === '도구' && x.text.includes('주문 찾기(')), '도구를 부른 기록이 있다');
+    noRaw(JSON.stringify(state.trace), '실행 기록');
+    noRaw(JSON.stringify(state), '대화 상태');
+    noRaw(made.t.raw(), '응답');
+  });
+
+  test(`도구 노드(같은 턴) — 세 유형: 원본 보내기 ${mode}, 실행 기록 · 화면 · 저장은 가린 모양`, async () => {
+    const made = await orderTalk(raw, { toolNode: true, sameTurn: true });
+    seen.length = 0;
+    await made.t.say(SAID3);
+    assert.equal(seen.length, 1, made.t.raw());
+    assert.equal(seen[0], raw ? SAID3 : LABEL3);
+    const state = (await made.store.session(made.t.id))!.state;
+    const called = state.trace.find((x) => x.kind === '도구' && x.text.includes('주문 찾기('));
+    assert.ok(called?.text.includes('010-****-5678'), `실행 기록에는 가린 모양: ${called?.text}`);
+    noRaw(JSON.stringify(state), '대화 상태');
+    noRaw(made.t.raw(), '응답');
+  });
+}
 
 test('풀지 못하는 암호문(깨짐 · 다른 칸으로 옮김)이면 가린 값을 그대로 보낸다', async () => {
   const { t, store } = await orderTalk(true);
@@ -181,14 +213,6 @@ test('같은 가린 모양에 다른 원문이 겹치면 그 모양은 풀지 �
 
 /* ── 경로마다(주소 찾기 · 제출 검증 · 목록 불러오기) 세 유형(휴대폰 · 사업자등록번호 · 이메일) × 원본 보내기 켬/끔 ── */
 
-const PHONE = '010-1234-5678', BIZ = '220-81-62517', MAIL = 'kim@x.co';
-const SAID3 = `주문 확인해 주세요 ${PHONE} ${BIZ} ${MAIL}`;
-/** 화면 · 저장에 남는 가린 모양 */
-const HIDDEN3 = '주문 확인해 주세요 010-****-5678 220-81-***** ***@*.**';
-/** 원본 보내기가 꺼진 도구가 받는 이름표 */
-const LABEL3 = '주문 확인해 주세요 [휴대폰 번호] [사업자등록번호] [이메일]';
-const RAWS = ['1234-5678', '62517', MAIL];
-const noRaw = (text: string, where: string) => { for (const r of RAWS) assert.ok(!text.includes(r), `${where}에 원문 ${r} 이 있다: ${text.slice(0, 300)}`); };
 const FIELD = { required: false, visible: null };
 const formCfg = (fields: unknown[], check?: Record<string, unknown>) => ({ title: '확인', desc: '', fields, ...(check ? { check } : {}) });
 
