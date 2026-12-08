@@ -139,7 +139,7 @@ export interface Session {
   /** 이어 보기 토큰의 HMAC(새로 고쳐도 대화 이어짐) — 원문은 대화를 시작할 때 화면에만 준다 */
   resume?: string;
   /**
-   * 고객이 말한 기본 가림 엔터티(휴대폰 · 사업자등록번호 · 메일)의 [가린 모양, 원문 암호문](F-4h) — 다음 턴에 「원본 보내기」를 켠
+   * 고객이 말한 기본 가림 엔터티(휴대폰 · 사업자등록번호 · 메일)의 [가린 모양, 원문 암호문](F-4h, 암호문이 빈 값이면 같은 모양에 다른 원문이 겹쳐 풀지 않음) — 다음 턴에 「원본 보내기」를 켠
    * 도구 입력을 만들 때만 푼다. 대화당 VAULT_MAX 개, 오래된 것부터 버린다. 대화가 끝나면 지운다. 화면 · 실행 기록 · 로그에는 싣지 않는다
    */
   vault?: [string, string][];
@@ -1844,13 +1844,18 @@ const MASKED_FORMS: [RegExp, string][] = [
 
 /** 원문 보관 표의 크기(F-4h) */
 export const VAULT_MAX = 20;
-/** 이번 턴 원문을 보관 표에 넣는다 — 같은 가린 모양이면 새 것으로 바꾸고, 넘치면 오래된 것부터 버린다. 키가 없으면 넣지 않는다 */
+/**
+ * 이번 턴 원문을 보관 표에 넣는다 — 넘치면 오래된 것부터 버린다. 키가 없으면 넣지 않는다.
+ * 같은 가린 모양에 다른 원문이 오면(뒤 4자리가 같은 번호 둘 등) 어느 쪽인지 알 수 없으므로 암호문을 빈 값으로 두어 그 모양은 풀지 않는다
+ */
 export function keepPrivate(s: Session, pairs: [string, string][]) {
   for (const [raw, masked] of pairs) {
     if (raw === masked) continue;
     const sealed = sealPrivate(raw, masked);
     if (!sealed) return;
-    s.vault = [...(s.vault ?? []).filter(([m]) => m !== masked), [masked, sealed]];
+    const before = (s.vault ?? []).find(([m]) => m === masked);
+    const clash = !!before && (before[1] === '' || openPrivate(before[1], masked) !== raw);
+    s.vault = [...(s.vault ?? []).filter(([m]) => m !== masked), [masked, clash ? '' : sealed]];
   }
   if (s.vault && s.vault.length > VAULT_MAX) s.vault = s.vault.slice(-VAULT_MAX);
 }
@@ -1859,7 +1864,7 @@ export function revealPrivate(s: Session | undefined, text: string): string {
   if (!s?.vault?.length || !text.includes('*')) return text;
   let out = text;
   for (const [masked, sealed] of [...s.vault].reverse()) {
-    if (!out.includes(masked)) continue;
+    if (!out.includes(masked) || !sealed) continue;
     const raw = openPrivate(sealed, masked);
     if (raw !== null) out = out.split(masked).join(raw);
   }

@@ -157,3 +157,21 @@ test('바깥 입력 가림 — 원문 · 가린 모양 모두 이름표로', () 
   assert.equal(labelPrivate('번호 010-****-5678 · 메일 *.*@*******.test · ***@****r.com · 123-45-*****'), '번호 [휴대폰 번호] · 메일 [이메일] · [이메일] · [사업자등록번호]');
   assert.equal(labelPrivate('주문 2026120300101 M2612070001'), '주문 2026120300101 M2612070001');
 });
+
+test('같은 가린 모양에 다른 원문이 겹치면 그 모양은 풀지 않고, 같은 원문이면 하나로 둔다(F-4h)', () => {
+  setHashKey('phone-key:test');
+  const s = { vars: {} } as unknown as Session;
+  keepPrivate(s, [['010-1111-5678', '010-****-5678']]);
+  assert.equal(revealPrivate(s, '번호 010-****-5678'), '번호 010-1111-5678', '하나면 원문');
+  keepPrivate(s, [['010-1111-5678', '010-****-5678']]);
+  assert.equal(s.vault!.length, 1);
+  assert.equal(revealPrivate(s, '번호 010-****-5678'), '번호 010-1111-5678', '같은 원문이면 그대로');
+  keepPrivate(s, [['010-2222-5678', '010-****-5678']]);
+  assert.equal(revealPrivate(s, '번호 010-****-5678'), '번호 010-****-5678', '다른 원문이 겹치면 가린 그대로');
+  keepPrivate(s, [['010-1111-5678', '010-****-5678']]);
+  assert.equal(revealPrivate(s, '번호 010-****-5678'), '번호 010-****-5678', '한 번 겹친 모양은 계속 풀지 않는다');
+  const same = { vars: {} } as unknown as Session;
+  keepPrivate(same, [['010-1111-5678', '010-****-5678'], ['010-2222-5678', '010-****-5678']]);
+  assert.equal(revealPrivate(same, '010-****-5678'), '010-****-5678', '한 턴에 둘이 와도 같다');
+  setHashKey('');
+});
