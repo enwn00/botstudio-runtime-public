@@ -663,7 +663,8 @@ function resumePending(s: Session, quiet = false) {
   w.m = s.msgs.length - 1;
 }
 
-function abandon(s: Session) {
+/** 하던 단계를 접는다 — why 는 실행 기록의 「중단」 줄에 남길 실제 까닭(H-a) */
+function abandon(s: Session, why = '다른 흐름으로 바뀜') {
   s.stack = [];
   delete s.from;
   // 시나리오를 시작한 말 — 첫 목록 전에 멈추면 남아, 나중에 같은 흐름에 다시 들어올 때 옛 말로 도구 조건 · 목록 줄을 고르게 된다
@@ -672,7 +673,7 @@ function abandon(s: Session) {
   const m = s.msgs[w.m];
   if (m && (m.who === 'form' || m.who === 'list')) { m.done = true; m.abandoned = true; if (m.who === 'form') { m.closed = 'abandoned'; delete m.remote; delete m.lists; delete m.idv; } }
   s.wait = null;
-  tr(s, '중단', '다른 흐름으로 바뀜');
+  tr(s, '중단', why);
 }
 
 export async function choose(s: Session, label: string, typed = false) {
@@ -1040,7 +1041,7 @@ async function leaveStep(s: Session, w: StepWait, text: string): Promise<boolean
     s.wait = null; await follow(s, w.flow, w.node, '그만둠'); return true;
   }
   tr(s, w.type === 'list' ? '목록' : '보기', `그만두는 말 「${text}」 → 나가는 길이 없어 하던 단계를 멈춤`);
-  abandon(s);
+  abandon(s, '그만두는 말로 멈춤');
   say(s, 'bot', LEAVE_REPLY, { via: '그만두는 말 · 하던 단계 멈춤' });
   return true;
 }
@@ -1456,7 +1457,7 @@ async function saidText(s: Session, raw: string) {
   }
   if (c.kind === 'handoff') {
     const hf = flowOfKind(bot, '상담사');
-    if (w) abandon(s);
+    if (w) abandon(s, '상담사 연결로 바뀜');
     if (hf) { await run(s, hf.id, startOfFlow(s, hf)); return; }
     say(s, 'sys', '상담사 연결 흐름이 없어요.', { tone: 'warn' }); return;
   }

@@ -139,6 +139,7 @@ test('목록 대기에서 멈추면 엔진의 대기 · 되묻기 · 모듈 자�
   const m = s.msgs.find((x) => x.who === 'list');
   assert.ok(m?.done && m.abandoned, '목록 말풍선은 닫힌다');
   assert.equal(s.vars.rp_ask, '1', '봇 변수는 엔진이 지우지 않는다(결정기록 2026-12-08)');
+  assert.equal(s.trace.filter((x) => x.kind === '중단').at(-1)?.text, '그만두는 말로 멈춤', '실행 기록에는 실제 까닭(H-a)');
   // 멈춘 뒤 닫힌 목록의 항목 이름은 고르지 않는다
   await t.say('판교점');
   assert.ok(!t.botTexts().includes('골랐어요'), JSON.stringify(t.botTexts()));
