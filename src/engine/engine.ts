@@ -14,6 +14,7 @@ import { FetchError } from '../fetch/safe-fetch.ts';
 import { edgeFrom, startCodeOf, startIntent, startOf } from './graph.ts';
 import { eulreul, eunneun, euro, iga, josaAfter, VAR_REF, wagwa } from './josa.ts';
 import { entityName, extractEntities, isMasked, maskValue, tokens, type Found } from './nlu.ts';
+import { fixTypos, typoNote } from './typo.ts';
 import { branchTrue, classify, clearOf, CLEAR_SCOPE_NAMES, setLines, varsProduced, withDerived, type Branch, type ClearSpec, type Classified } from './rules.ts';
 import { flat, isQuestion, matchOption, optionTexts, ordinal, ordinalIndex, exitAnswer, leaveAnswer, rowsByWords, saidWords, shortAnswer, submitAnswer, tidy, type ChoiceOption } from './pick.ts';
 import { visibleOf, type Visible } from './cond.ts';
@@ -884,8 +885,12 @@ const rangeText = (n: number) => `1번부터 ${n}번까지 있어요. 몇 번째
  */
 async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>, text: string): Promise<boolean> {
   if (w.type === 'confirm') return false;
-  const said = tidy(text);
+  let said = tidy(text);
   const short = shortAnswer(text);
+  // 버튼 · 목록 대기는 봇 낱말의 오타를 고쳐 견준다(보기 · 엔터티 · 목록 항목 이름) — 「킨치요」로 「치킨」 보기를 고른다.
+  // 폼 칸 값(이름 · 주소 · 자유 글)은 고객이 쓴 그대로 둔다
+  const fx = w.type === 'choice' || w.type === 'list' ? fixTypos(said.text, bot) : { text: said.text, fixes: [] };
+  if (fx.fixes.length) { tr(s, w.type === 'list' ? '목록' : '보기', typoNote(fx.fixes)); said = { ...said, text: fx.text }; }
   if (w.type === 'choice') {
     const g = gOf(s, flowById(w.flow)!), n = g.nodes.find((x) => x.id === w.node);
     if (!n) return false;
@@ -1772,7 +1777,8 @@ export function maskPrivate(text: string): string {
 
 type HeldFound = Found & { held?: true };
 /** 말에서 뽑은 엔터티 + 저장 전에 가린 말에서 미리 꺼내 둔 기본 가림 엔터티(가린 값) — 다음 턴에 그 말로 슬롯을 채울 때 */
-const entsOf = (text: string, bot: Bot, held?: Found[]): Found[] => [...extractEntities(text, bot.entities), ...(held ?? [])];
+// 봇 낱말의 오타는 고친 말에서 뽑는다(글자 수가 같아 자리는 원문과 같다) — 되묻기 뒤 「네」로 시작한 시나리오도 처음 말의 「킨치」를 치킨으로 채운다
+const entsOf = (text: string, bot: Bot, held?: Found[]): Found[] => [...extractEntities(fixTypos(text, bot).text, bot.entities).map((g) => ({ ...g, text: text.slice(g.s, g.e) })), ...(held ?? [])];
 
 /**
  * 다음 턴에 다시 쓰는 말(되묻기 대기 · 시나리오를 시작한 말)을 가린다(F-4e). 그 말로 슬롯을 다시 채우므로, 기본 가림 엔터티는

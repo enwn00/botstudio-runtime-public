@@ -14,6 +14,7 @@ import { COMMON_SYNONYMS, nounIn, questionNouns } from '../knowledge/ground.ts';
 import { predicateWords, wordSource, type WordSource } from '../knowledge/text.ts';
 import type { Bot, Flow, GNode, Intent, Problem, VarInfo } from './types.ts';
 import { timed } from '../timing.ts';
+import { fixTypos, typoNote } from './typo.ts';
 
 export const SYS_VARS: Omit<VarInfo, 'from'>[] = [
   { key: 'sys_utterance', label: '마지막 발화', type: 'text' },
@@ -639,11 +640,26 @@ const vocabs = new WeakMap<Bot, { source: WordSource; groups: string[][] }>();
 /** 슬롯으로 올리기 — 2위 인텐트와 이만큼 벌어져야 한다 */
 export const LIFT_GAP = 0.1;
 
-type ClassifyOptions = { assist?: boolean; docQuery?: string; lift?: boolean; docs?: boolean };
+type ClassifyOptions = { assist?: boolean; docQuery?: string; lift?: boolean; docs?: boolean; /** 오타를 고치기 전 원문 — 지시 주입 검사 · 언어 모델 보조에 */ raw?: string };
 /** 발화 나누기 — 턴 단계 시간(timing.ts)에 classify 로 잰다(안에서 부른 임베딩 · 문서 찾기 · 인텐트 보조는 그 단계로) */
-export const classify = (text: string, bot: Bot, options: ClassifyOptions = {}): Promise<Classified> => timed('classify', () => classifyNow(text, bot, options));
+export const classify = (text: string, bot: Bot, options: ClassifyOptions = {}): Promise<Classified> => timed('classify', () => classifyFixed(text, bot, options));
 
-async function classifyNow(text: string, bot: Bot, { assist = false, docQuery, lift = false, docs = true }: ClassifyOptions): Promise<Classified> {
+/**
+ * 봇 낱말의 오타를 먼저 고치고(typo.ts — 「킨치를 시켰는데 안와요」 → 「치킨을 …」) 고친 말로 엔터티 · 인텐트를 나눈다.
+ * 고친 말은 글자 수가 같아 엔터티 자리(s · e)가 원문과 같다 — 뽑은 엔터티의 text 는 고객이 한 말(원문) 그대로 돌려준다.
+ * 지시 주입 검사와 언어 모델 보조는 원문을 본다(모델은 오타를 스스로 읽는다)
+ */
+async function classifyFixed(text: string, bot: Bot, options: ClassifyOptions): Promise<Classified> {
+  const raw = String(text);
+  const fx = fixTypos(raw, bot);
+  if (!fx.fixes.length) return classifyNow(raw, bot, options);
+  const c = await classifyNow(fx.text, bot, { ...options, raw: raw.trim() });
+  const lead = raw.length - raw.trimStart().length;
+  const ents = c.ents.map((g) => ({ ...g, text: raw.slice(lead).slice(g.s, g.e) }));
+  return { ...c, ents, notes: [typoNote(fx.fixes), ...(c.notes ?? [])] };
+}
+
+async function classifyNow(text: string, bot: Bot, { assist = false, docQuery, lift = false, docs = true, raw }: ClassifyOptions): Promise<Classified> {
   const t = String(text).trim();
   if (!t) return { kind: 'none', conf: 0, near: '', label: '빈 발화', ents: [] };
   const ents = extractEntities(t, bot.entities);
@@ -692,12 +708,12 @@ async function classifyNow(text: string, bot: Bot, { assist = false, docQuery, l
   const k = curKnowledge();
   // 문서가 다루는 질문(답만 막힌 것)은 보조에 넘기지 않는다 — 1-2 평가에서 보조가 고른 4번이 모두 지식 질문을 엉뚱한 되묻기로 보냈고, 턴마다 약 5.5초가 들었다
   if (covered) notes.push('문서가 다루는 질문이라 인텐트 보조를 부르지 않음');
-  const injected = looksLikeInjection(t);
+  const injected = looksLikeInjection(raw ?? t);
   if (injected) notes.push('봇에게 답을 시키는 말(지시 주입)로 보여 인텐트 보조를 부르지 않음');
   if (assist && k.pickIntent && !covered && !injected && !unknown.mostly) {
     // 갈 곳(켜진 시나리오 · 간편 답변)이 있는 인텐트만 고를 수 있다
     const reachable = bot.intents.filter((it) => it.answer || bot.flows.some((f) => f.kind === '일반' && f.active && startIntent(f) === it.name));
-    const picked = await k.pickIntent(t, reachable.map((it) => ({ name: it.name, desc: it.desc, examples: it.examples.filter((e) => e.trained).map((e) => e.text) })));
+    const picked = await k.pickIntent(raw ?? t, reachable.map((it) => ({ name: it.name, desc: it.desc, examples: it.examples.filter((e) => e.trained).map((e) => e.text) })));
     const it = picked.intent ? reachable.find((x) => x.name === picked.intent) : undefined;
     if (it) {
       const flow = bot.flows.find((f) => f.kind === '일반' && f.active && startIntent(f) === it.name);
