@@ -113,3 +113,13 @@ test('F-4c — 가림 칸 값만 말하면 칸을 채우지 않고 직접 넣으
   const form = t.last();
   assert.ok(form.type === 'form' && !form.done && !form.values.emp_no, t.raw());
 });
+
+test('F-4d ③ — 폼 가림 칸과 이름이 같은 슬롯은 가려서 넣어, 폼을 그만둬도 변수에 원문이 남지 않는다', async () => {
+  const { app, store } = await serve(maskedBot());
+  const t = await talk(app);
+  await t.say('발주 요청 현황 CC2041');
+  const vars = (await store.session(t.id))!.state.vars;
+  assert.ok(vars.emp_no && vars.emp_no !== 'CC2041', JSON.stringify(vars));
+  await t.send({ type: 'form_exit' });
+  assert.notEqual((await store.session(t.id))!.state.vars.emp_no, 'CC2041');
+});

@@ -700,12 +700,24 @@ export const SWITCH_REPLIES = ['네, 넘어갈게요', '아니요, 하던 것 �
 export const RESTART_REPLIES = ['네, 다시 볼게요', '아니요, 하던 것 할게요'];
 
 /** 인텐트의 슬롯을 발화에서 뽑은 엔터티 값으로 채운다. 개인정보는 가려서 넣는다. */
+/** 이 봇의 폼 가운데 key 가 같은 가림 칸(원본 보관 꺼짐)의 가림 종류 — 없으면 빈 값 */
+function maskedFieldOf(s: Session, key: string): string {
+  for (const f of curBot().flows) for (const n of gOf(s, f).nodes) {
+    if (n.type !== 'form') continue;
+    const hit = formSpec(n.cfg).fields.find((x) => x.key === key && x.mask && !x.keepRaw);
+    if (hit) return hit.mask;
+  }
+  return '';
+}
+
 function fillSlots(s: Session, it: Intent, ents: Found[], keep = false): number {
   const got: string[] = [];
   it.slots.forEach((slot) => {
     const g = ents.find((x) => x.entity === slot.entity); if (!g) return;
     if (keep && String(s.vars[slot.name] ?? '').trim()) return;
-    s.vars[slot.name] = hideEntity(g.entity, g.value);
+    // 폼의 가림 칸(원본 보관 꺼짐)과 같은 이름이면 폼을 낸 뒤와 같게 가려 넣는다 — 폼을 그만둬도 대화 상태에 원문이 남지 않게(F-4d)
+    const masked = maskedFieldOf(s, slot.name);
+    s.vars[slot.name] = masked ? maskAs(masked, g.value) : hideEntity(g.entity, g.value);
     got.push(`${slot.name}=${s.vars[slot.name]}`);
     // 기간(4-10) — 표시 글과 함께 시작 · 끝 날짜(YYYY-MM-DD, 끝 포함)를 도구 입력에 쓸 수 있게 넣는다
     const p = g.entity === 'sys.period' ? readPeriod(g.text) : null;
