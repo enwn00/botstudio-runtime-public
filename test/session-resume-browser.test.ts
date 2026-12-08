@@ -250,3 +250,50 @@ test('이어 보기 끊기 — 탭 토큰으로 지우면 브라우저 토큰은
   assert.equal((await o.byTab(o.resumeToken)).statusCode, 200);
   assert.equal((await del(o.resumeToken)).statusCode, 204, '두 번 지워도 같다');
 });
+
+/** 시작 흐름 없이 묻고 답하는 봇 — 못 알아들으면 폴백, 「마칠게요」는 끝 노드로 닫히는 흐름 */
+function askBot(): Snapshot {
+  const snap = fixture() as unknown as Record<string, unknown> & { flows: { kind: string }[]; intents: unknown[]; intro: object; skin: object };
+  const done = {
+    id: 'f_done', name: '마침', kind: '일반', active: true, ver: 1,
+    graph: { nodes: [{ id: 'd0', type: 'start', title: '시작', cfg: { intent: '마침' } }, { id: 'd9', type: 'end', title: '끝', cfg: { text: '이용해 주셔서 고마워요.' } }], edges: [{ id: 'd1', from: 'd0', port: '다음', to: 'd9' }] },
+  };
+  return {
+    ...snap, intro: { ...snap.intro, use: false }, skin: { ...snap.skin, resume: { scope: 'browser', hours: 2 } },
+    flows: [...snap.flows.filter((f) => f.kind === '폴백' || f.kind === '상담사'), done],
+    intents: [{ name: '마침', examples: ['마칠게요', '이제 마칠게요', '대화 마칠게요'], slots: [], answer: '' }],
+  } as unknown as Snapshot;
+}
+
+test('한 번 답하고 만 대화(ended 이지만 닫히지 않음)는 끝난 대화가 아니다 — 만료 시각을 계속 주고 브라우저 토큰으로 이어 본다', async () => {
+  const o = await opened(askBot());
+  const said = (await o.input({ type: 'text', text: '쿠쿠루삥뽕 그게 뭐예요' })).json();
+  assert.deepEqual([said.ended, said.closed, said.handoff], [true, false, false], '답 하나로 끝나 기다리는 것이 없다');
+  assert.match(said.browserUntil, /^\d{4}-\d\d-\d\dT/, '입력 응답에 만료 시각이 있다(화면이 기록을 지우지 않는다)');
+  const again = await o.byBrowser();
+  assert.equal(again.statusCode, 200);
+  assert.match(again.json().browserUntil, /^\d{4}-\d\d-\d\dT/);
+  assert.ok(again.json().messages.some((m: { type: string; text?: string }) => m.type === 'user' && m.text === '쿠쿠루삥뽕 그게 뭐예요'), '지난 말을 보여 준다');
+  // N시간이 지나면 지금처럼 404
+  await o.edit((r) => { r.state.inputAt = Date.now() - 2 * 3_600_000 - 1_000; });
+  assert.deepEqual([(await o.byBrowser()).statusCode, (await o.byBrowser()).json()], [404, GONE]);
+});
+
+test('닫힌 대화(끝 노드로 마침) · 상담사로 넘긴 대화는 끝난 대화다 — 만료 시각이 없고 브라우저 토큰은 404', async () => {
+  const closed = await opened(askBot());
+  const end = (await closed.input({ type: 'text', text: '마칠게요' })).json();
+  assert.deepEqual([end.ended, end.closed], [true, true], JSON.stringify(end.messages.at(-1)));
+  assert.equal(end.browserUntil, undefined);
+  assert.deepEqual([(await closed.byBrowser()).statusCode, (await closed.byBrowser()).json()], [404, GONE]);
+
+  const agent = await opened(askBot());
+  const off = (await agent.input({ type: 'text', text: '상담사 연결해 주세요' })).json();
+  assert.equal(off.handoff, true, JSON.stringify(off.messages.at(-1)));
+  assert.equal(off.browserUntil, undefined);
+  assert.deepEqual([(await agent.byBrowser()).statusCode, (await agent.byBrowser()).json()], [404, GONE]);
+  // 폴백 흐름 안에서 상담사로 넘긴 대화(닫힘 판정으로는 안 잡힘)도 끝난 대화다
+  const mixed = await opened(askBot());
+  await mixed.input({ type: 'text', text: '쿠쿠루삥뽕 그게 뭐예요' });
+  await mixed.edit((r) => { r.state.handedOff = true; });
+  assert.equal((await mixed.byBrowser()).statusCode, 404);
+});
