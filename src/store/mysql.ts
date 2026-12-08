@@ -321,12 +321,14 @@ export class MysqlStore implements Store {
        GROUP BY f.wait_flow, f.wait_node, f.wait_module`,
       [botId, from, to, stalled],
     );
-    // 시작 · 끝 · 상담사는 대화 수, 그만둠은 일어난 수. 고객 입력이 없는 대화(채팅창만 연 것)의 사건은 뺀다
+    // 시작 · 끝 · 상담사는 대화 수, 그만둠은 일어난 수. 고객 입력이 없는 대화(채팅창만 연 것)의 사건은 뺀다.
+    // 상담사로 넘긴 대화의 끝(done)은 세지 않는다 — 「연결됨」 뒤에 흐름이 끝나며 남는 줄이라, 그 흐름은 상담사로만 센다
     const [events] = await this.pool.query<RowDataPacket[]>(
       `SELECT e.flow_id, e.kind, IF(e.kind = 'stop', e.node_id, NULL) AS node_id, IF(e.kind = 'stop', e.module_id, NULL) AS module_id,
          IF(e.kind = 'stop', COUNT(*), COUNT(DISTINCT e.session_id)) AS n
        FROM ${this.t.flowEvents} e JOIN ${this.t.facts} f ON f.session_id = e.session_id AND f.turns > 0
        WHERE e.bot_id = ? AND e.started_s >= ? AND e.started_s < ?
+         AND NOT (e.kind = 'done' AND EXISTS (SELECT 1 FROM ${this.t.flowEvents} h WHERE h.session_id = e.session_id AND h.flow_id = e.flow_id AND h.kind = 'handoff'))
        GROUP BY e.flow_id, e.kind, IF(e.kind = 'stop', e.node_id, NULL), IF(e.kind = 'stop', e.module_id, NULL)`,
       [botId, from, to],
     );

@@ -49,7 +49,7 @@ export interface StatsRows {
   outcomes: { day: number; outcome: SessionOutcome; stalled: boolean; n: number }[];
   /** 멈춘 대화가 기다리던 자리마다 수 — 그 대화에 그 시나리오로 들어온 흐름 사건이 있는 것만 */
   drops: { flow: string; node: string; module: string | null; n: number }[];
-  /** 흐름 사건 — in · done · handoff 는 흐름마다 대화 수(node 없음), stop 은 흐름 · 노드마다 일어난 수 */
+  /** 흐름 사건 — in · done · handoff 는 흐름마다 대화 수(node 없음), stop 은 흐름 · 노드마다 일어난 수. 같은 흐름에서 상담사로 넘긴 대화의 done 은 뺀다 */
   events: { flow: string; kind: FlowEvent['kind']; node: string | null; module: string | null; n: number }[];
 }
 

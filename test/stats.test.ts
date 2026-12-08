@@ -278,6 +278,29 @@ for (const { name, open, age } of subjects) {
     assert.deepEqual(stats.daily, [{ date: '2026-12-02', sessions: 2, solved: 0, handoff: 0, dropped: 0, missed: 1, other: 1 }]);
   });
 
+/*ST3-BEGIN*/
+  test(`${name}: 상담사로 넘긴 대화의 끝은 그 흐름의 완료로 세지 않는다 — 앞서 끝낸 다른 흐름의 완료는 센다`, async (t) => {
+    const clock = DEC2;
+    const store = await open(() => clock);
+    t.after(() => store.close());
+    const botId = 'st' + randomUUID().replaceAll('-', '').slice(0, 10);
+    const put = async (state: Session) => { await store.createSession({ id: randomUUID().replaceAll('-', ''), botId, release: 1, rev: 0, state }); };
+    // 상담사 연결 노드의 「연결됨」 출구가 비어 흐름이 끝남 — handoff 뒤에 done 이 남는다
+    await put(stateOf('handoff', 1, [{ flow: 'fH', kind: 'in' }, { flow: 'fH', kind: 'handoff', node: 'h1' }, { flow: 'fH', kind: 'done', node: 'h1' }]));
+    await put(stateOf('handoff', 2, [{ flow: 'fA', kind: 'in' }, { flow: 'fA', kind: 'done', node: 'end1' }, { flow: 'fH', kind: 'in' }, { flow: 'fH', kind: 'handoff', node: 'h1' }, { flow: 'fH', kind: 'done', node: 'h1' }]));
+    const now = clock + MIN;
+    const range = parseRange('2026-12-02', '2026-12-02', DEC2 + 86_400_000) as Exclude<ReturnType<typeof parseRange>, string>;
+
+    const stats = buildStats(botId, range, await store.statsRows(botId, range.fromMs, range.toMs, now - STATS_IDLE_MIN * MIN), null, now);
+
+    assert.equal(stats.totals.handoff, 2);
+    assert.deepEqual(stats.flows, [
+      { flowId: 'fH', entered: 2, done: 0, handoff: 2, dropped: 0, stops: 0, nodes: [] },
+      { flowId: 'fA', entered: 1, done: 1, handoff: 0, dropped: 0, stops: 0, nodes: [] },
+    ]);
+  });
+/*ST3-END*/
+
   test(`${name}: 마지막 입력 때는 고객 입력 수가 바뀔 때만 옮기고, 오래된 대화를 지워도 요약은 남는다`, async (t) => {
     let clock = DEC2;
     const store = await open(() => clock);
