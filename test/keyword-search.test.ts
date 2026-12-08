@@ -139,6 +139,13 @@ test('키 없는 모드: 문서 제목만 가리키는 넓은 질문에는 그 �
   assert.equal((await k.find('알려줘')).reply, null, '내용 낱말이 없으면 안내하지 않는다');
 });
 
+test('키 없는 모드: 소제목이 하나뿐인 문서는 목차 대신 그 조각으로 답한다', async () => {
+  const one = { ...snapshot, knowledge: { docs: [{ id: 'd9', title: '타임할인', ver: 1 }], chunks: [{ id: 'd9#1', doc: 'd9', heading: '타임할인 › 타임할인은 어떻게 받아요', text: '할인 시간에 주문하면 할인이 자동으로 적용돼요.', hash: 'h9' }] } };
+  const { reply } = await keyless().knowledgeFor(one).find('타임할인이 뭐예요?');
+  assert.ok(reply);
+  assert.equal(reply.answer, '할인 시간에 주문하면 할인이 자동으로 적용돼요.');
+});
+
 test('키 없는 모드: 릴리스를 받을 때 임베딩을 하지 않고, 임베딩 상한도 쓰지 않는다', async () => {
   const store = new MemoryStore();
   const budget = new UsageBudget(store, { llmDaily: 10, llmPerSession: 10, embeddingDaily: 10, timeZone: 'Asia/Seoul' });

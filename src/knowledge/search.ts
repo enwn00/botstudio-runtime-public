@@ -101,7 +101,8 @@ export class KnowledgeIndex {
     const [{ id, title }] = matched;
     const prefix = `${title} › `;
     const sections = [...new Set(this.knowledge.chunks.filter((c) => c.doc === id && c.heading.startsWith(prefix)).map((c) => c.heading.slice(prefix.length)))];
-    return sections.length ? { doc: id, title, sections } : null;
+    // 소제목이 하나뿐인 문서는 목차가 곧 그 조각이다 — 「이런 내용이 있어요: (하나)」 대신 그 조각으로 답하게 null
+    return sections.length >= 2 ? { doc: id, title, sections } : null;
   }
 
   /**
