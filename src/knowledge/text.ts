@@ -148,6 +148,11 @@ export function wordIn(word: string, { has, text }: WordSource): boolean {
 }
 
 /** 가린 자리에 남기는 표시 — 모델이 「번호가 있었다」는 것만 알게 한다 */
+/**
+ * 나라 번호를 붙여 쓴 휴대폰 번호(+82 10-1234-5678 · +821012345678 · +82 (0)10 1234 5678) — 휴대폰 엔터티(010…)로는 잡히지 않아
+ * 가림에서만 따로 본다(슬롯 · 폼 값으로는 뽑지 않는다)
+ */
+export const INTL_PHONE = /\+82[- ]?(?:\(0\)|0)?[- ]?1[016789][- ]?\d{3,4}[- ]?\d{4}(?!\d)/g;
 const PLACEHOLDER: Record<string, string> = { 'sys.phone': '[휴대폰 번호]', 'sys.bizno': '[사업자등록번호]', 'sys.email': '[이메일]' };
 
 /**
@@ -155,7 +160,7 @@ const PLACEHOLDER: Record<string, string> = { 'sys.phone': '[휴대폰 번호]',
  * 엔터티를 뽑는 정규식(engine/nlu.ts 의 기본 엔터티)을 그대로 쓴다 — 변수에 넣을 때 가리는 것과 같은 범위다.
  */
 export function maskForModel(text: string): string {
-  let out = String(text);
+  let out = String(text).replace(INTL_PHONE, PLACEHOLDER['sys.phone']);
   for (const entity of SYSTEM_ENTITIES.filter((e) => e.mask)) {
     out = out.replace(new RegExp(entity.re.source, 'g'), PLACEHOLDER[entity.id] ?? '[가린 값]');
   }

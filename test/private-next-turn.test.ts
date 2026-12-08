@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { openPrivate, sealPrivate, setHashKey, setToolHosts } from '../src/engine/context.ts';
-import { VAULT_MAX, keepPrivate, labelPrivate, revealPrivate, type Session } from '../src/engine/engine.ts';
+import { LABEL_SENT_NOTE, VAULT_MAX, keepPrivate, labelPrivate, revealPrivate, type Session } from '../src/engine/engine.ts';
 import { setPrivateHosts } from '../src/fetch/safe-fetch.ts';
 import type { ApiTool } from '../src/engine/types.ts';
 import type { Snapshot } from '../src/snapshot.ts';
@@ -136,6 +136,7 @@ for (const raw of [true, false]) {
     assert.equal(seen[0], raw ? SAID3 : LABEL3);
     const state = (await made.store.session(made.t.id))!.state;
     assert.ok(state.trace.some((x) => x.kind === '도구' && x.text.includes('주문 찾기(')), '도구를 부른 기록이 있다');
+    await warned(made, raw, '주문 찾기');
     noRaw(JSON.stringify(state.trace), '실행 기록');
     noRaw(JSON.stringify(state), '대화 상태');
     noRaw(made.t.raw(), '응답');
@@ -233,6 +234,12 @@ async function stillHidden({ t, store }: Awaited<ReturnType<typeof orderTalk>>) 
   noRaw(t.raw(), '응답');
   noRaw(JSON.stringify((await store.session(t.id))!.state), '대화 상태');
 }
+/** 이름표 경고 — 원본 보내기를 끈 도구에 개인정보가 이름표로 나갔을 때만 실행 기록에 한 줄(값은 적지 않는다) */
+async function warned({ t, store }: Awaited<ReturnType<typeof orderTalk>>, raw: boolean, toolName: string) {
+  const notes = (await store.session(t.id))!.state.trace.filter((x) => x.text.includes(LABEL_SENT_NOTE));
+  if (raw) { assert.deepEqual(notes, [], '원문을 보낸 도구에는 경고가 없다'); return; }
+  assert.deepEqual(notes.map((x) => [x.kind, x.text]), [['개인정보', `${toolName}: ${LABEL_SENT_NOTE}`]]);
+}
 
 for (const raw of [true, false]) {
   const mode = raw ? '켬 → 원문' : '끔 → 이름표';
@@ -244,6 +251,7 @@ for (const raw of [true, false]) {
     assert.equal(seen.length, 1, '도구를 한 번 부른다');
     assert.equal(seen[0], raw ? typed : '세종대로 [휴대폰 번호] [사업자등록번호] [이메일]');
     await stillHidden(made);
+    await warned(made, raw, '주문 찾기');
     // 앞 턴에 가려 둔 모양을 검색어에 그대로 적어도 같다 — 켬은 보관 표에서 풀고, 끔은 뒷자리 없이 이름표로
     await made.t.send({ type: 'form_address', field: 'home', query: HIDDEN3 });
     assert.equal(seen[1], raw ? SAID3 : LABEL3);
@@ -263,6 +271,7 @@ for (const raw of [true, false]) {
     assert.equal(state.vars.biz, '220-81-*****', '변수에는 가린 모양');
     assert.ok(state.trace.some((x) => x.kind === '검증' && x.text.includes('통과')), JSON.stringify(state.trace.slice(-3)));
     await stillHidden(made);
+    await warned(made, raw, '사업자 확인');
   });
 
   test(`목록 불러오기 — 대화 변수의 세 유형: 원본 보내기 ${mode}`, async () => {
@@ -275,6 +284,7 @@ for (const raw of [true, false]) {
     assert.equal(seen.length, 1, made.t.raw());
     assert.equal(seen[0], raw ? SAID3 : LABEL3);
     await stillHidden(made);
+    await warned(made, raw, '주문 찾기');
   });
 
   test(`폼 선택지 — 대화 변수의 세 유형: 원본 보내기 ${mode}`, async () => {
@@ -282,6 +292,7 @@ for (const raw of [true, false]) {
     await made.t.send({ type: 'form_options', field: 'order', values: {} });
     assert.equal(seen[0], raw ? SAID3 : LABEL3);
     await stillHidden(made);
+    await warned(made, raw, '주문 찾기');
   });
 }
 
@@ -365,3 +376,16 @@ for (const raw of [true, false]) for (const nextTurn of [false, true]) {
     assert.ok(state.trace.some((x) => x.kind === '도구' && x.text.includes('상담 접수(') && x.text.includes('010-****-5678')), '실행 기록에는 가린 모양');
   });
 }
+
+test('이름표 경고 — 개인정보가 없는 입력에는 원본 보내기를 꺼도 경고가 없다(도구 노드 · 폼 선택지)', async () => {
+  for (const toolNode of [true, false]) {
+    const made = await orderTalk(false, { toolNode });
+    await made.t.say('주문 확인해 주세요 홍길동 2026120300101');
+    seen.length = 0;
+    await made.t.send({ type: 'choice', label: '네' });
+    if (!toolNode) await made.t.send({ type: 'form_options', field: 'order', values: {} });
+    assert.equal(seen.at(-1), '주문 확인해 주세요 홍길동 2026120300101', '바뀐 것 없이 그대로 나갔다');
+    const trace = (await made.store.session(made.t.id))!.state.trace;
+    assert.ok(!trace.some((x) => x.text.includes(LABEL_SENT_NOTE)), JSON.stringify(trace.slice(-4)));
+  }
+});
