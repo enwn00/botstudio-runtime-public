@@ -1001,6 +1001,14 @@ async function pickByRule(s: Session, bot: Bot, w: NonNullable<Session['wait']>,
       return true;
     }
     if (short) { tr(s, '목록', `짧은 대답 「${text}」 → 하던 단계로`); resumePending(s); return true; }
+    // 목록 내용을 묻는 말(「내 주문에 떡볶이 있어요?」) — 언어 모델이 있으면 화면의 목록 줄만 근거로 답하고 같은 목록에서 이어 고르게 한다.
+    // 목록 내용을 묻는 말이 아니면(모델이 빈 답) 지금처럼 새 문의(인텐트 · 문서)로 넘긴다
+    const ask = curKnowledge().askList;
+    if (ask && isQuestion(text)) {
+      const { answer, notes } = await ask(said.text, texts.map((t) => t.filter(Boolean).join(' · ')), fill(s, String((n.cfg as { title?: unknown }).title ?? '목록')));
+      notes.forEach((note) => tr(s, '목록', note));
+      if (answer) { say(s, 'bot', answer, { via: '목록 질문' }); resumePending(s); return true; }
+    }
     // 항목 값의 일부 — 글자 칸 여러 개의 낱말과 견줘 맞는 항목이 하나면 고른다(물음꼴은 새 문의로)
     const byWords = hit || isQuestion(text) ? null : rowsByWords(heard, texts);
     if (byWords?.indexes.length === 1) { const i = byWords.indexes[0]; tr(s, '목록', `항목 낱말 「${byWords.by.join(' · ')}」 → ${i + 1}번째`); await pickItem(s, w.m, i, true); return true; }
