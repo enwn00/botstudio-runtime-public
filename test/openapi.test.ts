@@ -13,7 +13,7 @@ ajv.addSchema(openapi, 'contract');
 const pointer = (part: string) => part.replaceAll('~', '~0').replaceAll('/', '~1');
 const compiled = new Map<string, ValidateFunction>();
 /** 문서에 적힌 응답 스키마로 검사한다. 문서에 그 응답이 없으면 실패한다 */
-function assertMatches(path: keyof typeof openapi.paths, method: 'get' | 'post', response: { statusCode: number; json: () => unknown; body: string }) {
+function assertMatches(path: keyof typeof openapi.paths, method: 'get' | 'post' | 'delete', response: { statusCode: number; json: () => unknown; body: string }) {
   const operation = (openapi.paths[path] as Record<string, { responses: Record<string, unknown> }>)[method];
   assert.ok(operation, `${method.toUpperCase()} ${path} 가 문서에 없다`);
   assert.ok(String(response.statusCode) in operation.responses, `${method.toUpperCase()} ${path} 의 ${response.statusCode} 응답이 문서에 없다: ${response.body.slice(0, 200)}`);
@@ -146,4 +146,32 @@ test('대화 이어 보기 — 시작 응답(resumeToken)과 GET /v1/sessions/{i
   const { sessionId, resumeToken } = started.json() as { sessionId: string; resumeToken: string };
   assertMatches('/v1/sessions/{sessionId}', 'get', await app.inject({ method: 'GET', url: `/v1/sessions/${sessionId}`, headers: { 'x-resume-token': resumeToken } }));
   assertMatches('/v1/sessions/{sessionId}', 'get', await app.inject({ method: 'GET', url: `/v1/sessions/${sessionId}` }));
+});
+
+test('브라우저 이어 보기(CH-1) — 시작 · 입력 · 이어 보기 · 다시 인증 · 끊기의 응답이 문서와 같다', async () => {
+  const base = fixture();
+  const phone = { key: 'phone', label: '휴대폰', type: 'phone_verify', required: true, visible: null };
+  const flow = { id: 'f_welcome', name: '시작 인사', kind: '시작', active: true, ver: 1, graph: { nodes: [{ id: 'a', type: 'start', title: '시작', cfg: {} }, { id: 'f', type: 'form', title: '확인', cfg: { title: '확인', desc: '', fields: [phone] } }], edges: [{ id: 'p', from: 'a', port: '다음', to: 'f' }] } };
+  const { app } = await serve({ ...base, intro: { ...base.intro, use: false }, skin: { ...base.skin, resume: { scope: 'browser', hours: 2 } }, flows: [flow] } as unknown as typeof base);
+  const started = await app.inject({ method: 'POST', url: '/v1/bots/b1/sessions' });
+  assertMatches('/v1/bots/{botId}/sessions', 'post', started);
+  const { sessionId, resumeToken, browserToken } = started.json();
+  const url = `/v1/sessions/${sessionId}`;
+  const send = (payload: object) => app.inject({ method: 'POST', url: `${url}/input`, payload });
+  assertMatches('/v1/sessions/{sessionId}/input', 'post', await send({ type: 'text', text: '안녕하세요' }));
+  assertMatches('/v1/sessions/{sessionId}', 'get', await app.inject({ method: 'GET', url, headers: { 'x-browser-token': browserToken } }));
+  const sent = (await send({ type: 'send_code', field: 'phone', phone: '01012345678' })).json();
+  await send({ type: 'check_code', field: 'phone', code: sent.messages.at(-1).verify.phone.testCode });
+  assertMatches('/v1/sessions/{sessionId}', 'get', await app.inject({ method: 'GET', url, headers: { 'x-browser-token': browserToken } }));
+  const reauth = (payload: object) => app.inject({ method: 'POST', url: `${url}/reauth`, headers: { 'x-browser-token': browserToken }, payload });
+  const step = await reauth({ type: 'send' });
+  assertMatches('/v1/sessions/{sessionId}/reauth', 'post', step);
+  const code = step.json().reauth.testCode;
+  assertMatches('/v1/sessions/{sessionId}/reauth', 'post', await reauth({ type: 'check', code: code === '000000' ? '111111' : '000000' }));
+  assertMatches('/v1/sessions/{sessionId}/reauth', 'post', await reauth({ type: 'check', code }));
+  assertMatches('/v1/sessions/{sessionId}/reauth', 'post', await reauth({ type: 'nope' }));
+  const del = await app.inject({ method: 'DELETE', url: `${url}/browser`, headers: { 'x-resume-token': resumeToken } });
+  assert.equal(del.statusCode, 204);
+  assertMatches('/v1/sessions/{sessionId}/browser', 'delete', await app.inject({ method: 'DELETE', url: `${url}/browser`, headers: { 'x-resume-token': 'x' } }));
+  assertMatches('/v1/sessions/{sessionId}/reauth', 'post', await reauth({ type: 'send' }));
 });

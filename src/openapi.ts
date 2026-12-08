@@ -9,6 +9,12 @@ const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const json = (schema: object, description: string) => ({ description, content: { 'application/json': { schema } } });
 const error = (description: string) => json(ref('Error'), description);
 
+const sessionParam = { name: 'sessionId', in: 'path', required: true, schema: text } as const;
+const browserHeader = { name: 'X-Browser-Token', in: 'header', required: true, schema: text, description: '대화를 시작할 때 받은 browserToken(봇이 「이 브라우저에서 이어 보기」일 때만 준다)' } as const;
+const customerHeader = { name: 'X-Customer-Token', in: 'header', required: false, schema: text, description: '고객 식별 토큰(주소의 #ct). 대화를 시작할 때 고객 식별값이 있었으면 같은 고객의 토큰이어야 이어 본다' } as const;
+const browserUntil = { type: 'string', format: 'date-time', description: '이 브라우저에서 이어 볼 수 있는 마지막 시각(마지막 입력 + 봇의 N시간, 서버 상한 24시간). 화면은 localStorage 의 기록을 이 값으로 바꾼다' } as const;
+const busy = error('같은 대화에 입력이 겹쳤다. 잠시 뒤 다시');
+
 const tooMany = {
   description: '요청이 너무 잦다. 고객 주소마다 1분에 받는 횟수(RATE_LIMIT_PER_MINUTE)를 넘었다',
   headers: { 'Retry-After': { description: '다시 시도할 수 있을 때까지의 초', schema: { type: 'string' } } },
@@ -52,7 +58,7 @@ export const openapi = {
     '/v1/bots/{botId}/sessions': {
       post: {
         summary: '대화 시작',
-        description: '인트로를 쓰는 봇은 빈 대화로 시작하고, 아니면 「시작 인사」 흐름이 먼저 돈다. 시작 코드(startCode, 챗봇 주소의 ?start=)가 켜 둔 시나리오의 시작 코드와 맞으면 그 시나리오로 시작한다(모양이 틀리거나 맞는 것이 없으면 무시).',
+        description: '인트로를 쓰는 봇은 빈 대화로 시작하고, 아니면 「시작 인사」 흐름이 먼저 돈다. 시작 코드(startCode, 챗봇 주소의 ?start=)가 켜 둔 시나리오의 시작 코드와 맞으면 그 시나리오로 시작한다(모양이 틀리거나 맞는 것이 없으면 무시). 봇이 「이 브라우저에서 이어 보기」(스킨 resume.scope = browser)면 browserToken · browserUntil 을 더 싣는다.',
         parameters: [{ name: 'botId', in: 'path', required: true, schema: text }],
         requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', properties: { startCode: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,40}$' } } } } } },
         responses: { 201: json(ref('Started'), '새 대화'), 404: error('이 주소의 챗봇이 없다'), 429: tooMany },
@@ -75,10 +81,42 @@ export const openapi = {
     },
     '/v1/sessions/{sessionId}': {
       get: {
-        summary: '대화 이어 보기(새로 고친 뒤)',
-        description: '대화를 시작할 때 받은 resumeToken 이 맞을 때만 지난 말을 돌려준다. 토큰이 틀림 · 없음, 대화 없음, 마지막 입력 뒤 오래됨(SESSION_IDLE_HOURS, 꺼져 있으면 24시간)은 모두 같은 404',
-        parameters: [{ name: 'sessionId', in: 'path', required: true, schema: text }, { name: 'X-Resume-Token', in: 'header', required: true, schema: text }],
-        responses: { 200: json(ref('Resumed'), '지난 말'), 404: error('대화가 없거나 토큰이 맞지 않거나 오래됨'), 429: tooMany },
+        summary: '대화 이어 보기(새로 고친 뒤 · 새 탭)',
+        description: [
+          '탭 토큰(X-Resume-Token): 대화를 시작할 때 받은 resumeToken(또는 브라우저로 이어 받으며 받은 resumeToken)이 맞을 때만 지난 말을 돌려준다. 토큰이 틀림 · 없음, 대화 없음, 마지막 입력 뒤 오래됨(SESSION_IDLE_HOURS, 꺼져 있으면 24시간)은 모두 같은 404.',
+          '브라우저 토큰(X-Resume-Token 없이 X-Browser-Token): 토큰이 맞고, 봇의 지금 릴리스가 아직 「이 브라우저에서 이어 보기」이고, 마지막 입력 뒤 N시간 안이고, 끝난 대화(상담사 연결 · 끝 노드)가 아니고, 고객 식별값이 같을 때만. 하나라도 어긋나면 같은 404.',
+          '맞으면 지난 말 + 이 탭의 새 resumeToken(그 뒤 새로 고침은 탭 토큰으로) + browserUntil. 휴대폰 인증 · 본인인증을 한 대화면 지난 말 대신 reauth(다시 인증 요청) — POST .../reauth 로 다시 인증한다.',
+        ].join('\n'),
+        parameters: [sessionParam, { name: 'X-Resume-Token', in: 'header', required: false, schema: text }, { ...browserHeader, required: false }, customerHeader],
+        responses: { 200: json({ oneOf: [ref('Resumed'), ref('ReauthNeeded')] }, '지난 말, 또는 다시 인증 요청'), 404: error('대화가 없거나 토큰이 맞지 않거나 오래됨'), 409: busy, 429: tooMany },
+      },
+    },
+    '/v1/sessions/{sessionId}/reauth': {
+      post: {
+        summary: '다시 인증(브라우저 토큰으로 연 인증한 대화)',
+        description: [
+          '휴대폰: send 로 처음 인증한 번호에 인증번호를 보내고(고객이 번호를 치지 않음), check 로 확인한다. 3번 틀리면 브라우저 토큰이 지워진다(410, 그 뒤 404). 인증번호는 3분, 받기는 5번까지.',
+          '본인인증(흉내): idv 로 창 주소를 받아 열고, 창을 닫은 뒤 idv_status(창이 신호 없이 닫혔으면 closed: true)로 결과를 본다. 처음 인증한 사람이 아니면 한 번 틀린 것.',
+          '통과하면 GET 이어 보기와 같은 모양(지난 말 + 새 resumeToken + browserUntil).',
+        ].join('\n'),
+        parameters: [sessionParam, browserHeader, customerHeader],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['type'], properties: { type: { enum: ['send', 'check', 'idv', 'idv_status'] }, code: { type: 'string', maxLength: 10 }, closed: { type: 'boolean' } } } } } },
+        responses: {
+          200: json({ oneOf: [ref('Resumed'), ref('ReauthStep')] }, '통과(지난 말), 또는 다시 인증 진행 상태'),
+          404: error('브라우저 토큰으로 열 수 없는 대화(GET 이어 보기의 404 와 같다)'),
+          409: error('다시 인증할 대화가 아니거나(인증하지 않음 · 다른 종류) 입력이 겹쳤다'),
+          410: json(ref('ReauthError'), '정한 횟수만큼 틀려 브라우저 토큰이 지워졌다 — 새 대화로'),
+          422: json(ref('ReauthError'), '인증번호가 틀림(left 남은 횟수) · 만료 · 받기 전 · 받기 횟수 넘음 · 본문 모양이 틀림'),
+          429: tooMany,
+        },
+      },
+    },
+    '/v1/sessions/{sessionId}/browser': {
+      delete: {
+        summary: '이 브라우저 이어 보기 끊기',
+        description: '「새 대화 시작」 · 「처음으로」로 떠날 때 옛 대화의 브라우저 토큰을 지운다. 대화 자체는 지우지 않는다(대화 기록 · 통계에 남음). 이미 없어도 204',
+        parameters: [sessionParam, { name: 'X-Resume-Token', in: 'header', required: true, schema: text }],
+        responses: { 204: { description: '지움' }, 404: error('대화가 없거나 탭 토큰이 맞지 않음'), 409: busy, 429: tooMany },
       },
     },
     '/v1/sessions/{sessionId}/input': {
@@ -198,6 +236,7 @@ export const openapi = {
           ended: { type: 'boolean', description: '진행 중인 흐름이 없다' },
           closed: { type: 'boolean', description: '시나리오(또는 상담사 연결)를 끝까지 마쳤다. 문서 답처럼 한 번 답하고 만 것은 아니다' },
           handoff: { type: 'boolean', description: '상담사에게 넘기며 끝났다(시나리오 안의 상담사 연결도). 화면은 「대화를 마쳤어요」 대신 넘겼다고 알린다' },
+          browserUntil: { ...browserUntil, description: '입력 응답에서 — 브라우저 토큰이 있는 대화이고 봇이 아직 「이 브라우저에서 이어 보기」이며 끝나지 않았을 때만. 없으면 화면은 localStorage 기록을 지운다' },
         },
       },
       Started: {
@@ -208,6 +247,8 @@ export const openapi = {
           sessionId: { type: 'string', pattern: '^[0-9a-f]{32}$' },
           release: { type: 'integer', description: '이 대화가 끝까지 쓰는 릴리스' },
           resumeToken: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$', description: '이 대화만의 이어 보기 토큰. 새로 고친 뒤 GET /v1/sessions/{sessionId} 의 X-Resume-Token 헤더로 보낸다. 서버는 원문을 저장하지 않는다(다시 받을 수 없음)' },
+          browserToken: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$', description: '봇이 「이 브라우저에서 이어 보기」일 때만. 새 탭 · 브라우저를 다시 켠 뒤 GET /v1/sessions/{sessionId} 의 X-Browser-Token 헤더로 보낸다(localStorage 에 sessionId · browserToken · browserUntil 만)' },
+          browserUntil,
           messages: { type: 'array', items: ref('Message') },
           wait: { $ref: '#/components/schemas/View/properties/wait' },
           ended: { type: 'boolean' },
@@ -222,12 +263,46 @@ export const openapi = {
         properties: {
           sessionId: { type: 'string', pattern: '^[0-9a-f]{32}$' },
           release: { type: 'integer' },
+          resumeToken: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$', description: '브라우저 토큰으로 이어 받았을 때만 — 이 탭의 새 탭 토큰. 그 뒤 새로 고침은 이것으로(sessionStorage)' },
+          browserUntil,
           messages: { type: 'array', items: ref('Message') },
           wait: { $ref: '#/components/schemas/View/properties/wait' },
           ended: { type: 'boolean' },
           closed: { type: 'boolean' },
           handoff: { type: 'boolean' },
         },
+      },
+      ReauthNeeded: {
+        type: 'object', description: '인증한 대화라 지난 말 대신 다시 인증을 청한다. hint 는 휴대폰 인증일 때 가운데를 가린 번호',
+        required: ['sessionId', 'reauth'], additionalProperties: false,
+        properties: {
+          sessionId: { type: 'string', pattern: '^[0-9a-f]{32}$' },
+          reauth: { type: 'object', required: ['kind'], additionalProperties: false, properties: { kind: { enum: ['phone', 'idv'] }, hint: { type: 'string', pattern: '^010-\\*{4}-\\d{4}$' } } },
+        },
+      },
+      ReauthStep: {
+        type: 'object', description: '다시 인증 진행 — send 뒤(sent · until · testCode), idv 뒤(state open · url), idv_status 가 아직 끝나지 않음(open · cancel · expired). left 는 남은 횟수',
+        required: ['sessionId', 'reauth'], additionalProperties: false,
+        properties: {
+          sessionId: { type: 'string', pattern: '^[0-9a-f]{32}$' },
+          reauth: {
+            type: 'object', required: ['kind', 'left'], additionalProperties: false,
+            properties: {
+              kind: { enum: ['phone', 'idv'] },
+              hint: { type: 'string', pattern: '^010-\\*{4}-\\d{4}$' },
+              sent: { const: true },
+              until: { type: 'string', format: 'date-time', description: '인증번호 만료 시각' },
+              testCode: { type: 'string', pattern: '^\\d{6}$', description: '문자 발송기가 없는 동안 화면에 보여 줄 인증번호' },
+              state: { enum: ['open', 'cancel', 'expired'] },
+              url: { type: 'string', description: '흉내 본인인증 창 주소(open 일 때)' },
+              left: { type: 'integer', minimum: 0 },
+            },
+          },
+        },
+      },
+      ReauthError: {
+        type: 'object', required: ['message'], additionalProperties: false,
+        properties: { message: text, left: { type: 'integer', minimum: 0, description: '남은 횟수(틀렸을 때)' } },
       },
       Message: {
         description: 'type 으로 종류를 가른다',
